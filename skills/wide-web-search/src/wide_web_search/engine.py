@@ -11,7 +11,7 @@ from pathlib import Path
 from .catalog import SOURCES, configured
 from .details import missing_queries
 from .endpoints import request_for
-from .leads import automatic_limit, discover
+from .leads import LEAD_ANGLES, alternatives, automatic_limit, discover, primary_form
 from .model import Question, Settings, Task, unique, utc
 from .parsers import parse
 from .planner import angles, expansion, opening_size, seeds, tasks, websites
@@ -258,10 +258,13 @@ def early_queries(cfg, initial, opening, scheduler):
     questions = seeds(cfg)
     rows = [scheduler.rows[j.key] for j in opening]
     missing = missing_queries(cfg, rows)
-    plan = tasks(cfg, questions, angles(cfg, questions) + discover(cfg, rows), missing)
+    leads = alternatives(cfg, discover(cfg, rows))
+    plan = tasks(cfg, questions, angles(cfg, questions) + leads, missing)
     by_angle = {"detail": {}, "site": {}, "time": {}, "lead": {}}
     for job in plan:
         q = job.question
+        if q.angle == "lead_variant":
+            q = primary_form(cfg, q)
         if q.angle not in by_angle or (q.angle == "detail" and q.text not in missing):
             continue
         if (
@@ -325,9 +328,11 @@ def search(
         terms, dominant = expansion(cfg, primary)
         # New first-page hits can rerank the list. Every request already made
         # must remain in the final audit, even if its lead would fall below the cap.
-        chosen = [job.question for job in early if job.question.angle == "lead"]
+        chosen = [
+            primary_form(cfg, job.question) for job in early if job.question.angle in LEAD_ANGLES
+        ]
         leads = unique([*chosen, *discover(cfg, primary)])[:automatic_limit(cfg)]
-        extra = angles(cfg, terms, dominant) + leads
+        extra = angles(cfg, terms, dominant) + alternatives(cfg, leads)
         if cache:
             cache.retain(terms, extra)
         priority = missing_queries(cfg, primary)

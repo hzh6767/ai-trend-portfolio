@@ -12,18 +12,26 @@ from collections import Counter
 from dataclasses import dataclass, field
 from itertools import zip_longest
 
-from .calendar_dates import occurrences
-from .details import content_fields, marked, phrase, related_subject, targets
-from .model import Question, Settings, term_key, unique
-from .quantities import BODY, LATIN, SIGNED, UNITS, body_variants
+from .calendar_dates import calendar_day, occurrences
+from .details import code_spelling, content_fields, marked, phrase, related_subject, targets
+from .model import Question, Settings, language, term_key, unique
+from .quantities import BODY, LATIN, NUMBER, SIGNED, UNITS, body_variants
 from .urls import canonical, hostname
 
 KINDS = ("identifier", "quantity", "date")
 STATES = ("new", "pending", "partial", "checked")
+LEAD_ANGLES = ("lead", "lead_variant")
+EXCLUDED = {"wikidata", "wiki-links", "arxiv"}
+MONTH_NAMES = {
+    "en": "January February March April May June July August September October November December".split(),
+    "fr": "janvier février mars avril mai juin juillet août septembre octobre novembre décembre".split(),
+    "de": "Januar Februar März April Mai Juni Juli August September Oktober November Dezember".split(),
+    "es": "enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre".split(),
+}
 MAX_LEADS = 2000
 MAX_PER_HIT = 64
 CODE = re.compile(
-    r"(?<![0-9a-zA-Z_/@#-])([A-Z]{2,8}[-_][0-9]{1,6}[A-Z]?)(?![0-9a-zA-Z_/@#-])"
+    r"(?<![0-9a-zA-Z_/@#-])([A-Z]{2,8}[-_][0-9]{1,6}[A-Z]?)(?![0-9a-zA-Z_/@#-]|[.,][0-9])"
 )
 AMOUNT = re.compile(
     rf"(?<![{LATIN}_/@#+−-])(?<![0-9][.,'’])({SIGNED})({BODY}) ?({UNITS})"
@@ -45,7 +53,7 @@ def tokens(text: str):
     value = prose(text)
     if not re.search("[0-9]", value):
         return
-    for match in CODE.finditer(value):
+    for match in CODE.finditer(code_spelling(value)):
         yield "identifier", match[1]
     folded = value.casefold()
     for day, _ in occurrences(folded):
@@ -86,7 +94,7 @@ def collect(cfg: Settings, hits, *, annotate=False):
     names = [cfg.topic, *cfg.aliases]
     supplied = [*names, *(t.text for t in targets(cfg)[0])]
     skip = {term_key(token) for text in supplied for _, token in tokens(text)}
-    skip.update(term_key(text) for text in supplied)
+    skip.update(code_spelling(term_key(text)) for text in supplied)
     core = marked(cfg.topic)[0]
     if len(core) >= 2:
         names.append(core)
@@ -137,7 +145,7 @@ def collect(cfg: Settings, hits, *, annotate=False):
                 entry.links.add(link)
                 entry.hosts.add(host)
                 entry.sources.add(hit.get("source", ""))
-                if hit.get("angle") == "lead":
+                if hit.get("angle") in LEAD_ANGLES:
                     entry.responses.add((hit["query"], hit["result_id"]))
                 entry.count += 1
             else:
@@ -156,10 +164,70 @@ def followup(cfg, kind, token):
     return Question(f'{subject} "{token}"', lang, "lead", f"{kind}/{token}")
 
 
+def regional_token(kind, token, lang):
+    """Use established calendar words and preserve every recorded decimal digit."""
+    if kind == "identifier":
+        return token
+    if kind == "date":
+        day = calendar_day(token)
+        if not day or not day.year:
+            return token
+        y, m, d = day.year, day.month, day.day
+        if lang in ("zh", "ja"):
+            return f"{y:04d}年{m}月{d}日"
+        name = MONTH_NAMES[lang][m - 1]
+        if lang == "en":
+            return f"{name} {d}, {y:04d}"
+        if lang == "es":
+            return f"{d} de {name} de {y:04d}"
+        suffix = "." if lang == "de" else ""
+        return f"{d}{suffix} {name} {y:04d}"
+
+    match = NUMBER.fullmatch(token)
+    if not match:
+        return token
+    sign, raw, unit = match.groups()
+    if not unit:
+        return token
+    variants = body_variants(raw)
+    chosen = raw.replace(".", ",") if lang in ("fr", "de", "es") else raw.replace(",", ".")
+    # A single separator followed by three digits could indicate thousands.
+    amount = chosen if chosen in variants else raw
+    label = f"{sign}{amount} {unit}"
+    return f'"{label}"' if sign else label
+
+
+def alternatives(cfg, primary):
+    """One second wording per lead. Keep the existing per-lead source budget."""
+    channels = set(cfg.sources) - EXCLUDED
+    if cfg.mode != "exhaustive" and len(channels) < 2:
+        return list(primary)
+    extra = []
+    for question in primary:
+        kind, token = question.origin.split("/", 1)
+        subject, lang = cfg.topic, cfg.languages[0]
+        if question.lang == lang:
+            for alias in cfg.aliases:
+                guessed = language(alias)
+                if guessed != lang and guessed in cfg.languages:
+                    subject, lang = alias, guessed
+                    break
+        text = subject + " " + regional_token(kind, token, lang)
+        if text != question.text or lang != question.lang:
+            extra.append(Question(text, lang, "lead_variant", question.origin))
+    return [*primary, *extra]
+
+
+def primary_form(cfg, question):
+    if question.angle == "lead":
+        return question
+    return followup(cfg, *question.origin.split("/", 1))
+
+
 def automatic_limit(cfg):
     if not cfg.expand or cfg.mode == "quick":
         return 0
-    if not set(cfg.sources) - {"wikidata", "wiki-links", "arxiv"}:
+    if not set(cfg.sources) - EXCLUDED:
         return 0
     return 6 if cfg.mode == "exhaustive" else len(KINDS)
 
@@ -184,17 +252,18 @@ def summarize(cfg, jobs, hits):
     leads, limits = collect(cfg, hits, annotate=True)
     by_request = {}
     for job in jobs:
-        if job.get("angle") == "lead":
-            by_request.setdefault(job["text"], []).append(job)
-    baseline = {h["result_id"] for h in hits if h.get("angle") != "lead"}
+        if job.get("angle") in LEAD_ANGLES:
+            by_request.setdefault(job["origin"], []).append(job)
+    baseline = {h["result_id"] for h in hits if h.get("angle") not in LEAD_ANGLES}
     responses = {}
     for hit in hits:
-        if hit.get("angle") == "lead":
+        if hit.get("angle") in LEAD_ANGLES:
             responses.setdefault(hit["query"], set()).add(hit["result_id"])
     items = []
     for lead in leads:
         query = followup(cfg, lead.kind, lead.token)
-        rows = by_request.get(query.text, [])
+        rows = by_request.get(query.origin, [])
+        spellings = unique([query.text, *(r["text"] for r in rows)])
         done = sum(j["status"] in ("ok", "empty") for j in rows)
         if not rows:
             status = "new"
@@ -202,13 +271,15 @@ def summarize(cfg, jobs, hits):
             status = "pending"
         else:
             status = "checked" if done == len(rows) else "partial"
-        matches = {uid for term, uid in lead.responses if term == query.text}
+        matches = {uid for term, uid in lead.responses if term in spellings}
+        returned = {uid for text in spellings for uid in responses.get(text, ())}
         items.append({
             "kind": lead.kind, "term": lead.token, "query": query.text, "lang": query.lang,
+            "origin": query.origin, "queries": spellings,
             "status": status, "urls": len(lead.links), "hosts": len(lead.hosts),
             "observations": lead.count, "example": lead.proof,
             "planned_tasks": len(rows), "completed_tasks": done,
-            "returned_urls": len(responses.get(query.text, ())),
+            "returned_urls": len(returned),
             "new_matching_urls": len(matches - baseline),
         })
     return {

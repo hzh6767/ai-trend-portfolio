@@ -8,7 +8,7 @@ from datetime import date, timedelta
 
 from .catalog import SOURCES
 from .details import targets
-from .leads import KINDS, automatic_limit
+from .leads import KINDS, LEAD_ANGLES, automatic_limit
 from .model import Entity, Question, Settings, Task, language, term_key, unique
 from .urls import hostname
 
@@ -219,6 +219,7 @@ def tasks(cfg: Settings, terms: list[Question], extra: list[Question], priority=
     # Only the bounded first pass can propose new leads. Keep the user's
     # requested sites and time window ahead of these automatic suggestions.
     leads = [q for q in extra if q.angle == "lead"]
+    variants = {q.origin: q for q in extra if q.angle == "lead_variant"}
     lead_sources = detail_sources(cfg) if leads else []
 
     def channel(q, offset):
@@ -243,7 +244,7 @@ def tasks(cfg: Settings, terms: list[Question], extra: list[Question], priority=
 
     base([q for q in terms if q.angle not in ("base", "alias")])
     for q in extra:
-        if q.angle == "lead":
+        if q.angle in LEAD_ANGLES:
             continue
         if q.angle == "detail":
             for name in channels:
@@ -265,9 +266,9 @@ def tasks(cfg: Settings, terms: list[Question], extra: list[Question], priority=
                 )
             ):
                 add(name, q)
-    if len(lead_sources) > 1:
-        for q in leads:
-            add(channel(q, 1), q)
+    for q in leads:
+        if q.origin in variants or len(lead_sources) > 1:
+            add(channel(q, 1), variants.get(q.origin, q))
     for page in range(2, cfg.pages + 1):
         for term in terms:
             for name in cfg.sources:

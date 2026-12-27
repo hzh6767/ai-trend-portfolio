@@ -289,7 +289,8 @@ def execute(args):
                 example = row["example"]
                 print(f"[{row['kind']} · {row['status']}] {row['term']} · {row['hosts']} hosts")
                 print(f"  {example['field']} · {example['url']}\n  {example['text']}")
-                print(f"  Query · {row['query']}")
+                for text in row["queries"]:
+                    print(f"  Query · {text}")
             if any(result["limits"].values()):
                 print("Index limits", result["limits"])
             if result["next_offset"] is not None:

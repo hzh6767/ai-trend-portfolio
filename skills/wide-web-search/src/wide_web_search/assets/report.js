@@ -65,6 +65,7 @@
     no_hits:["本轮没有可用结果，仍需补搜。"],
   };
   let en = 0, tab = "results", source = "", facet = "", detail = "", leadTerm = "", page = 1;
+  let jobLead = null;
   const leads = a.leads?.items || [];
   const byLead = new Map();
   for (const hit of hits) {
@@ -164,7 +165,7 @@
       if (row.dates && Object.keys(row.dates).length) b.append(node("span",Object.entries(row.dates).map(([k,n])=>printedDate(k)+" × "+n).join(" · ")));
       if (row.review_urls) b.append(node("span",t("relatedYear")+" · "+row.review_urls,"warn"));
       b.addEventListener("click",()=>{
-        leadTerm="";
+        leadTerm="";jobLead=null;
         detail=detail===row.text ? "" : row.text;
         tab="results";page=1;source="";facet="";$("filter").value="";
         draw();
@@ -304,7 +305,7 @@
     return el;
   }
   function leadHits(x,query) {
-    const matches=!query || [x.term,x.query].some(value=>fold(value).includes(query));
+    const matches=!query || [x.term,...x.queries].some(value=>fold(value).includes(query));
     return (byLead.get(x.term)||[]).filter(({hit,field})=>
       (!source || source===hit.source) && (matches || [hit[field],hit.url,hit.source,hit.locator]
         .some(value=>fold(value).includes(query))));
@@ -318,7 +319,9 @@
     const entries=leadHits(x,query);
     const {hit,field}=entries.find(v=>v.hit.id===x.example.hit_id) || entries[0];
     el.append(detailBlock({hit,item:{field,status:"match"}}));
-    el.append(node("p",(en?"Follow-up query · ":"追查词 · ")+x.query,"mono"));
+    for (const wording of x.queries) {
+      el.append(node("p",(en?"Follow-up query · ":"追查词 · ")+wording,"mono"));
+    }
     if (x.planned_tasks) {
       el.append(node("p",en
         ? x.completed_tasks+"/"+x.planned_tasks+" tasks completed · "+x.returned_urls+" URLs returned · "+x.new_matching_urls+(x.new_matching_urls===1?" new match":" new matches")
@@ -333,7 +336,8 @@
         tab=log?"jobs":"results";page=1;facet="";detail="";
         leadTerm=log?"":x.term;
         if (log) source="";
-        $("filter").value=log?x.query:"";
+        jobLead=log?x:null;
+        $("filter").value="";
         draw();
         $(tab).focus({preventScroll:true});
         $("collection").scrollIntoView();
@@ -361,6 +365,7 @@
       return leadHits(x,query).length>0;
     }
     if (tab==="jobs") {
+      if (jobLead && (x.origin!==jobLead.origin || !["lead","lead_variant"].includes(x.angle))) return false;
       if (source && source!==x.source) return false;
       if (facet==="unresolvedOnly" && !a.unresolved_jobs.includes(x.key)) return false;
       if (facet==="cached" && !x.cached) return false;
@@ -385,7 +390,7 @@
     $("page").textContent=page+" / "+pages;
     $("prev").disabled=page===1; $("next").disabled=page===pages;
     const label=tab==="jobs"?"plan":tab==="leads"?"leads":"urls";
-    $("current").textContent=[source||t("all"),leadTerm||detail,visible.length+" / "+rows.length,t(label)].filter(Boolean).join(" · ");
+    $("current").textContent=[source||t("all"),jobLead?.term||leadTerm||detail,visible.length+" / "+rows.length,t(label)].filter(Boolean).join(" · ");
     $("cards").replaceChildren();
     const render=tab==="jobs"?jobCard:tab==="leads"?leadCard:resultCard;
     for (const x of visible.slice((page-1)*limit,page*limit)) $("cards").append(render(x,query));
@@ -396,10 +401,10 @@
   $("lang").onclick=()=>{en=1-en;draw();};
   $("filter").oninput=()=>{page=1;show();};
   $("facet").onchange=()=>{page=1;facet=$("facet").value;show();};
-  $("reset").onclick=()=>{page=1;source="";facet="";detail="";leadTerm="";$("filter").value="";draw();};
+  $("reset").onclick=()=>{page=1;source="";facet="";detail="";leadTerm="";jobLead=null;$("filter").value="";draw();};
   for (const key of ["results","leads","jobs"]) $(key).onclick=()=>{
     if (tab!==key) $("filter").value="";
-    tab=key;page=1;facet="";detail="";leadTerm="";checklist();tabs();show();
+    tab=key;page=1;facet="";detail="";leadTerm="";jobLead=null;checklist();tabs();show();
   };
   for (const key of ["prev","next"]) $(key).onclick=()=>{page+=key==="next"?1:-1;show();$("collection").scrollIntoView();};
   draw();

@@ -21,6 +21,14 @@ MARKED = re.compile(
 WESTERN = r"0-9a-z\u00c0-\u02af"
 
 
+CODE_DASHES = "-‐‑‒–−"
+
+
+def code_spelling(text: str) -> str:
+    """Unify typographic hyphens strictly inside letter-number identifiers."""
+    return re.sub(rf"(?<=[a-zA-Z])[{CODE_DASHES}](?=[0-9])", "-", text)
+
+
 @dataclass(frozen=True)
 class Target:
     text: str
@@ -32,6 +40,12 @@ class Target:
 def phrase(value: str) -> re.Pattern | Day:
     """Match a phrase without accepting 'art' in 'article' or 2024 in 12024."""
     key = term_key(value)
+    code = re.fullmatch(r"([a-z]{1,12})-([0-9]{1,12}[a-z]?)", code_spelling(key))
+    if code:
+        boundary = CODE_DASHES + WESTERN + "_"
+        return re.compile(
+            rf"(?<![{boundary}]){code[1]}[{CODE_DASHES}]{code[2]}(?![{boundary}]|[.,][0-9])"
+        )
     day = calendar_day(key)
     if day:
         return day
@@ -49,7 +63,7 @@ def phrase(value: str) -> re.Pattern | Day:
 
 def marked(topic: str):
     """Prefer a whole date or quoted phrase to any numbers inside it."""
-    value = unicodedata.normalize("NFKC", topic)
+    value = code_spelling(unicodedata.normalize("NFKC", topic))
     spans = [(m.start(), m.end(), m.group(), "date") for _, m in occurrences(value)]
     for match in MARKED.finditer(value):
         text = clean(next(part for part in match.groups() if part))

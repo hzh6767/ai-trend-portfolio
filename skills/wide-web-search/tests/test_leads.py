@@ -13,7 +13,12 @@ from wide_web_search.analysis import analyze
 from wide_web_search.catalog import SOURCES, settings
 from wide_web_search.engine import search
 from wide_web_search.exchange import load, merge
-from wide_web_search.leads import automatic_limit, collect, lead_page, tokens
+from wide_web_search.calendar_dates import calendar_day
+from wide_web_search.details import phrase
+from wide_web_search.leads import (
+    alternatives, automatic_limit, collect, followup, lead_page, regional_token, tokens,
+)
+from wide_web_search.model import term_key
 from wide_web_search.mcp import Session
 from wide_web_search.mentions import mentions
 from wide_web_search.planner import preview
@@ -81,6 +86,42 @@ class LeadTokens(unittest.TestCase):
         self.assertEqual(entries[0].token, "BB-2")
         copied = next(x for x in entries if x.token == "AA-1")
         self.assertEqual((copied.count, len(copied.links), len(copied.hosts)), (2, 1, 1))
+
+    def test_code_dashes_identify_the_same_observation(self):
+        for mark in ("-", "‐", "‑", "‒", "–", "−", "－"):
+            shown = f"CE{mark}6"
+            self.assertEqual(list(tokens("月球" + shown + "返回")), [("identifier", "CE-6")])
+            self.assertTrue(phrase(shown).search("probe ce-6 arrived"))
+            self.assertTrue(phrase("CE-6").search(term_key(shown)))
+        for other in ("CE-60", "CE-6.2", "CE-6-2", "XCE-6", "X-CE-6", "CE-6B"):
+            self.assertFalse(phrase("CE-6").search(term_key(other)))
+        self.assertEqual(list(tokens("CE-6.2")), [])
+        self.assertEqual(list(tokens("−1.5%")), [("quantity", "-1.5%")])
+
+    def test_six_local_calendar_spellings_preserve_the_day(self):
+        for lang in ("en", "zh", "ja", "fr", "de", "es"):
+            for month in range(1, 13):
+                value = f"2024-{month:02d}-17"
+                displayed = regional_token("date", value, lang)
+                self.assertEqual(calendar_day(displayed), calendar_day(value))
+                self.assertTrue(phrase(value).search(term_key(displayed)))
+            label = regional_token("quantity", "6.5m/s", lang)
+            self.assertEqual(label, "6,5 m/s" if lang in ("de", "es", "fr") else "6.5 m/s")
+            self.assertTrue(phrase("6.5m/s").search(term_key(label)))
+        self.assertEqual(regional_token("quantity", "1.234kg", "de"), "1.234 kg")
+        self.assertEqual(regional_token("quantity", "-12.5%", "fr"), '"-12,5 %"')
+
+    def test_secondary_subject_must_be_supplied_by_the_user(self):
+        cfg = settings("月球", aliases=["Moon"], sources=["hn", "wikipedia"])
+        item = followup(cfg, "identifier", "CE-6")
+        primary, other = alternatives(cfg, [item])
+        self.assertEqual((primary.text, other.text), ('Moon "CE-6"', "月球 CE-6"))
+        self.assertEqual((primary.lang, other.lang), ("en", "zh"))
+        self.assertEqual(primary.origin, other.origin)
+        cfg = replace(cfg, aliases=())
+        primary, other = alternatives(cfg, [followup(cfg, "date", "2024-06-25")])
+        self.assertEqual(other.text, "月球 2024年6月25日")
+        self.assertEqual(primary.lang, other.lang)
 
     def test_caps_are_explicit(self):
         hit = {"title": "Moon AA-1 BB-2 CC-3 DD-4", "url": "https://example.org/"}
@@ -234,6 +275,38 @@ class Followup(unittest.TestCase):
             self.assertEqual(hit["lead_evidence"][item["term"]], item["example"]["field"])
         self.assertNotIn("lead_evidence", doc.hits[3])
         self.assertNotIn("lead_evidence", doc.hits[4])
+
+    def test_variants_share_status_and_do_not_double_count_a_common_url(self):
+        def fixture(spec, timeout):
+            query = parse_qs(urlsplit(spec.url).query)["query"][0]
+            if query == "Moon AB-22":
+                self.calls.append(query)
+                return feed(row("archive", "Moon AB‑22"), row("second", "Moon AB‑22"))
+            return self.fetch(spec, timeout)
+
+        cfg = replace(self.cfg, mode="exhaustive")
+        doc = analyze(search(cfg, fetcher=fixture))
+        self.assertEqual(len(self.calls), 7)
+        self.assertIn("Moon June 25, 2024", self.calls)
+        self.assertIn("Moon 1935.3 g", self.calls)
+        item = lead_page(doc, kind="identifier", status="checked")["leads"][0]
+        self.assertEqual(item["term"], "AB-22")
+        self.assertEqual(item["queries"], ['Moon "AB-22"', "Moon AB-22"])
+        self.assertEqual((item["planned_tasks"], item["completed_tasks"]), (2, 2))
+        self.assertEqual((item["returned_urls"], item["new_matching_urls"]), (5, 2))
+        self.assertEqual(item["urls"], 3)
+        self.assertEqual(len(set(self.calls)), len(self.calls))
+
+    def test_secondary_wording_stays_pending_if_the_budget_runs_out(self):
+        cfg = replace(self.cfg, mode="exhaustive", budget=4)
+        doc = analyze(search(cfg, fetcher=self.fetch))
+        self.assertEqual(len(self.calls), 4)
+        self.assertEqual(lead_page(doc, status="partial")["total"], 3)
+        self.assertEqual(lead_page(doc, status="checked")["total"], 0)
+        for item in lead_page(doc, status="partial")["leads"]:
+            self.assertEqual((item["planned_tasks"], item["completed_tasks"]), (2, 1))
+            self.assertTrue(any(j["reason"] == "budget" for j in doc.audit["jobs"]
+                                if j.get("origin") == item["origin"]))
 
     def test_client_control_and_validation(self):
         session = Session(runner=lambda cfg: search(cfg, fetcher=self.fetch))
