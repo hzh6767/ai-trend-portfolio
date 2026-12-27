@@ -6,7 +6,7 @@ Research public information in several languages, preserve every observation tha
 
 ## Start with a local example
 
-Extract [the 1.2.0 skill ZIP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.2.0/downloads/wide-web-search-v1.2.0/wide-web-search-1.2.0.zip) or enter `skills/wide-web-search` in this repository. Run these commands from that directory.
+Extract [the 1.3.0 skill ZIP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.3.0/downloads/wide-web-search-v1.3.0/wide-web-search-1.3.0.zip) or enter `skills/wide-web-search` in this repository. Run these commands from that directory.
 
 ~~~sh
 python scripts/search.py demo --out research/demo
@@ -25,7 +25,7 @@ python scripts/search.py inspect research/moon --match nasa --json
 python scripts/search.py search --resume research/moon --pages 4 --budget 60 --json
 ~~~
 
-For the [standalone archive](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.2.0/downloads/wide-web-search-v1.2.0/wide-web-search.pyz) replace `python scripts/search.py` with `python wide-web-search.pyz`. A wheel or `python -m pip install .` also installs the `wide-web-search` command.
+For the [standalone archive](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.3.0/downloads/wide-web-search-v1.3.0/wide-web-search.pyz) replace `python scripts/search.py` with `python wide-web-search.pyz`. A wheel or `python -m pip install .` also installs the `wide-web-search` command.
 
 | Mode | Default providers | Request budget | Core pages | Soft deadline |
 | --- | ---: | ---: | ---: | ---: |
@@ -38,6 +38,23 @@ The planner rotates names across providers so a small budget can cover more alia
 Fixed-size feeds and indexes can return more than the requested page size. Up to 100 usable records are kept per such response. Retries count toward the budget. The deadline stops new work. Socket operations in progress can finish later. Pass `--no-expand` to disable automatic follow-ups. Use `--sources` to replace the default source set.
 
 The first pass uses the topic and explicit aliases. The second can add translated labels from matching entity records, terms for official statements, recent coverage, criticism, documents, other perspectives and time windows. Use `--languages en,zh`, with the primary language first. Available languages are Chinese, English, Japanese, French, German and Spanish. Supply your own translations for complex questions. A domain preference adds targeted queries. Date options mark uncertain and out-of-range leads while preserving them for inspection.
+
+## Discover leads omitted from the initial question
+
+A short identifier, dated event or measurement in an initial public result can point to an appendix or correction. Deep mode selects up to three new terms. Exhaustive mode selects up to six. The system keeps the subject in each query and uses only the requested providers. Each term has at most two lookups. Secondary wording can use another user-supplied name, a regional date or a localized decimal.
+
+~~~sh
+python scripts/search.py demo --discovery --out research/station
+python scripts/search.py leads research/station --json
+python scripts/search.py leads research/station --status pending
+python scripts/search.py mentions research/station "6.5m/s" --also "海风观测站"
+~~~
+
+Open `research/station/report.html`, select **English**, then **Discovered leads**. In this fictional example, the search for `HF-27` returns four URLs. One repeats a link, one is off topic and one lacks the identifier. Only one adds a new matching URL. Look up the measurement to compare two spellings in the saved excerpts.
+
+Use `--status new` for unscheduled suggestions, `pending` when no planned lookup completed, `partial` for incomplete plans or `checked` when all planned queries received responses. Empty responses count as completed. A lead can still be unrelated or incorrect. `--kind` accepts `identifier`, `quantity` or `date`. Use `next_offset` for pagination.
+
+Automatic lookups share the normal budget and respect provider cooldowns. Only first-page results for the original topic and aliases seed lookups. Additional discoveries remain available offline, including in quick mode and with `--no-expand`. The index holds up to 64 new terms per observation and 2,000 terms per report. Inspect `limits`, then use `mentions` to search the underlying text directly.
 
 ## Check key details
 
@@ -65,6 +82,8 @@ For another batch, run `read` on the previous output folder with the same terms 
 The reader considers short headings, lists and table rows. Look at `unquoted_terms` in the reading log for terms found outside the three excerpts. Check these in the original page or do a focused pass with a different term list.
 
 Pass an exact host from the raw URL. The reader checks publisher rules and limits requests to qualifying HTTPS HTML pages. It stores up to three short matching passages per page. Verify dates, claims and context against the original publication. See the [format guide](references/formats.md) for restrictions and examples.
+
+Numeric matching recognizes equivalent decimal formatting such as `1,935.3` and `1.935,3`. It preserves signs, percentages and trailing zeros. Ambiguous forms such as `1,234` need individual queries. Unit conversion is outside the matcher. Typographic dashes inside short identifiers can match the ordinary hyphen.
 
 ### Find a detail after the search
 

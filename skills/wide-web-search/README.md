@@ -6,7 +6,7 @@
 
 ## 三分钟上手
 
-下载 [wide-web-search-1.2.0.zip](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.2.0/downloads/wide-web-search-v1.2.0/wide-web-search-1.2.0.zip)，解压后进入 `wide-web-search`。也可以直接进入本仓库的 `skills/wide-web-search`。
+下载 [wide-web-search-1.3.0.zip](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.3.0/downloads/wide-web-search-v1.3.0/wide-web-search-1.3.0.zip)，解压后进入 `wide-web-search`。也可以直接进入本仓库的 `skills/wide-web-search`。
 
 ~~~sh
 python scripts/search.py demo --out research/demo
@@ -15,7 +15,7 @@ python scripts/search.py search "月球探测" --alias "lunar exploration" --sit
 
 第一条命令用虚构数据生成离线示例。第二条会把公开检索词发给所选服务。打开输出目录里的 **report.html**，可以筛选来源、展开原始摘要、查找弱相关线索，或者切换到“搜索记录”看哪些查询失败了。报告自带中英文界面，可以离线打开。
 
-也可以直接使用 [单文件程序 wide-web-search.pyz](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.2.0/downloads/wide-web-search-v1.2.0/wide-web-search.pyz)。下载后建议核对 [SHA-256 校验值](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.2.0/downloads/wide-web-search-v1.2.0/SHA256SUMS.txt)。
+也可以直接使用 [单文件程序 wide-web-search.pyz](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.3.0/downloads/wide-web-search-v1.3.0/wide-web-search.pyz)。下载后建议核对 [SHA-256 校验值](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.3.0/downloads/wide-web-search-v1.3.0/SHA256SUMS.txt)。
 
 ~~~sh
 python wide-web-search.pyz search "詹姆斯·韦伯太空望远镜" --alias "James Webb Space Telescope" --mode exhaustive --out research/webb
@@ -33,6 +33,25 @@ python wide-web-search.pyz search "詹姆斯·韦伯太空望远镜" --alias "Ja
 
 > 用 $wide-web-search 查 2024 年月球计时标准的进展。先查 NASA 原始公告，再查独立报道和更正。区分原文发布时间与其他网站转载的时间。列出仍有分歧的细节并附链接。
 
+## 自动追查没写进问题的线索
+
+`deep` 和 `exhaustive` 会检查首轮结果中与主题同条出现的短编号、带单位的数值和有年份的日期。例如一篇报道提到观测站的仪器编号，后续检索可以沿着编号找到附表或更正声明。追查只用你已经选择的检索服务，计入原有请求和时间上限。程序不会自动打开检索结果中的网址。
+
+试试这组离线演示。所有名称、记录和网址都是虚构的。
+
+~~~sh
+python scripts/search.py demo --discovery --out research/station
+python scripts/search.py leads research/station --json
+python scripts/search.py leads research/station --status pending
+python scripts/search.py mentions research/station "6.5m/s" --also "海风观测站"
+~~~
+
+打开 `research/station/report.html`，点 **发现的线索**。选 `HF-27` 的 **查看追查记录**，可以看到该次查询返回了 4 个网址。其中一个重复，一个离题，一个没写出编号，只有一个新增匹配。再选 `6.5m/s` 的 **查看命中网址**，对照两条记录里的 `6.5 m/s` 和 `6,5 m/s`。
+
+- 默认深度最多选 3 个新词，全面模式最多选 6 个。每个词最多安排两项追查，优先手工指定的未命中细节、网站和日期条件。多语言追查只会使用已有主题和你提供的别名。
+- 选 `--status new` 查看没列入自动计划的线索，`pending` 看还没有成功响应的计划，`partial` 看部分完成的计划，`checked` 看收到全部响应的计划。空结果也属于完成。要判断事实，仍需核对原文和独立来源。
+- 追查返回的新词会留在清单里，不再自动发起下一轮请求。使用 `quick` 或 `--no-expand` 可以关闭自动追查。已保存的材料仍可离线整理。[识别范围和索引限制](references/formats.md)
+
 ## 核对容易遗漏的细节
 
 把关键日期、名称或数字作为 `--detail` 传入。每个细节都有独立统计，可以从报告直接筛出有关网址。
@@ -47,6 +66,7 @@ python scripts/search.py inspect research/sample --detail "2024-06-25" --json
 - **提及网址**　只匹配标题、摘要和摘录。查询词、网址、发布时间元数据和未打开的目录链接不计入。
 - **共同出现**　同一条记录同时提到细节和主题、核心词或别名。**摘录命中**只统计实际取得或导入的摘录。这两项都要结合上下文判断。
 - **日期复核**　可识别常见中、日、英、德、法、西文日期格式。指定完整日期时，月日相同但年份不同或不明的记录单独列出，不算准确命中。`inspect --detail` 会一并返回这些记录，便于复核。
+- **数值与编号**　`1,935.3`、`1.935,3` 和 `1935.3` 可一起查。符号、百分号、小数精度以及指定的单位会保留。对 `1,234` 这样含义不唯一的用法，需分别检索。编号 `CE-6` 也会匹配排版用的连字符，如 `CE‑6`。
 - **候选官网**　从 Wikidata 的网站属性 P856 提取线索。查看对应的实体和说明，留意重名、过期或错误链接。不会自动请求这些站点。[24 个对象的测试方法与结果](references/website-test.md)
 
 ## 搜完才想起一个细节
@@ -79,9 +99,9 @@ python scripts/search.py search "日食" --alias "solar eclipse" --languages zh,
 python scripts/search.py search --resume research/eclipse --pages 5 --budget 60 --json
 ~~~
 
-- **名称检索记录**　先轮换主题、别名和来源，尽可能让不同名称早点得到查询机会。当别名与来源的组合将用光额度时，为未命中细节、限站或时间查询预留最多三分之一的请求机会。重试、限流和超时都可能影响执行。查看 `term_coverage`，区分没有完成查询的名称和查过但没有网址的名称。
+- **名称检索记录**　先轮换主题、别名和来源，尽可能让不同名称早点得到查询机会。当别名与来源的组合将用光额度时，为未命中细节、限站、时间及自动追查预留最多三分之一的请求机会。重试、限流和超时都可能影响执行。查看 `term_coverage`，区分没有完成查询的名称和查过但没有网址的名称。
 - **扩词**　优先用原词和手工别名，随后尝试从百科和实体标签中找到与原名匹配的其他语言名称。中文条目名称精确匹配时会尝试补搜简体或繁体标题。再补充原始公告、近期消息、争议、文档和更正等角度。复杂句子不会被自动准确翻译，可重复传入 `--alias`。
-- **多语言**　支持 `zh,en,ja,fr,de,es`，第一项为主语言。未指定时会尝试识别中文、日文和英文。`--no-expand` 关闭自动扩词、自动提取细节和候选官网查找，仍保留显式别名、细节、指定站点和日期查询。
+- **多语言**　支持 `zh,en,ja,fr,de,es`，第一项为主语言。未指定时会尝试识别中文、日文和英文。`--no-expand` 关闭自动扩词、从主题自动提取细节、线索追查和候选官网查找，仍保留显式别名、细节、指定站点和日期查询。
 - **收集细节**　按规范化网址合并同一链接，保留不同摘要和原始网址。同标题的不同网址会分别保留。排序使用每个来源的最佳名次、主题匹配和站点多样性，不将排名当作可信度。
 - **日期和站点**　`--site` 增加定向查询和排序权重。`--since`、`--until` 是关注范围。日期不明、范围以外和只提供更新时间的资料仍然保留，可在报告里筛选。
 - **继续搜索**　`--resume` 复用成功页和空结果，允许加深页数、调整本次额度。要找新的变化，请使用新目录再运行 `diff`。不要让多个进程同时写同一个目录。

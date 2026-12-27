@@ -74,6 +74,17 @@ class Distribution(unittest.TestCase):
         version = self.invoke(skill / "scripts/search.py", "--version")
         self.assertEqual(version.strip(), __version__)
 
+    def test_standalone_discovery_walkthrough(self):
+        app = self.dist / APP
+        folder = self.root / "测站 report"
+        self.invoke(app, "demo", "--discovery", "--out", folder, "--json")
+        data = json.loads(self.invoke(app, "leads", folder, "--status", "checked", "--json"))
+        self.assertEqual([item["term"] for item in data["leads"]], ["HF-27", "6.5m/s"])
+        self.assertEqual([item["new_matching_urls"] for item in data["leads"]], [1, 1])
+        values = json.loads(self.invoke(app, "mentions", folder, "6.5m/s", "--json"))
+        self.assertEqual(values["matched_urls"], 2)
+        self.assertTrue(json.loads(self.invoke(app, "verify", folder, "--json"))["ok"])
+
     def test_zipapp_verifies_and_searches_its_own_offline_example(self):
         app = self.dist / APP
         folder = self.root / "wide search"
