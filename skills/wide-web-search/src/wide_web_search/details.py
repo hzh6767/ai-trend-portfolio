@@ -9,13 +9,14 @@ from dataclasses import dataclass
 
 from .calendar_dates import Day, calendar_day, occurrences
 from .model import Settings, clean, language, term_key, unique
+from .quantities import BODY, SIGNED, UNITS, amount_pattern
 
 # Explicit details always come first. Automatic discovery uses only the public topic.
 MARKED = re.compile(
     r'"([^"]{1,120})"|“([^”]{1,120})”|「([^」]{1,120})」|《([^》]{1,120})》'
     r"|(?<![a-zA-Z0-9])([A-Za-z]{1,12}[-_][0-9]{1,12}[a-zA-Z]?"
     r"|[0-9]{4}[-/][0-9]{1,2}(?:[-/][0-9]{1,2})?"
-    r"|[0-9]{1,12}[.][0-9]{1,8}%?|[0-9]{2,12}%?)(?![a-zA-Z0-9])"
+    rf"|{SIGNED}{BODY}(?: ?(?i:{UNITS}))?)(?![a-zA-Z0-9])"
 )
 WESTERN = r"0-9a-z\u00c0-\u02af"
 
@@ -34,19 +35,16 @@ def phrase(value: str) -> re.Pattern | Day:
     day = calendar_day(key)
     if day:
         return day
+    amount = amount_pattern(key)
+    if amount:
+        return amount
     before = rf"(?<![{WESTERN}])" if re.match(rf"[{WESTERN}]", key) else ""
     after = rf"(?![{WESTERN}])" if re.search(rf"[{WESTERN}]$", key) else ""
     if key and key[0].isdigit():
         before += r"(?<![0-9][.,])"
     if key and key[-1].isdigit():
         after += r"(?![.][0-9])"
-    literal = re.escape(key)
-    if re.fullmatch(r"[0-9]{4,12}\.[0-9]+", key):
-        integer, decimal = key.split(".")
-        chunks = re.findall(r"[0-9]{1,3}(?=(?:[0-9]{3})*$)", integer)
-        grouped = r"[, ]".join(chunks) + r"\." + decimal
-        literal = "(?:" + literal + "|" + grouped + ")"
-    return re.compile(before + literal + after)
+    return re.compile(before + re.escape(key) + after)
 
 
 def marked(topic: str):
@@ -56,6 +54,8 @@ def marked(topic: str):
     for match in MARKED.finditer(value):
         text = clean(next(part for part in match.groups() if part))
         if match[5]:
+            if len(text) == 1 and text.isdigit():
+                continue
             if any(match.start() < end and match.end() > start for start, end, _, _ in spans):
                 continue
             origin = "identifier"
