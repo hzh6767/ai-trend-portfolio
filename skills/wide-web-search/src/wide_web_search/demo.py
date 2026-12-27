@@ -80,3 +80,27 @@ def discovery_demo():
     doc = analyze(search(cfg, fetcher=fixture))
     doc.audit["demo"] = True
     return doc
+
+
+def update_demo():
+    """A second independent search with a correction, a repeat and a new URL."""
+    cfg = settings(
+        "海风观测站", sources=["hn"], mode="quick", budget=1, retries=0,
+        details=["仪器", "7.2 m/s"],
+    )
+    examples = [
+        ("observation?utm_source=update", "海风观测站 HF-27", "更正公告，读数改为 7.2 m/s。"),
+        ("appendix", "海风观测站附录", "记录 HF-27 和 HF-29 使用不同仪器。"),
+        ("notice", "海风观测站校准通知", "仪器 HF-27 已于 2025年7月4日完成校准。"),
+    ]
+
+    def fixture(spec, timeout):
+        items = [
+            {"title": title, "story_text": text, "url": "https://example.org/" + path}
+            for path, title, text in examples
+        ]
+        return json.dumps({"hits": items, "nbPages": 1}).encode()
+
+    doc = analyze(search(cfg, fetcher=fixture))
+    doc.audit["demo"] = True
+    return doc

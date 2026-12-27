@@ -268,3 +268,14 @@ class Collections(unittest.TestCase):
         self.assertIn("| R2 | Station | 3 | 1 | 1 | 1 |", text)
         self.assertIn("R1 / R2", text)
         self.assertIn("补充内容 R2", text)
+
+    def test_another_studys_checklist_cannot_erase_a_previous_automatic_lead(self):
+        cfg = sample([], name="Other", details=["HF-27"])
+        doc = joined(cfg, discovery_demo())
+        item = next(x for x in doc.audit["leads"]["items"] if x["term"] == "HF-27")
+        self.assertEqual(item["status"], "checked")
+        self.assertEqual(item["returned_urls"], 4)
+        self.assertEqual(item["queries"], ['海风观测站 "HF-27"'])
+        self.assertEqual(item["query"], item["queries"][0])
+        self.assertEqual(item["lang"], "zh")
+        self.assertEqual(doc.audit["details"][0]["text"], "HF-27")

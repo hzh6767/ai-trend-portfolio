@@ -11,7 +11,7 @@ from . import __version__
 from .analysis import analyze
 from .batches import CONTRIBUTIONS, selection
 from .catalog import settings, source_list
-from .demo import demo, discovery_demo
+from .demo import demo, discovery_demo, update_demo
 from .engine import search
 from .exchange import compare, load, merge
 from .integrity import verify
@@ -153,7 +153,12 @@ def parser():
             )
             cmd.add_argument("--timeout", type=float, default=10)
         if operation == "demo":
-            cmd.add_argument(
+            fixture = cmd.add_mutually_exclusive_group()
+            fixture.add_argument(
+                "--update", action="store_true",
+                help="Simulate a second independent search with updated evidence",
+            )
+            fixture.add_argument(
                 "--discovery", action="store_true",
                 help="Simulate a first pass and two factual follow-ups offline",
             )
@@ -410,7 +415,7 @@ def execute(args):
                 args.run, args.host, limit=args.limit, terms=args.term, timeout=args.timeout
             )
         elif command == "demo":
-            doc = discovery_demo() if args.discovery else demo()
+            doc = discovery_demo() if args.discovery else update_demo() if args.update else demo()
         else:
             doc = merge(args.run, args.files)
         fresh(folder)

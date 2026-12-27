@@ -47,6 +47,26 @@ class LeadTokens(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(list(tokens(text)), [])
 
+    def test_cjk_punctuation_separates_prose_from_web_and_email_addresses(self):
+        for open_mark, close_mark in [
+            ("，", "。"), ("（", "）"), ("「", "」"), ("【", "】"), ("；", "，"),
+        ]:
+            text = f"海风观测站 HF-27{open_mark}https://example.org/AA-99/2026-01-01?q=99%{close_mark}读数6.5m/s"
+            self.assertEqual(set(tokens(text)), {("identifier", "HF-27"), ("quantity", "6.5m/s")})
+        self.assertEqual(
+            list(tokens("本周记录，AB-88@sender.example，观测日期为2025年7月3日。")),
+            [("date", "2025-07-03")],
+        )
+
+    def test_cjk_subject_touching_an_address_is_not_discarded_or_invented(self):
+        cfg = settings("海风观测站")
+        hits = [
+            {"title": "海风观测站（https://example.org/AA-11）HF-27", "url": "https://example.org/a"},
+            {"title": "资料，https://example.org/海风观测站，HF-99", "url": "https://example.org/b"},
+        ]
+        leads, _ = collect(cfg, hits)
+        self.assertEqual([(x.token, x.count) for x in leads], [("HF-27", 1)])
+
     def test_conservative_locale_equivalence(self):
         expected = {
             ("identifier", "CE-6"), ("date", "2024-06-25"), ("quantity", "1935.3g"),

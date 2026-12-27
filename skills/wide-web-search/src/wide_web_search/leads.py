@@ -41,12 +41,25 @@ AMOUNT = re.compile(
 ADDRESS = re.compile(r"://|www\.|@|[a-z0-9]\.[a-z]{2,}/", re.IGNORECASE)
 
 
+# In Chinese and Japanese a URL often touches both surrounding sentences.
+# Split before NFKC turns ， or （ into ASCII punctuation allowed in a URL.
+PROSE_BOUNDARIES = re.compile(r"([，。！？；、【】「」『』《》（）〈〉])")
+
+
 def prose(text: str):
-    """Skip URL and email fragments even when they appear in the snippet."""
+    """Keep surrounding prose while excluding compact URL and email fragments."""
     value = unicodedata.normalize("NFKC", text)
     if not ADDRESS.search(value):
         return value
-    return re.sub(r"\S+", lambda m: " " if ADDRESS.search(m[0]) else m[0], value)
+
+    def remove(match):
+        fragment = match[0]
+        return " " if ADDRESS.search(fragment) else fragment
+
+    return "".join(
+        re.sub(r"\S+", remove, unicodedata.normalize("NFKC", part))
+        for part in PROSE_BOUNDARIES.split(text)
+    )
 
 
 def tokens(text: str):
@@ -90,13 +103,16 @@ class Lead:
         )
 
 
-def collect(cfg: Settings, hits, *, annotate=False, names=(), checklist=None):
+def collect(cfg: Settings, hits, *, annotate=False, names=(), checklist=None, keep=()):
     """Round-robin by type so a long chronology cannot hide a single measurement."""
     names = [cfg.topic, *cfg.aliases, *names]
     values = targets(cfg)[0] if checklist is None else checklist
     supplied = [*names, *(t.text for t in values)]
     skip = {term_key(token) for text in supplied for _, token in tokens(text)}
     skip.update(code_spelling(term_key(text)) for text in supplied)
+    # A term from one study can be on another study's explicit checklist.
+    # Retain its earlier follow-up record when rebuilding a combined report.
+    skip.difference_update(term_key(text) for text in keep)
     core = marked(cfg.topic)[0]
     if len(core) >= 2:
         names.append(core)
@@ -110,8 +126,8 @@ def collect(cfg: Settings, hits, *, annotate=False, names=(), checklist=None):
         if not any(re.search("[0-9]", text) for text in parts.values()):
             continue
         topical = set()
-        for key, value in parts.items():
-            visible = prose(value)
+        for key in parts:
+            visible = term_key(prose(hit[key]))
             if any(pattern.search(visible) for pattern in subjects):
                 topical.add(key)
         if not topical:
@@ -148,7 +164,7 @@ def collect(cfg: Settings, hits, *, annotate=False, names=(), checklist=None):
                 entry.hosts.add(host)
                 entry.sources.add(hit.get("source", ""))
                 if hit.get("angle") in LEAD_ANGLES:
-                    entry.responses.add((hit["query"], hit["result_id"]))
+                    entry.responses.add((hit["task"], hit["result_id"]))
                 entry.count += 1
             else:
                 continue
@@ -249,9 +265,12 @@ def discover(cfg, primary):
     return [followup(cfg, x.kind, x.token) for x in leads[:limit]]
 
 
-def summarize(cfg, jobs, hits, *, names=(), checklist=None):
+def summarize(cfg, jobs, hits, *, names=(), checklist=None, batches=()):
     """Also index later pages and local additions. No new requests here."""
-    leads, limits = collect(cfg, hits, annotate=True, names=names, checklist=checklist)
+    keep = {term for b in batches for term in b.get("indexed_leads", [])}
+    leads, limits = collect(
+        cfg, hits, annotate=True, names=names, checklist=checklist, keep=keep,
+    )
     by_request = {}
     for job in jobs:
         if job.get("angle") in LEAD_ANGLES:
@@ -260,12 +279,13 @@ def summarize(cfg, jobs, hits, *, names=(), checklist=None):
     responses = {}
     for hit in hits:
         if hit.get("angle") in LEAD_ANGLES:
-            responses.setdefault(hit["query"], set()).add(hit["result_id"])
+            responses.setdefault(hit["task"], set()).add(hit["result_id"])
     items = []
     for lead in leads:
         query = followup(cfg, lead.kind, lead.token)
         rows = by_request.get(query.origin, [])
-        spellings = unique([query.text, *(r["text"] for r in rows)])
+        spellings = unique(r["text"] for r in rows) or [query.text]
+        task_ids = {r["key"] for r in rows}
         done = sum(j["status"] in ("ok", "empty") for j in rows)
         if not rows:
             status = "new"
@@ -273,10 +293,11 @@ def summarize(cfg, jobs, hits, *, names=(), checklist=None):
             status = "pending"
         else:
             status = "checked" if done == len(rows) else "partial"
-        matches = {uid for term, uid in lead.responses if term in spellings}
-        returned = {uid for text in spellings for uid in responses.get(text, ())}
+        matches = {uid for task, uid in lead.responses if task in task_ids}
+        returned = {uid for key in task_ids for uid in responses.get(key, ())}
         items.append({
-            "kind": lead.kind, "term": lead.token, "query": query.text, "lang": query.lang,
+            "kind": lead.kind, "term": lead.token, "query": spellings[0],
+            "lang": rows[0]["lang"] if rows else query.lang,
             "origin": query.origin, "queries": spellings,
             "status": status, "urls": len(lead.links), "hosts": len(lead.hosts),
             "observations": lead.count, "example": lead.proof,

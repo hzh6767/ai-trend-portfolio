@@ -84,6 +84,7 @@ def snapshot(doc, fingerprint, files=None):
         "started": a["started"], "finished": a["finished"], "attempts": a["attempts"],
         "original_hits": len(doc.hits), "original_tasks": len(a["jobs"]),
         "original_gaps": a["gaps"], "demo": bool(a.get("demo")),
+        "indexed_leads": [r["term"] for r in a["leads"]["items"]],
         **({"read_scope": a["read_scope"]} if "read_scope" in a else {}),
         **({"files": files} if files else {}),
     }

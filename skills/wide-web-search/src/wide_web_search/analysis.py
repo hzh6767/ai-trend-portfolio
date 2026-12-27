@@ -303,7 +303,7 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
         cfg, terms, rows, hits, results, checklist=checklist, names=names,
     )
     detail_overflow += overflow
-    leads = summarize_leads(cfg, rows, hits, names=names, checklist=checklist)
+    leads = summarize_leads(cfg, rows, hits, names=names, checklist=checklist, batches=batches)
     collection = reindex(batches, rows, hits, results) if batches else None
     stats = _source_stats(cfg, rows, hits)
     coverage = coverage_by_term(terms, rows, hits)

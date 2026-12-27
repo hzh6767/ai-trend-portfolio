@@ -85,6 +85,24 @@ class Distribution(unittest.TestCase):
         self.assertEqual(values["matched_urls"], 2)
         self.assertTrue(json.loads(self.invoke(app, "verify", folder, "--json"))["ok"])
 
+    def test_standalone_combines_old_and_updated_observations(self):
+        app = self.dist / APP
+        first = self.root / "旧 资料"
+        second = self.root / "第二次搜索"
+        combined = self.root / "combined result"
+        self.invoke(app, "demo", "--discovery", "--out", first)
+        self.invoke(app, "demo", "--update", "--out", second)
+        info = json.loads(self.invoke(app, "combine", first, second, "--out", combined, "--json"))
+        self.assertEqual((info["counts"]["hits"], info["counts"]["urls"]), (9, 6))
+        last = info["collection"]["runs"][1]
+        self.assertEqual((last["new_urls"], last["updated_urls"], last["new_variants"]), (1, 1, 2))
+        rows = json.loads(self.invoke(
+            app, "inspect", combined, "--batch", "R2", "--change", "new_evidence", "--json"
+        ))
+        self.assertEqual(rows["total"], 1)
+        self.assertIn("7.2 m/s", rows["results"][0]["matching_hit"]["snippet"])
+        self.assertTrue(json.loads(self.invoke(app, "verify", combined, "--json"))["ok"])
+
     def test_zipapp_verifies_and_searches_its_own_offline_example(self):
         app = self.dist / APP
         folder = self.root / "wide search"
