@@ -2,9 +2,22 @@
 
 Ten small, auditable AI engineering projects focused on the production trends that matter now: agent reliability, RAG evaluation, prompt-injection defense, structured outputs, model routing, cost observability, trace analysis, privacy, semantic caching, drift monitoring, and tool contracts.
 
-Every project is self-contained, uses the Python standard library at runtime, has a CLI, and includes unit tests. No project requires an API key or makes a network request.
+The ten projects below are self-contained offline CLIs with unit tests and a Python standard-library runtime. They require no API keys.
 
-## Projects
+## Wide Web Search · AI 多源检索
+
+[使用说明](skills/wide-web-search) · [Agent Skill](skills/wide-web-search/SKILL.md) · [Downloads](https://github.com/hzh6767/ai-trend-portfolio/releases/tag/wide-web-search-v1.0.0) · [English guide](skills/wide-web-search/README.en.md)
+
+**[Wide Web Search](skills/wide-web-search)** is a standalone agent skill, command-line research tool and local MCP server. It expands multilingual queries, preserves source observations, tracks failed or unfinished work and produces searchable offline reports. Public searches submit terms to selected providers. The demo and test suite stay offline.
+
+~~~sh
+python skills/wide-web-search/scripts/search.py demo --out research/demo
+python skills/wide-web-search/scripts/search.py search "月球探测" --alias "lunar exploration" --out research/moon
+~~~
+
+Open `research/moon/report.html` to review the results, source coverage and follow-up queries.
+
+## Offline projects
 
 | Project | Focus |
 | --- | --- |
@@ -27,7 +40,7 @@ Use Python 3.10 or newer on Linux, macOS or Windows. The runner uses the selecte
 python run_all_checks.py
 ```
 
-PowerShell users can select an interpreter with `./run_all_checks.ps1 -Python python`. The runner executes each unit suite, compiles the source and tests, then checks all ten CLIs with disposable offline examples. It verifies both the output and expected exit code, including the scanner's blocked demo.
+PowerShell users can select an interpreter with `./run_all_checks.ps1 -Python python`. The runner executes each unit suite, compiles the source and tests, then checks all ten CLIs with disposable offline examples. It verifies both the output and expected exit code, including the scanner's blocked demo. It also runs the search skill's offline tests and synthetic example.
 
 ## Working with your own data
 
@@ -39,7 +52,7 @@ PowerShell users can select an interpreter with `./run_all_checks.ps1 -Python py
 
 ## Audit Boundary
 
-The projects are intentionally offline and deterministic. Inputs are treated as untrusted data, malformed records fail closed, and the demos do not contact model providers. Use these examples as engineering references. Validate thresholds and prices against the data and providers you actually use.
+The ten offline projects and their test fixtures are deterministic. Inputs are treated as untrusted data, malformed records fail closed, and the demos do not contact model providers. Use these examples as engineering references. Validate thresholds and prices against the data and providers you actually use. The optional search skill has its own [data and access boundaries](skills/wide-web-search/references/formats.md).
 
 ## License
 

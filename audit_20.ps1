@@ -4,7 +4,10 @@ param(
 
 $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
-$projects = @(Get-ChildItem $root -Directory | Where-Object { $_.Name -notin @(".git", ".github") })
+$projects = @(Get-ChildItem $root -Directory | Where-Object {
+    $_.Name -notin @(".git", ".github", "skills", "research") -and $_.Name -notlike ".*"
+})
+$skill = Join-Path $root "skills/wide-web-search"
 if ($projects.Count -ne 10) { throw "Expected 10 projects, found $($projects.Count)" }
 
 function Assert-StaticSafety {
@@ -17,6 +20,9 @@ function Assert-StaticSafety {
 }
 
 function Assert-Structure {
+    foreach ($part in @("SKILL.md", "scripts/search.py", "src/wide_web_search", "tests")) {
+        if (-not (Test-Path (Join-Path $skill $part))) { throw "missing $part in $skill" }
+    }
     foreach ($project in $projects) {
         foreach ($required in @("README.md", "pyproject.toml", "src", "tests")) {
             if (-not (Test-Path (Join-Path $project.FullName $required))) { throw "missing $required in $($project.Name)" }

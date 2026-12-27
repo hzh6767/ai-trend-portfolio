@@ -1,0 +1,463 @@
+"""Small response adapters. Unexpected markup is an error, never an empty success."""
+
+from __future__ import annotations
+
+import json
+import re
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from html import unescape
+from html.parser import HTMLParser
+from urllib.parse import parse_qs, quote, urlsplit
+from xml.etree import ElementTree as ET
+
+from .model import Batch, Item, Question, Task, clean, term_key
+from .transport import FetchError
+from .urls import hostname, safe_url
+
+
+def plain(value) -> str:
+    return clean(unescape(re.sub(r"<[^<>]{1,512}>", " ", str(value or "")[:6000])))
+
+
+def names(value) -> str:
+    if isinstance(value, list):
+        return clean(", ".join(str(x) for x in value[:5]))
+    return clean(value)
+
+
+def date_parts(row: dict) -> str:
+    elements = (row.get("published") or {}).get("date-parts", [[]])[0]
+    if not elements or elements[0] is None:
+        return ""
+    return "-".join(str(int(x)).zfill(2) for x in elements[:3] if x)
+
+
+def news_date(text) -> str:
+    try:
+        return parsedate_to_datetime(text).date().isoformat()
+    except (TypeError, ValueError, OverflowError, AttributeError):
+        return ""
+
+
+def normalized_term(value: str) -> str:
+    return re.sub(r"[\s·・‐–-]+", "", term_key(value))
+
+
+def propose(batch: Batch, task: Task, matched: str, label: str, lang: str, link: str):
+    """Only expand an exact entity match. Overviews and ambiguous titles stay as leads."""
+    term = clean(label, 120)
+    if (
+        normalized_term(matched) != normalized_term(task.question.text)
+        or not term
+        or lang == task.question.lang
+        or term_key(term) == term_key(matched)
+        or len(label) > 120
+        or re.search(r'[:/\\<>{}\[\]"|=\n]', label)
+        or not safe_url(link)
+    ):
+        return
+    batch.suggestions.append(Question(term, lang, "translation", link))
+
+
+class WebParser(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.rows: list[dict] = []
+        self.field = ""
+        self.parts: list[str] = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag != "a":
+            return
+        attr = dict(attrs)
+        classes = (attr.get("class") or "").split()
+        self.field = ""
+        if "result__a" in classes:
+            link = attr.get("href") or ""
+            try:
+                parts = urlsplit(link)
+                if (
+                    parts.hostname in ("duckduckgo.com", "html.duckduckgo.com")
+                    and parts.path == "/l/"
+                ):
+                    link = (parse_qs(parts.query, max_num_fields=40).get("uddg") or [""])[0]
+                elif link.startswith("//"):
+                    link = "https:" + link
+            except ValueError:
+                link = ""
+            self.rows.append({"url": link, "title": ""})
+            self.field = "title"
+        elif "result__snippet" in classes and self.rows:
+            self.field = "snippet"
+        self.parts = []
+
+    def handle_data(self, data):
+        if self.field:
+            self.parts.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == "a" and self.field:
+            self.rows[-1][self.field] = clean("".join(self.parts))
+            self.field = ""
+
+
+def web(data: bytes) -> Batch:
+    text = data.decode("utf-8", errors="replace")
+    if re.search(
+        r'id=["\'](?:anomaly|challenge)-form|class=["\']anomaly-modal|/anomaly\.js', text, re.I
+    ):
+        raise FetchError("challenge", stop=True)
+    parser = WebParser()
+    parser.feed(text)
+    parser.close()
+    if not parser.rows and not re.search(
+        r"no-results__|class=[\"']no-results|<h1>\s*No results", text, re.I
+    ):
+        raise FetchError("unexpected_html", stop=True)
+    return Batch([Item(**row) for row in parser.rows])
+
+
+def xml_feed(task: Task, data: bytes) -> Batch:
+    # Both feeds are UTF-8. Reject DTDs and entities before parsing.
+    text = data.decode("utf-8-sig")
+    if "<!DOCTYPE" in text.upper() or "<!ENTITY" in text.upper() or "\x00" in text:
+        raise FetchError("invalid_xml")
+    root = ET.fromstring(text)
+    batch = Batch()
+    if task.source == "arxiv":
+        if root.tag != "{http://www.w3.org/2005/Atom}feed":
+            raise FetchError("unexpected_xml")
+        ns = "{http://www.w3.org/2005/Atom}"
+        total = root.findtext("{http://a9.com/-/spec/opensearch/1.1/}totalResults")
+        batch.more = bool(total and int(total) > task.page * task.size)
+        for row in root.findall(ns + "entry"):
+            link = row.findtext(ns + "id", "")
+            if "/api/errors" in link or row.findtext(ns + "title", "").strip() == "Error":
+                raise FetchError("provider_error")
+            link = link.replace("http://arxiv.org/", "https://arxiv.org/", 1)
+            authors = [a.findtext(ns + "name", "") for a in row.findall(ns + "author")]
+            batch.items.append(
+                Item(
+                    link,
+                    row.findtext(ns + "title", ""),
+                    row.findtext(ns + "summary", ""),
+                    row.findtext(ns + "published", "")[:10],
+                    names(authors),
+                )
+            )
+    elif root.tag == "rss" and root.find("channel") is not None:
+        for row in root.findall("channel/item"):
+            batch.items.append(
+                Item(
+                    row.findtext("link", ""),
+                    row.findtext("title", ""),
+                    plain(row.findtext("description", "")),
+                    news_date(row.findtext("pubDate")),
+                    row.findtext("source", ""),
+                )
+            )
+    else:
+        raise FetchError("unexpected_xml")
+    return batch
+
+
+def wiki(task: Task, obj: dict) -> Batch:
+    name, lang = task.source, task.question.lang
+    batch = Batch(more="continue" in obj)
+    if name == "wiki-links":
+        if "query" not in obj and "batchcomplete" in obj:
+            return batch
+        batch.more = "elcontinue" in obj.get("continue", {})
+        for row in obj["query"]["pages"]:
+            ref = (
+                "https://"
+                + lang
+                + ".wikipedia.org/wiki/"
+                + quote(row["title"].replace(" ", "_"), safe="()_-")
+            )
+            for entry in row.get("extlinks", []):
+                url = entry["url"]
+                if not safe_url(url):
+                    batch.dropped += 1
+                    continue
+                title = hostname(url) + urlsplit(url).path
+                batch.items.append(Item(url, title, via=ref))
+        return batch
+    if name == "wikidata":
+        batch.more = "search-continue" in obj
+        rows = obj["search"]
+        for row in rows:
+            link = "https://www.wikidata.org/wiki/" + quote(row["id"], safe="")
+            label = row.get("label") or row["id"]
+            match = (row.get("match") or {}).get("text", "")
+            actual_lang = ((row.get("display") or {}).get("label") or {}).get("language", "")
+            if actual_lang:
+                propose(batch, task, match, label, actual_lang, link)
+            batch.items.append(Item(link, label, row.get("description", "")))
+        if len({x.text for x in batch.suggestions}) > 1:
+            batch.suggestions.clear()
+            batch.warnings.append("ambiguous_labels")
+        return batch
+    if name == "wikipedia":
+        if "query" not in obj and "batchcomplete" in obj:
+            return batch
+        rows = sorted(obj["query"]["pages"], key=lambda row: row.get("index", 0))
+    else:
+        rows = obj["query"]["search"]
+    for row in rows:
+        title = row["title"]
+        path = quote(title.replace(" ", "_"), safe="()_-")
+        link = f"https://{lang}.{name}.org/wiki/{path}"
+        for label in row.get("langlinks", []):
+            propose(batch, task, title, label.get("title", ""), label["lang"], link)
+        detail = plain(row.get("snippet")) if name == "wikinews" else row.get("extract", "")
+        batch.items.append(Item(link, title, detail))
+    return batch
+
+
+def parse_item(name: str, row: dict) -> Item:
+    if name == "crossref":
+        return Item(
+            row.get("URL") or "https://doi.org/" + quote(row["DOI"], safe="/:._-"),
+            plain((row.get("title") or [""])[0]),
+            "",
+            date_parts(row),
+            row.get("publisher", ""),
+        )
+    if name == "openalex":
+        source = (row.get("primary_location") or {}).get("source") or {}
+        return Item(
+            row.get("doi") or row["id"],
+            row["title"],
+            "",
+            row.get("publication_date", ""),
+            source.get("display_name", ""),
+        )
+    if name == "datacite":
+        meta = row["attributes"]
+        return Item(
+            "https://doi.org/" + quote(row["id"], safe="/:._-"),
+            (meta.get("titles") or [{}])[0].get("title", ""),
+            plain((meta.get("descriptions") or [{}])[0].get("description", "")),
+            clean(meta.get("publicationYear")),
+            meta.get("publisher", ""),
+        )
+    if name == "archive":
+        return Item(
+            "https://archive.org/details/" + quote(row["identifier"], safe=""),
+            names(row["title"]),
+            "",
+            clean(row.get("date"))[:10],
+            names(row.get("creator")),
+            "catalog_date",
+        )
+    if name == "openlibrary":
+        if not row["key"].startswith("/works/"):
+            raise ValueError("invalid library record")
+        return Item(
+            "https://openlibrary.org" + row["key"],
+            row["title"],
+            "",
+            clean(row.get("first_publish_year")),
+            names(row.get("author_name")),
+            "first_published",
+        )
+    if name == "github":
+        if row.get("private") is not False:
+            raise ValueError("not public")
+        return Item(
+            row["html_url"],
+            row["full_name"],
+            row.get("description") or "",
+            clean(row.get("updated_at"))[:10],
+            (row.get("owner") or {}).get("login", ""),
+            "updated",
+        )
+    if name == "hn":
+        return Item(
+            row.get("url")
+            or "https://news.ycombinator.com/item?id=" + quote(row["objectID"], safe=""),
+            row["title"],
+            plain(row.get("story_text", "")),
+            clean(row.get("created_at"))[:10],
+            row.get("author", ""),
+            "submitted",
+        )
+    if name == "stackoverflow":
+        stamp = row.get("creation_date")
+        created = datetime.fromtimestamp(stamp, timezone.utc).date().isoformat() if stamp else ""
+        return Item(
+            row["link"],
+            unescape(row["title"]),
+            names(row.get("tags")),
+            created,
+            "Stack Overflow",
+            "asked",
+        )
+    if name == "gdelt":
+        seen = clean(row.get("seendate"))
+        day = f"{seen[:4]}-{seen[4:6]}-{seen[6:8]}" if seen else ""
+        return Item(row["url"], row["title"], "", day, row.get("domain", ""), "indexed")
+    if name == "bocha":
+        return Item(
+            row["url"],
+            plain(row["name"]),
+            plain(row.get("summary") or row.get("snippet", "")),
+            clean(row.get("datePublished"))[:10],
+            row.get("siteName", ""),
+        )
+    if name in ("brave", "brave-news", "tavily", "searxng"):
+        return Item(
+            row["url"],
+            plain(row["title"]),
+            plain(row.get("description", row.get("content", ""))),
+            clean(row.get("published_date", row.get("publishedDate", "")))[:10],
+        )
+    raise ValueError("unknown source")
+
+
+def other_json(task: Task, obj: dict) -> Batch:
+    name, cut = task.source, task.page * task.size
+    batch = Batch()
+    if name == "crossref":
+        result = obj["message"]
+        rows = result["items"]
+        batch.more = int(result["total-results"]) > cut
+    elif name == "openalex":
+        rows = obj["results"]
+        batch.more = int(obj["meta"]["count"]) > cut
+    elif name == "datacite":
+        rows = obj["data"]
+        batch.more = int(obj["meta"]["total"]) > cut
+    elif name == "archive":
+        result = obj["response"]
+        rows = result["docs"]
+        batch.more = int(result["numFound"]) > cut
+    elif name == "openlibrary":
+        rows = obj["docs"]
+        batch.more = int(obj["numFound"]) > cut
+    elif name == "github":
+        rows = obj["items"]
+        batch.more = int(obj["total_count"]) > cut
+        if obj.get("incomplete_results"):
+            batch.warnings.append("provider_incomplete")
+    elif name == "hn":
+        rows = obj["hits"]
+        batch.more = int(obj["nbPages"]) > task.page
+    elif name == "stackoverflow":
+        rows = obj["items"]
+        batch.more = bool(obj["has_more"])
+        batch.backoff = float(obj.get("backoff", 0))
+        if not 0 <= batch.backoff <= 86400:
+            raise FetchError("invalid_backoff", stop=True)
+        if obj.get("quota_remaining") == 0:
+            batch.warnings.append("quota_exhausted")
+            batch.backoff = 86400
+    elif name == "gdelt":
+        rows = obj["articles"]
+        batch.more = len(rows) >= task.size
+    elif name == "bocha":
+        if obj.get("code") not in (200, "200"):
+            raise FetchError("provider_error", stop=True)
+        result = obj["data"]["webPages"]
+        rows = result["value"]
+        batch.more = int(result.get("totalEstimatedMatches", cut + 1)) > cut and bool(rows)
+    elif name == "brave":
+        if "web" not in obj and "query" not in obj:
+            raise FetchError("unexpected_json")
+        rows = obj.get("web", {}).get("results", [])
+        batch.more = bool(
+            obj.get("query", {}).get("more_results_available", len(rows) >= task.size)
+        )
+    else:
+        rows = obj["results"]
+        batch.more = len(rows) >= task.size
+        if name == "searxng" and obj.get("unresponsive_engines"):
+            batch.warnings.append("unresponsive_engines")
+    if not isinstance(rows, list):
+        raise FetchError("unexpected_json")
+    for row in rows:
+        try:
+            batch.items.append(parse_item(name, row))
+        except (
+            TypeError,
+            KeyError,
+            IndexError,
+            AttributeError,
+            ValueError,
+            OverflowError,
+            OSError,
+        ):
+            batch.dropped += 1
+    return batch
+
+
+def parse(task: Task, data: bytes) -> Batch:
+    try:
+        if task.source == "duckduckgo":
+            batch = web(data)
+        elif task.source in ("google-news", "arxiv"):
+            batch = xml_feed(task, data)
+        else:
+            obj = json.loads(data)
+            if task.source == "wiby" and isinstance(obj, list):
+                batch = Batch(
+                    [
+                        Item(
+                            row["URL"],
+                            plain(row.get("Title") or row["URL"]),
+                            plain(row.get("Snippet") or row.get("Description")),
+                        )
+                        for row in obj
+                    ]
+                )
+            elif not isinstance(obj, dict):
+                raise FetchError("unexpected_json")
+            elif "error" in obj or "error_id" in obj:
+                raise FetchError("provider_error")
+            else:
+                batch = (
+                    wiki(task, obj)
+                    if task.source in ("wikipedia", "wikidata", "wikinews", "wiki-links")
+                    else other_json(task, obj)
+                )
+        if len(batch.items) > task.size:
+            batch.more = True
+            batch.warnings.append("page_clipped")
+        valid = []
+        for item in batch.items[: task.size]:
+            if not safe_url(item.url):
+                batch.dropped += 1
+                continue
+            title = clean(item.title, 500) if isinstance(item.title, str) else ""
+            if not title:
+                batch.warnings.append("missing_title")
+                title = clean(item.url, 500)
+            valid.append(
+                Item(
+                    item.url,
+                    title,
+                    clean(item.snippet, 1200),
+                    clean(item.published, 32),
+                    clean(item.publisher, 200),
+                    item.date_kind,
+                    item.via,
+                )
+            )
+        if not valid and batch.dropped:
+            raise FetchError("no_usable_records")
+        batch.items = valid
+        return batch
+    except (
+        KeyError,
+        TypeError,
+        ValueError,
+        AttributeError,
+        IndexError,
+        OverflowError,
+        ET.ParseError,
+        RecursionError,
+        AssertionError,
+    ) as exc:
+        raise FetchError("invalid_response") from exc

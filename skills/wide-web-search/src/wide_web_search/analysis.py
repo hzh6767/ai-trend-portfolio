@@ -1,0 +1,385 @@
+"""Build an auditable result set. Retrieval signals never certify a factual claim."""
+
+from __future__ import annotations
+
+import calendar
+import math
+import re
+from collections import Counter, defaultdict
+from dataclasses import asdict, dataclass
+from datetime import date
+
+from .catalog import SOURCES
+from .engine import Run
+from .model import VERSION, Settings, short_id, term_key, unique
+from .urls import canonical, hostname
+
+
+@dataclass
+class Research:
+    audit: dict
+    hits: list[dict]
+    results: list[dict]
+
+
+def period(published: str, kind: str, cfg: Settings) -> str:
+    """Never replace an unknown publication date by a search or edit timestamp."""
+    if not cfg.since and not cfg.until:
+        return "any"
+    if kind not in ("published", "first_published"):
+        return "unknown"
+    try:
+        if re.fullmatch(r"\d{4}", published):
+            start = date(int(published), 1, 1)
+            end = date(int(published), 12, 31)
+        elif re.fullmatch(r"\d{4}-\d{2}", published):
+            start = date.fromisoformat(published + "-01")
+            end = start.replace(day=calendar.monthrange(start.year, start.month)[1])
+        elif re.fullmatch(r"\d{4}-\d{2}-\d{2}", published):
+            start = end = date.fromisoformat(published)
+        else:
+            return "unknown"
+    except ValueError:
+        return "unknown"
+    low, high = cfg.since or "0001-01-01", cfg.until or "9999-12-31"
+    if end.isoformat() < low or start.isoformat() > high:
+        return "outside"
+    if start.isoformat() >= low and end.isoformat() <= high:
+        return "inside"
+    return "uncertain"
+
+
+def observations(run: Run) -> list[dict]:
+    hits = []
+    for row in run.rows:
+        for index, item in enumerate(row["items"], 1):
+            if not canonical(item["url"]):
+                raise ValueError("invalid URL in checkpoint")
+            hits.append(
+                {
+                    **item,
+                    "source": row["source"],
+                    "category": SOURCES[row["source"]].category,
+                    "query": row["text"],
+                    "lang": row["lang"],
+                    "angle": row["angle"],
+                    "rank": (row["page"] - 1) * row["size"] + index,
+                    "page": row["page"],
+                    "task": row["key"],
+                    "fetched_at": row["fetched_at"],
+                    "kind": "outbound_link" if item.get("via") else "search_result",
+                }
+            )
+    return hits
+
+
+def title_key(text):
+    s = re.sub(r"\W+", "", term_key(text))
+    return s if len(s) >= 12 or (len(s) >= 6 and not s.isascii()) else ""
+
+
+def relevance(hit: dict, terms: list[str]) -> float:
+    title = term_key(hit["title"])
+    text = title + " " + term_key(hit.get("snippet", ""))
+    best = 0.0
+    for value in terms:
+        q = term_key(value)
+        if q == title:
+            return 1.0
+        if q in title:
+            best = max(best, 0.92)
+        elif q in text:
+            best = max(best, 0.68)
+        words = re.findall(r"[\w]+", q)
+        if words:
+            best = max(
+                best,
+                0.55 * sum(word in title for word in words) / len(words),
+                0.35 * sum(word in text for word in words) / len(words),
+            )
+    return best
+
+
+def rank(cfg: Settings, terms: list[str], hits: list[dict]) -> list[dict]:
+    """Reciprocal rank fusion. Each source contributes at most once per URL."""
+    groups = defaultdict(list)
+    for number, hit in enumerate(hits, 1):
+        value = canonical(hit["url"])
+        if not value:
+            raise ValueError("invalid result link")
+        hit["id"] = number
+        hit["result_id"] = "W" + short_id(value, 16)
+        hit["time_match"] = period(hit.get("published", ""), hit.get("date_kind", "published"), cfg)
+        groups[value].append(hit)
+    results = []
+    for link, records in groups.items():
+        best_ranks = {}
+        for hit in records:
+            name, r = hit["source"], hit["rank"]
+            best_ranks[name] = min(r, best_ranks.get(name, r))
+        best = max(
+            records,
+            key=lambda h: (
+                bool(h.get("quote")),
+                h["kind"] != "outbound_link",
+                h["time_match"] == "inside",
+                relevance(h, terms),
+                bool(h.get("snippet")),
+                -h["rank"],
+            ),
+        )
+        rrf = sum(1 / (60 + r) for r in best_ranks.values())
+        dates = unique(h["time_match"] for h in records)
+        times = (
+            "conflict"
+            if "inside" in dates and "outside" in dates
+            else next(t for t in ("any", "inside", "uncertain", "outside", "unknown") if t in dates)
+        )
+        weight = {
+            "any": 1.0,
+            "inside": 1.1,
+            "conflict": 1.0,
+            "unknown": 0.85,
+            "uncertain": 0.9,
+            "outside": 0.34,
+        }[times]
+        match = max(relevance(h, terms) for h in records)
+        score = rrf * (0.40 + 0.60 * match) * weight
+        if best["kind"] == "outbound_link":
+            score *= 0.95
+        host = hostname(link)
+        if any(host == site or host.endswith("." + site) for site in cfg.sites):
+            score *= 2.0
+        results.append(
+            {
+                "id": best["result_id"],
+                "url": link,
+                "host": host,
+                "title": best["title"],
+                "snippet": best.get("snippet", ""),
+                "published": best.get("published", ""),
+                "date_kind": best.get("date_kind", "published"),
+                "publisher": best.get("publisher", ""),
+                "via": best.get("via", ""),
+                "kind": best["kind"],
+                "time_match": times,
+                "sources": sorted(best_ranks),
+                "categories": sorted({h["category"] for h in records}),
+                "queries": unique(h["query"] for h in records),
+                "hits": [h["id"] for h in records],
+                "rrf": round(rrf, 8),
+                "score": round(score, 8),
+                "matched": bool(match),
+                "match_type": (
+                    "link_only"
+                    if best["kind"] == "outbound_link"
+                    else "title"
+                    if match >= 0.92
+                    else "excerpt"
+                    if match >= 0.68
+                    else "partial"
+                    if match > 0
+                    else "weak"
+                ),
+                "titles": unique(h["title"] for h in records),
+                "same_title_as": "",
+            }
+        )
+    # Diminish repeated hosts and repeated headlines. Every document remains available.
+    results.sort(key=lambda x: (-x["score"], x["id"]))
+    seen = Counter()
+    repeats = Counter()
+    for item in results:
+        host = item["host"]
+        key = title_key(item["title"])
+        factor = math.sqrt(1 + 0.32 * seen[host] + (repeats[key] if key else 0))
+        item["display_score"] = round(item["score"] / factor, 8)
+        repeats[key] += 1
+        seen[host] += 1
+    results.sort(key=lambda x: (-x["display_score"], x["id"]))
+    originals = {}
+    for number, item in enumerate(results, 1):
+        item["position"] = number
+        key = title_key(item["title"])
+        if key:
+            item["same_title_as"] = originals.get(key, "")
+            originals.setdefault(key, item["id"])
+    return results
+
+
+def _source_stats(cfg, rows, hits):
+    stats = {}
+    for source in unique(list(cfg.sources) + [h["source"] for h in hits]):
+        jobs = [x for x in rows if x["source"] == source]
+        records = [h for h in hits if h["source"] == source]
+        counts = Counter(x["status"] for x in jobs)
+        reasons = Counter(x["reason"] for x in jobs if x.get("reason") and x["reason"] != "no_more")
+        stats[source] = {
+            "category": SOURCES[source].category if source in SOURCES else records[0]["category"],
+            "planned": len(jobs),
+            "ok": counts["ok"],
+            "empty": counts["empty"],
+            "errors": counts["error"],
+            "skipped": counts["skipped"],
+            "cached": sum(bool(x.get("cached")) for x in jobs),
+            "hits": len(records),
+            "urls": len({x["result_id"] for x in records}),
+            "hosts": len({hostname(x["url"]) for x in records}),
+            "reasons": dict(reasons),
+        }
+    return stats
+
+
+def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
+    """Rebuild all metrics from hits, including after an offline merge."""
+    rows = metadata["jobs"]
+    terms = metadata["terms"]
+    results = rank(cfg, [q["text"] for q in terms], hits)
+    stats = _source_stats(cfg, rows, hits)
+    hosts = Counter(r["host"] for r in results)
+    categories = Counter(h["category"] for h in hits)
+    statuses = Counter(x["status"] for x in rows)
+    partial = [
+        x
+        for x in rows
+        if x["status"] == "error" or (x["status"] == "skipped" and x["reason"] != "no_more")
+    ]
+    done = {
+        (x["source"], x["text"], x["lang"], x["page"])
+        for x in rows
+        if x["status"] in ("ok", "empty")
+    }
+    limits = [
+        x["key"]
+        for x in rows
+        if x.get("more") and (x["source"], x["text"], x["lang"], x["page"] + 1) not in done
+    ]
+    web_requests = {h["query"] for h in hits if h["category"] in ("web", "external")}
+    planned = unique(q["text"] for q in terms + metadata["followups"])
+    unserved = [q for q in planned if q not in web_requests]
+    site_gaps = [
+        site
+        for site in cfg.sites
+        if not any(host == site or host.endswith("." + site) for host in hosts)
+    ]
+    warnings = Counter(w for row in rows for w in row.get("warnings", []))
+    dropped = sum(x.get("dropped", 0) for x in rows)
+    gaps = []
+
+    def gap(code, detail):
+        gaps.append({"code": code, "detail": detail})
+
+    if metadata.get("reads") and any(item["status"] != "read" for item in metadata["reads"]):
+        gap(
+            "read_incomplete",
+            "Some requested pages could not be read or yielded no readable passages. See reads in audit.json.",
+        )
+    if metadata.get("read_scope", {}).get("pending"):
+        gap(
+            "unread_pages",
+            "More eligible pages remain on requested hosts. Run read again on this output to continue.",
+        )
+    if not hits:
+        gap("no_hits", "No usable records. Do not infer that nothing exists.")
+    if not categories["web"]:
+        gap(
+            "web_missing",
+            "No general web engine supplied hits. Use a native web search tool for the queued queries.",
+        )
+    if not categories["news"]:
+        gap(
+            "news_missing",
+            "No news source returned a record. Check dated news and primary announcements.",
+        )
+    if partial:
+        gap(
+            "incomplete_jobs",
+            f"{len(partial)} tasks failed or were not reached. Review jobs and resume with additional budget.",
+        )
+    if limits:
+        gap(
+            "remaining_pages",
+            f"{len(limits)} tasks reached a page or result limit. Some services expose no next page.",
+        )
+    if unserved:
+        gap(
+            "web_queries_pending",
+            f"{len(unserved)} planned queries have no general web or imported hits.",
+        )
+    if site_gaps:
+        gap("site_missing", "No direct URL for: " + ", ".join(site_gaps))
+    if dropped or warnings:
+        gap(
+            "source_warnings",
+            f"{dropped} unusable records. Source warnings: " + str(dict(warnings)),
+        )
+    if len(cfg.languages) > 1 and len({q["lang"] for q in terms}) < len(cfg.languages):
+        gap(
+            "language_gap",
+            "No matching name for at least one language. Supply explicit aliases or translated query terms.",
+        )
+    if results and hosts.most_common(1)[0][1] > len(results) * 0.5:
+        gap(
+            "host_concentration",
+            "More than half of the URLs share a host. Check original publishers and syndicated copies.",
+        )
+    if (cfg.since or cfg.until) and any(x["time_match"] != "inside" for x in results):
+        gap(
+            "date_review",
+            "Some publication dates are missing, imprecise, conflicting or outside the requested period. Leads were kept.",
+        )
+    counts = {
+        "hits": len(hits),
+        "urls": len(results),
+        "hosts": len(hosts),
+        "merged": len(hits) - len(results),
+        "same_headline": sum(bool(x["same_title_as"]) for x in results),
+        "multi_source": sum(len(set(x["sources"]) - {"page"}) > 1 for x in results),
+        "excerpts": sum(bool(h.get("quote")) for h in hits),
+        "sources_with_hits": sum(v["hits"] > 0 for v in stats.values()),
+        "sources": len(stats),
+        "tasks": len(rows),
+        "ok": statuses["ok"],
+        "empty": statuses["empty"],
+        "errors": statuses["error"],
+        "skipped": statuses["skipped"],
+        "cached": sum(bool(x.get("cached")) for x in rows),
+        "unresolved": len(partial),
+        "capped": len(limits),
+        "dropped": dropped,
+        "imported": sum(h["category"] == "external" for h in hits),
+    }
+    audit = {
+        **metadata,
+        "counts": counts,
+        "source_stats": stats,
+        "category_hits": dict(categories),
+        "hosts": dict(hosts.most_common()),
+        "time_matches": dict(Counter(x["time_match"] for x in results)),
+        "match_types": dict(Counter(x["match_type"] for x in results)),
+        "warnings": dict(warnings),
+        "gaps": gaps,
+        "pending_web_queries": unserved,
+        "capped_jobs": limits,
+        "unresolved_jobs": [x["key"] for x in partial],
+        "boundary": "Counts describe this run. Total web recall is unknown. Search results, extracts and repeated URLs are leads, not proof.",
+    }
+    return Research(audit, hits, results)
+
+
+def analyze(run: Run) -> Research:
+    summary = []
+    for row in run.rows:
+        data = {k: v for k, v in row.items() if k not in ("items", "identity")}
+        summary.append({**data, "count": len(row["items"])})
+    metadata = {
+        "version": VERSION,
+        "settings": asdict(run.settings),
+        "started": run.started,
+        "finished": run.finished,
+        "attempts": run.attempts,
+        "terms": [asdict(q) for q in run.terms],
+        "followups": [asdict(q) for q in run.followups],
+        "jobs": summary,
+    }
+    return assemble(run.settings, metadata, observations(run))

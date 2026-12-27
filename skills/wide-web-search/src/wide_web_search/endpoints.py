@@ -1,0 +1,213 @@
+"""Requests are built from a fixed catalog. Only explicit opt-ins can use credentials."""
+
+from __future__ import annotations
+
+import json
+import os
+from urllib.parse import urlencode
+
+from .catalog import SOURCES, configured
+from .model import RequestSpec, Task
+from .transport import FetchError
+from .urls import safe_url
+
+REGIONS = {
+    "en": ("en-US", "US", "en"),
+    "zh": ("zh-CN", "CN", "zh-Hans"),
+    "ja": ("ja", "JP", "ja"),
+    "fr": ("fr", "FR", "fr"),
+    "de": ("de", "DE", "de"),
+    "es": ("es", "ES", "es"),
+}
+
+
+def target_language(lang: str, languages: tuple[str, ...]) -> str:
+    return next((value for value in languages if value != lang), lang)
+
+
+def request_for(task: Task, languages: tuple[str, ...]) -> RequestSpec:
+    name, question, page, n = task.source, task.question, task.page, task.size
+    q, lang = question.text, question.lang
+    offset = (page - 1) * n
+    if not configured(name):
+        raise FetchError("not_configured", stop=True)
+
+    def get(url, headers=None, **params):
+        return RequestSpec(url + "?" + urlencode(params), headers or {})
+
+    if name == "duckduckgo":
+        return get("https://html.duckduckgo.com/html/", q=q)
+    if name == "wiby":
+        return get("https://wiby.me/json/", q=q)
+    if name == "wiki-links":
+        return get(
+            f"https://{lang}.wikipedia.org/w/api.php",
+            action="query",
+            generator="search",
+            gsrsearch=q,
+            gsrlimit=1,
+            prop="extlinks",
+            elprotocol="https",
+            ellimit=n,
+            format="json",
+            formatversion=2,
+        )
+    if name in ("wikipedia", "wikinews"):
+        endpoint = f"https://{lang}.{name}.org/w/api.php"
+        if name == "wikinews":
+            return get(
+                endpoint,
+                action="query",
+                list="search",
+                srsearch=q,
+                srlimit=n,
+                sroffset=offset,
+                format="json",
+                formatversion=2,
+            )
+        return get(
+            endpoint,
+            action="query",
+            generator="search",
+            gsrsearch=q,
+            gsrlimit=n,
+            gsroffset=offset,
+            prop="langlinks|extracts",
+            exlimit=n,
+            exintro=1,
+            explaintext=1,
+            exchars=500,
+            lllang=target_language(lang, languages),
+            format="json",
+            formatversion=2,
+        )
+    if name == "wikidata":
+        return get(
+            "https://www.wikidata.org/w/api.php",
+            action="wbsearchentities",
+            search=q,
+            language=lang,
+            uselang=target_language(lang, languages),
+            limit=n,
+            format="json",
+        )
+    if name == "google-news":
+        hl, region, code = REGIONS[lang]
+        return get(
+            "https://news.google.com/rss/search", q=q, hl=hl, gl=region, ceid=f"{region}:{code}"
+        )
+    if name == "crossref":
+        return get(
+            "https://api.crossref.org/works",
+            rows=n,
+            offset=offset,
+            select="URL,title,published,DOI,publisher",
+            **{"query.bibliographic": q},
+        )
+    if name == "arxiv":
+        term = q.replace('"', " ").strip()
+        return get(
+            "https://export.arxiv.org/api/query",
+            search_query=f'all:"{term}"',
+            start=offset,
+            max_results=n,
+        )
+    if name == "datacite":
+        return get(
+            "https://api.datacite.org/dois", query=q, **{"page[size]": n, "page[number]": page}
+        )
+    if name == "openalex":
+        return get(
+            "https://api.openalex.org/works",
+            search=q,
+            per_page=n,
+            page=page,
+            select="title,doi,publication_date,id,primary_location",
+        )
+    if name == "archive":
+        fields = ["identifier", "title", "date", "creator"]
+        return RequestSpec(
+            "https://archive.org/advancedsearch.php?"
+            + urlencode(
+                {"q": q, "fl[]": fields, "rows": n, "page": page, "output": "json"}, doseq=True
+            )
+        )
+    if name == "openlibrary":
+        return get(
+            "https://openlibrary.org/search.json",
+            q=q,
+            limit=n,
+            page=page,
+            fields="key,title,author_name,first_publish_year",
+        )
+    if name == "github":
+        return get(
+            "https://api.github.com/search/repositories",
+            {"Accept": "application/vnd.github+json"},
+            q=q + " is:public",
+            per_page=n,
+            page=page,
+        )
+    if name == "hn":
+        return get(
+            "https://hn.algolia.com/api/v1/search",
+            query=q,
+            tags="story",
+            hitsPerPage=n,
+            page=page - 1,
+        )
+    if name == "stackoverflow":
+        return get(
+            "https://api.stackexchange.com/2.3/search/advanced",
+            order="desc",
+            sort="relevance",
+            site="stackoverflow",
+            q=q,
+            pagesize=n,
+            page=page,
+        )
+    if name == "gdelt":
+        return get(
+            "https://api.gdeltproject.org/api/v2/doc/doc",
+            query=q,
+            mode="artlist",
+            format="json",
+            maxrecords=n,
+        )
+    setting = os.environ[SOURCES[name].setting].strip()
+    if name in ("brave", "brave-news"):
+        route = "web" if name == "brave" else "news"
+        return get(
+            f"https://api.search.brave.com/res/v1/{route}/search",
+            {"Accept": "application/json", "X-Subscription-Token": setting},
+            q=q,
+            count=n,
+            offset=page - 1,
+            search_lang="zh-hans" if lang == "zh" else lang,
+        )
+    if name == "bocha":
+        body = json.dumps({"query": q, "summary": True, "count": n, "page": page}).encode()
+        return RequestSpec(
+            "https://api.bochaai.com/v1/web-search",
+            {"Authorization": "Bearer " + setting, "Content-Type": "application/json"},
+            body,
+        )
+    if name == "tavily":
+        body = json.dumps(
+            {
+                "query": q,
+                "max_results": n,
+                "search_depth": "basic",
+                "include_answer": False,
+                "include_raw_content": False,
+            }
+        ).encode()
+        return RequestSpec(
+            "https://api.tavily.com/search",
+            {"Authorization": "Bearer " + setting, "Content-Type": "application/json"},
+            body,
+        )
+    if name == "searxng":
+        base = safe_url(setting).rstrip("/")
+        return get(base + "/search", q=q, format="json", language=lang, pageno=page)
+    raise ValueError("unknown source")

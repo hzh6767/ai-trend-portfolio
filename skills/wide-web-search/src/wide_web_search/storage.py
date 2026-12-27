@@ -1,0 +1,122 @@
+"""Atomic run files. Checkpoints never contain requests, headers or API keys."""
+
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+from dataclasses import asdict
+from pathlib import Path
+
+from .model import LANGUAGES, VERSION, Question, Settings, Task, clean, unique, utc
+
+
+def encoded(value, *, pretty=False):
+    return json.dumps(value, ensure_ascii=False, allow_nan=False, indent=2 if pretty else None)
+
+
+def write(path: Path, data: str):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix="." + path.name + ".")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
+            stream.write(data)
+        os.replace(tmp, path)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
+
+
+def write_json(path: Path, value):
+    write(path, encoded(value, pretty=True) + "\n")
+
+
+def write_lines(path: Path, rows):
+    write(path, "".join(encoded(row) + "\n" for row in rows))
+
+
+def read_json(path: Path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def fresh(folder: Path):
+    folder.mkdir(parents=True, exist_ok=True)
+    if any(folder.iterdir()):
+        raise ValueError(
+            "output directory is not empty. Choose a new --out or use --resume for the same search"
+        )
+
+
+class Checkpoints:
+    def __init__(self, folder: Path, cfg: Settings, resume: bool):
+        self.root = folder / ".checkpoint"
+        identity = cfg.identity()
+        if resume:
+            if not (folder / "run.json").is_file():
+                raise ValueError("--resume needs an existing run.json")
+            record = read_json(folder / "run.json")
+            if record.get("identity") != identity:
+                raise ValueError(
+                    "incompatible run. Keep the topic, sources, page size, languages and expansion settings unchanged"
+                )
+            if cfg.pages < record["settings"]["pages"]:
+                raise ValueError(
+                    "--resume may increase --pages but cannot shrink the previous plan"
+                )
+            if cfg.pages > record["settings"]["pages"]:
+                record["settings"]["pages"] = cfg.pages
+                write_json(folder / "run.json", record)
+        else:
+            fresh(folder)
+            record = {
+                "version": VERSION,
+                "identity": identity,
+                "created": utc(),
+                "settings": asdict(cfg),
+            }
+            write_json(folder / "run.json", record)
+        self.root.mkdir(exist_ok=True)
+        self.identity = identity
+        self.resume = resume
+
+    def retain(self, terms: list[Question], followups: list[Question]):
+        """Keep earlier search angles if a late source changes the next plan."""
+        path = self.root / "expansion.json"
+        if self.resume and path.exists():
+            obj = read_json(path)
+            if obj.get("identity") != self.identity:
+                raise ValueError("invalid expansion checkpoint")
+            for key, group in (("terms", terms), ("followups", followups)):
+                prior = [Question(**row) for row in obj[key]]
+                if any(
+                    q.lang not in LANGUAGES or not q.text or clean(q.text, 600) != q.text
+                    for q in prior
+                ):
+                    raise ValueError("invalid expansion checkpoint")
+                group[:] = unique([*prior, *group])
+        write_json(
+            path,
+            {
+                "identity": self.identity,
+                "terms": [asdict(x) for x in terms],
+                "followups": [asdict(x) for x in followups],
+            },
+        )
+
+    def get(self, job: Task) -> dict | None:
+        path = self.root / (job.key + ".json")
+        if not self.resume or not path.is_file():
+            return None
+        row = read_json(path)
+        if (
+            not isinstance(row, dict)
+            or row.get("key") != job.key
+            or row.get("source") != job.source
+            or row.get("identity") != self.identity
+            or row.get("status") not in ("ok", "empty", "error")
+            or not isinstance(row.get("items"), list)
+        ):
+            raise ValueError("invalid checkpoint for " + job.key)
+        return row
+
+    def save(self, row: dict):
+        write_json(self.root / (row["key"] + ".json"), dict(row, identity=self.identity))

@@ -1,0 +1,213 @@
+"use strict";
+(() => {
+  const $ = id => document.getElementById(id);
+  const {audit:a, results, hits} = JSON.parse($("data").textContent);
+  const cfg = a.settings, c = a.counts, stats = a.source_stats;
+  const words = {
+    boundary:["数字只描述本轮检索。摘要、外部链接和重复出现的报道都需要核对原文，无法据此推算全网召回率。",
+      "Counts describe this run. Verify excerpts, outgoing links and syndicated stories at the original source. Total web recall is unknown."],
+    queries:["待补搜的网页查询","Queries without general web hits"],
+    sources:["按来源筛选","Filter by source"],
+    guide:["右侧为不同网址数。! 表示仍有错误或未完成的请求。","Numbers count distinct URLs. ! indicates errors or unfinished requests."],
+    links:["检索结果","Results"],activity:["搜索记录","Search log"],clear:["重置","Reset"],
+    next:["下一页","Next"],back:["上一页","Back"],offline:["离线报告 · 访问原始链接时才会联网","Offline report · Only opening a link uses the network"],
+    urls:["不同网址","Unique URLs"],hosts:["主机名","Hosts"],hits:["原始记录","Observations"],
+    coverage:["有结果的来源","Sources with hits"],unresolved:["未完成任务","Unresolved tasks"],
+    gaps:["项需核对 · 查看已知缺口与待搜词","issues to review · Gaps and follow-up queries"],
+    none:["暂无此项记录","No matching items"],all:["全部来源","All sources"],
+    any:["全部状态","Any status"],multiple:["多来源命中","Multiple sources"],duplicate:["同标题线索","Repeated titles"],
+    linked:["外部链接","Outbound links"],excerpt:["带摘录","With excerpts"],weak:["无直接词匹配","No lexical match"],
+    partial:["部分匹配","Partial match"],link_only:["仅链接","Link only"],read_incomplete:["部分页面未能读取或没有可用正文。"],unread_pages:["指定站点仍有可读的候选页面，可继续读取。"],
+    inside:["日期在范围内","Within dates"],outside:["日期在范围外","Outside dates"],
+    uncertain:["日期不精确","Imprecise date"],unknown:["发布日期不明","Date unknown"],conflict:["日期冲突","Conflicting dates"],
+    ok:["有结果","With results"],empty:["未命中","Empty"],error:["错误","Error"],skipped:["跳过","Skipped"],
+    unresolvedOnly:["失败或未完成","Failed or unfinished"],limited:["达到上限","Capped"],cached:["来自已有记录","Cached"],
+    filter:["搜索标题、摘要、域名或检索词","Filter by title, excerpt, host or query"],
+    via:["仅有线索，链接取自","Unverified link found on"],from:["查看检索出处","Show observations"],
+    submitted:["提交","Submitted"],asked:["提问","Asked"],catalog_date:["目录日期","Catalogued"],
+    first_published:["初版","First published"],published:["发布","Published"],updated:["更新","Updated"],indexed:["收录","Indexed"],
+    mirror:["同标题","Same title as"],request:["请求次数","Attempts"],page:["页","Page"],
+    visited:["检索时间","Fetched"],blind:["仍需检查未收录和受限的内容。","Unindexed and restricted content may be missing."],
+    window:["关注日期","Requested dates"],plan:["任务","Tasks"],retrieved:["条记录","observations"],
+    web_missing:["通用网页来源没有命中。请使用 AI 自带的网页搜索补查。"],
+    news_missing:["新闻来源没有命中。请补查带日期的报道和原始公告。"],
+    incomplete_jobs:[c.unresolved+" 个任务未完成，可在搜索记录中查看原因并断点续搜。"],
+    remaining_pages:[c.capped+" 个查询仍有下一页或命中上限。部分服务不提供翻页。"],
+    web_queries_pending:[a.pending_web_queries.length+" 个查询尚未得到通用网页或导入结果。"],
+    site_missing:["目标站点缺少直接网址。"],
+    source_warnings:["有来源返回不完整的数据或超过单页上限。"],
+    language_gap:["部分语言未能匹配实体名，可补充别名或翻译。"],
+    host_concentration:["超过半数网址来自同一主机，请追溯原始发布方。"],
+    date_review:["含有日期不明、不精确、冲突或在指定时间以外的线索，已全部保留。"],
+    no_hits:["本轮没有可用结果，仍需补搜。"],
+  };
+  let en = 0, tab = "results", source = "", facet = "", page = 1;
+  const limit = 15;
+  const t = key => words[key]?.[en] ?? key;
+  const node = (tag, text, cls) => {
+    const el = document.createElement(tag);
+    if (text !== undefined) el.textContent = text;
+    if (cls) el.className = cls;
+    return el;
+  };
+  const link = (url, title) => {
+    let dest;
+    try { dest = new URL(url); } catch { return node("span", title); }
+    if (!["https:", "http:"].includes(dest.protocol) || dest.username || dest.password) return node("span", title);
+    const el = node("a", title); el.href = dest.href;
+    el.target = "_blank"; el.rel = "noopener noreferrer nofollow";
+    return el;
+  };
+  const day = item => item.published ? t(item.date_kind) + " " + item.published : "";
+  function headline() {
+    document.documentElement.lang = en ? "en" : "zh-CN";
+    document.title = cfg.topic + " · Wide Web Search";
+    $("lang").textContent = en ? "中文" : "English";
+    for (const el of document.querySelectorAll("[data-t]")) el.textContent = t(el.dataset.t);
+    $("stamp").textContent = [cfg.mode, a.finished, cfg.languages.join(" / "),
+      cfg.since || cfg.until ? t("window")+" "+(cfg.since || "…")+" — "+(cfg.until || "…") : ""].filter(Boolean).join("  ·  ");
+    $("topic").textContent = cfg.topic;
+    $("metrics").replaceChildren();
+    for (const key of ["urls","hosts","hits","coverage","unresolved"]) {
+      const cell = node("div",undefined,"metric");
+      cell.append(node("strong",key==="coverage" ? c.sources_with_hits+"/"+c.sources : c[key]),node("span",t(key)));
+      $("metrics").append(cell);
+    }
+    $("gapSummary").textContent = a.gaps.length + " " + t("gaps");
+    $("warnings").replaceChildren();
+    for (const g of a.gaps) {
+      const detail = en ? g.detail : (words[g.code]?.[0] ?? g.detail);
+      const li=node("li",detail);
+      if (!en && ["site_missing","source_warnings"].includes(g.code)) li.append(node("div",g.detail,"mono"));
+      $("warnings").append(li);
+    }
+    $("unserved").replaceChildren();
+    for (const q of a.pending_web_queries) $("unserved").append(node("code",q));
+    if (!a.pending_web_queries.length) $("unserved").append(node("p",t("blind")));
+    if (a.reads?.length) {
+      $("unserved").append(node("h2",en ? "Page readings" : "原文读取记录"));
+      for (const r of a.reads) $("unserved").append(node("code",[r.status,r.reason,r.url].filter(Boolean).join(" · ")));
+    }
+    $("filter").placeholder = t("filter");
+    $("filter").setAttribute("aria-label",t("filter"));
+    $("facet").setAttribute("aria-label",t("any"));
+  }
+  function sources() {
+    const area=$("sourceList");
+    area.replaceChildren();
+    const max=Math.max(1,...Object.values(stats).map(r=>r.urls));
+    for (const name of ["",...Object.keys(stats)]) {
+      const item=stats[name], count=item?item.urls:c.urls;
+      const button=node("button");
+      button.setAttribute("aria-pressed",String(name===source));
+      const row=node("div",undefined,"row");
+      row.append(node("span",name || t("all")));
+      const issue=item && Object.keys(item.reasons).length;
+      row.append(node("span",(issue ? "! " : "")+count,issue ? "count warn" : "count"));
+      button.append(row);
+      if (item) {
+        const bar=node("progress"); bar.max=max; bar.value=count; bar.setAttribute("aria-label",name); button.append(bar);
+      }
+      button.addEventListener("click",()=>{
+        source=name; page=1; sources(); show();
+        if (matchMedia("(max-width:850px)").matches) $("collection").scrollIntoView();
+      });
+      area.append(button);
+    }
+  }
+  function tabs() {
+    for (const key of ["results","jobs"]) $(key).setAttribute("aria-pressed",String(tab===key));
+    const options=tab==="jobs" ? ["unresolvedOnly","error","empty","skipped","ok","cached","limited"] :
+      ["multiple","duplicate","linked","excerpt","weak","partial",...(cfg.since||cfg.until ? ["inside","outside","uncertain","unknown","conflict"] : [])];
+    $("facet").replaceChildren();
+    for (const key of ["",...options]) {
+      const option=node("option",t(key || "any"));
+      option.value=key; $("facet").append(option);
+    }
+    $("facet").value=facet;
+  }
+  function resultCard(x) {
+    const el=node("article"), meta=node("div",undefined,"meta");
+    meta.append(node("span","#"+x.position,"position"),node("span",x.host),node("span",day(x)));
+    if (["weak","partial","link_only"].includes(x.match_type)) meta.append(node("span",t(x.match_type),"tag skipped"));
+    if (x.time_match!=="any") meta.append(node("span",t(x.time_match),"tag"));
+    if (x.same_title_as) meta.append(node("span",t("mirror")+" "+x.same_title_as,"tag"));
+    const h=node("h3"); h.append(link(x.url,x.title)); el.append(meta,h);
+    if (x.snippet) el.append(node("p",x.snippet));
+    if (x.via) {
+      const via=node("p",t("via")+" "); via.append(link(x.via,x.via));el.append(via);
+    }
+    const tags=node("div",undefined,"meta");
+    for (const name of x.sources) tags.append(node("span",name,"tag"));
+    tags.append(node("span",x.id,"mono")); el.append(tags);
+    const details=node("details");
+    details.append(node("summary",t("from")+" ("+x.hits.length+")"));
+    for (const index of x.hits) {
+      const v=hits[index-1], hit=node("div",undefined,"hit");
+      hit.append(node("div",[v.source,v.query,"#"+v.rank,v.publisher,day(v)].filter(Boolean).join(" · "),"meta"));
+      hit.append(node("p",v.title));
+      if (v.snippet && v.snippet!==v.quote) hit.append(node("p",v.snippet));
+      if (v.quote) hit.append(node("blockquote",v.quote),node("p",v.locator));
+      if (v.via) hit.append(link(v.via,t("via")+" "+v.via),node("br"));
+      hit.append(link(v.url,v.url),node("p",t("visited")+" "+v.fetched_at,"meta"));
+      details.append(hit);
+    }
+    el.append(details);
+    return el;
+  }
+  function jobCard(x) {
+    const el=node("article"), meta=node("div",undefined,"meta");
+    meta.append(node("span",x.source,"position"),node("span",t(x.status),"tag "+x.status));
+    if (x.cached) meta.append(node("span",t("cached"),"tag"));
+    if (a.capped_jobs.includes(x.key)) meta.append(node("span",t("limited"),"tag"));
+    const info=[t("page")+" "+x.page,x.count+" "+t("retrieved"),t("request")+" "+x.attempts,x.lang,x.angle,x.fetched_at];
+    el.append(meta,node("h3",x.text),node("p",info.filter(Boolean).join(" · "),"meta"));
+    const reason=[x.reason,...(x.warnings || [])].filter(Boolean).join(" · ");
+    if (reason) el.append(node("p",reason,"mono warn"));
+    return el;
+  }
+  function match(x,query) {
+    if (tab==="jobs") {
+      if (source && source!==x.source) return false;
+      if (facet==="unresolvedOnly" && !a.unresolved_jobs.includes(x.key)) return false;
+      if (facet==="cached" && !x.cached) return false;
+      if (facet==="limited" && !a.capped_jobs.includes(x.key)) return false;
+      if (["error","empty","skipped","ok"].includes(facet) && x.status!==facet) return false;
+      return !query || [x.text,x.source,x.reason,x.lang,x.angle].join(" ").toLowerCase().includes(query);
+    }
+    if (source && !x.sources.includes(source)) return false;
+    if (["weak","partial"].includes(facet) && x.match_type!==facet) return false;
+    if (facet==="multiple" && x.sources.filter(s=>s!=="page").length<2) return false;
+    if (facet==="duplicate" && !x.same_title_as) return false;
+    if (facet==="linked" && !x.hits.some(id=>hits[id-1].via)) return false;
+    if (facet==="excerpt" && !x.hits.some(id=>hits[id-1].quote)) return false;
+    if (["inside","outside","uncertain","unknown","conflict"].includes(facet) && x.time_match!==facet) return false;
+    if (!query || [x.url,x.id,x.sources.join(" ")].join(" ").toLowerCase().includes(query)) return true;
+    return x.hits.some(id=>{
+      const h=hits[id-1];
+      return [h.title,h.snippet,h.publisher,h.query,h.quote,h.locator,h.url].join(" ").toLowerCase().includes(query);
+    });
+  }
+  function show() {
+    const rows=tab==="jobs" ? a.jobs : results;
+    const query=$("filter").value.trim().toLowerCase();
+    const visible=rows.filter(x=>match(x,query));
+    const pages=Math.max(1,Math.ceil(visible.length/limit));
+    page=Math.max(1,Math.min(pages,page));
+    $("page").textContent=page+" / "+pages;
+    $("prev").disabled=page===1; $("next").disabled=page===pages;
+    $("current").textContent=[source||t("all"),visible.length+" / "+rows.length,t(tab==="jobs"?"plan":"urls")].join(" · ");
+    $("cards").replaceChildren();
+    for (const x of visible.slice((page-1)*limit,page*limit)) $("cards").append(tab==="jobs"?jobCard(x):resultCard(x));
+    if (!visible.length) $("cards").append(node("p",t("none")));
+  }
+  function draw(){ headline();sources();tabs();show(); }
+  $("sourcePanel").open=!matchMedia("(max-width:850px)").matches;
+  $("lang").onclick=()=>{en=1-en;draw();};
+  $("filter").oninput=()=>{page=1;show();};
+  $("facet").onchange=()=>{page=1;facet=$("facet").value;show();};
+  $("reset").onclick=()=>{page=1;source="";facet="";$("filter").value="";draw();};
+  for (const key of ["results","jobs"]) $(key).onclick=()=>{tab=key;page=1;facet="";tabs();show();};
+  for (const key of ["prev","next"]) $(key).onclick=()=>{page+=key==="next"?1:-1;show();$("collection").scrollIntoView();};
+  draw();
+})();

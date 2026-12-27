@@ -79,6 +79,15 @@ def main() -> None:
             if not json.loads(output).get(key):
                 raise SystemExit(f"{name} missing error detail {key}")
         print(f"All {len(demos)} project checks and {len(failures)} negative CLI cases passed.")
+        skill = ROOT / "skills" / "wide-web-search"
+        print("== wide-web-search (offline) ==", flush=True)
+        run(skill, "unittest", "discover", "-s", "tests", "-t", ".", "-v")
+        run(skill, "compileall", "-q", "src", "scripts", "tests")
+        report = Path(folder) / "search-demo"
+        summary = run(skill, "wide_web_search", "demo", "--out", str(report), "--json", capture=True)
+        if json.loads(summary)["counts"]["urls"] != 2 or not (report / "report.html").is_file():
+            raise SystemExit("wide-web-search synthetic report is incomplete")
+        print("Wide Web Search offline suite and demo passed.")
 
 
 if __name__ == "__main__":

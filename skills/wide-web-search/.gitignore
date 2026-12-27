@@ -1,0 +1,4 @@
+research/
+runs/
+*.pyz
+.ruff_cache/

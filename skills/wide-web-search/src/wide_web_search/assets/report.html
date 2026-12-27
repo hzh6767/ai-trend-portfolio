@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-@@CSP@@'; img-src data:; base-uri 'none'; form-action 'none'">
+<link rel="icon" href="data:,">
+<title>Wide Web Search</title>
+<style>@@STYLE@@</style>
+</head>
+<body>
+<main>
+<header><div class="brand"><svg width="30" height="30" viewBox="0 0 34 34" aria-hidden="true"><circle cx="14" cy="14" r="11"/><ellipse cx="14" cy="14" rx="5" ry="11"/><path d="M3 14h22m-3 8 9 9"/></svg>Wide Web Search</div><button id="lang" type="button">English</button></header>
+<noscript>请启用本地脚本，或打开 report.md。Open report.md to read without JavaScript.</noscript>
+<section id="summary">
+  <div class="stamp" id="stamp"></div><h1 id="topic"></h1>
+  <div id="metrics"></div>
+  <p class="caution" data-t="boundary"></p>
+</section>
+<details id="gaps"><summary id="gapSummary"></summary><ol id="warnings"></ol><h2 data-t="queries"></h2><div id="unserved"></div></details>
+<div class="layout">
+  <aside>
+    <details id="sourcePanel" open>
+      <summary data-t="sources"></summary>
+      <p class="note" data-t="guide"></p>
+      <div id="sourceList"></div>
+    </details>
+  </aside>
+  <section id="collection">
+    <nav><button id="results" data-t="links" aria-pressed="true"></button><button id="jobs" data-t="activity" aria-pressed="false"></button></nav>
+    <div class="tools">
+      <input id="filter" type="search" autocomplete="off">
+      <select id="facet"></select>
+      <button id="reset" data-t="clear" type="button"></button>
+    </div>
+    <div id="current" aria-live="polite"></div>
+    <div id="cards"></div>
+    <div class="pages"><button id="prev" data-t="back"></button><span id="page"></span><button id="next" data-t="next"></button></div>
+  </section>
+</div>
+<footer><span>Wide Web Search</span><span data-t="offline"></span></footer>
+</main>
+<script type="application/json" id="data">@@DATA@@</script>
+<script>@@SCRIPT@@</script>
+</body>
+</html>

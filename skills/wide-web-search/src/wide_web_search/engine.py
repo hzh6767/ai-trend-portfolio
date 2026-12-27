@@ -1,0 +1,252 @@
+"""Two-pass search with bounded parallelism and per-service pacing."""
+
+from __future__ import annotations
+
+import time
+from collections import Counter
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from dataclasses import asdict, dataclass, replace
+from pathlib import Path
+
+from .catalog import SOURCES, configured
+from .endpoints import request_for
+from .model import Question, Settings, Task, utc
+from .parsers import parse
+from .planner import angles, expansion, seeds, tasks
+from .storage import Checkpoints
+from .transport import FetchError, fetch
+
+
+@dataclass
+class Run:
+    settings: Settings
+    terms: list[Question]
+    followups: list[Question]
+    rows: list[dict]
+    started: str
+    finished: str
+    attempts: int
+
+
+def service(name: str) -> str:
+    return {"brave-news": "brave", "wiki-links": "wikipedia"}.get(name, name)
+
+
+def _attempt(task: Task, cfg: Settings, fetcher, timeout: float):
+    start = time.monotonic()
+    try:
+        raw = fetcher(request_for(task, cfg.languages), timeout)
+        batch = parse(task, raw)
+        row = dict(status="ok" if batch.items else "empty", reason="", **asdict(batch))
+    except FetchError as exc:
+        row = {
+            "status": "error",
+            "reason": exc.reason,
+            "stop": exc.stop,
+            "retryable": exc.retryable,
+            "backoff": exc.delay,
+            "items": [],
+        }
+    row.update(fetched_at=utc(), elapsed_ms=int(1000 * (time.monotonic() - start)))
+    return row
+
+
+class Scheduler:
+    def __init__(self, cfg, cache, fetcher, progress, pacing=None):
+        self.cfg = cfg
+        self.cache = cache
+        self.fetcher = fetcher
+        self.progress = progress
+        self.rows = {}
+        self.used = 0
+        self.deadline = time.monotonic() + cfg.deadline
+        self.available = pacing if pacing is not None else {}
+        self.stopped = {}
+        self.failures = Counter()
+        self.attempts = Counter()
+        self.previous = {}
+
+    def finish(self, job, result, cached=False):
+        row = {**job.dump(), **result, "cached": cached, "attempts": self.attempts[job.key]}
+        if not cached and job.key in self.previous:
+            row["previous_failure"] = self.previous[job.key]
+        self.rows[job.key] = row
+        if self.cache and not cached and row["status"] != "skipped":
+            self.cache.save(row)
+        if self.progress:
+            self.progress(row)
+
+    def skip(self, job, reason):
+        if job.key in self.previous and self.attempts[job.key]:
+            prior = self.previous[job.key]
+            self.finish(
+                job,
+                {
+                    "status": "error",
+                    "reason": prior["reason"],
+                    "items": [],
+                    "retry_cancelled": reason,
+                    "fetched_at": prior["fetched_at"],
+                },
+            )
+        else:
+            self.finish(job, {"status": "skipped", "reason": reason, "items": []})
+
+    def preload(self, jobs):
+        pending = []
+        for job in jobs:
+            old = self.cache.get(job) if self.cache else None
+            if old:
+                group = service(job.source)
+                cooldown = old.get("not_before", 0) - time.time()
+                spacing = max(cooldown, old.get("next_request", 0) - time.time())
+                if spacing > 0:
+                    self.available[group] = max(
+                        self.available.get(group, 0), time.monotonic() + spacing
+                    )
+                if old["status"] in ("ok", "empty") or cooldown > 0:
+                    self.finish(job, old, True)
+                    if old["status"] == "error" and old.get("stop"):
+                        self.stopped[group] = old["reason"]
+                    continue
+                self.previous[job.key] = {
+                    "reason": old.get("reason"),
+                    "fetched_at": old.get("fetched_at"),
+                }
+            pending.append(job)
+        return pending
+
+    def blocker(self, job):
+        group = service(job.source)
+        if group in self.stopped:
+            return "source_stopped/" + self.stopped[group]
+        if not configured(job.source):
+            return "not_configured"
+        if job.source == "openlibrary" and len(job.question.text) < 3:
+            return "minimum_3_characters"
+        if job.page > 1:
+            prev = self.rows.get(replace(job, page=job.page - 1).key)
+            if prev is None:
+                return "wait"
+            if prev.get("reason") == "no_more":
+                return "no_more"
+            if prev["status"] not in ("ok", "empty"):
+                return "previous_unavailable"
+            if not prev.get("more"):
+                return "no_more"
+        if self.used >= self.cfg.budget:
+            return "budget"
+        if time.monotonic() >= self.deadline:
+            return "deadline"
+        return ""
+
+    def complete(self, job, response, pending):
+        group = service(job.source)
+        now = time.monotonic()
+        delay = max(SOURCES[job.source].interval, response.get("backoff", 0))
+        if response.get("retryable"):
+            delay = max(delay, 2 ** (self.attempts[job.key] - 1))
+        self.available[group] = now + delay
+        if response.get("backoff") or response.get("stop"):
+            response["not_before"] = time.time() + (response.get("backoff") or 300)
+            self.available[group] = max(
+                self.available[group], now + (response.get("backoff") or 300)
+            )
+        else:
+            response["next_request"] = time.time() + delay
+        if response["status"] == "error":
+            if response.get("stop"):
+                self.stopped[group] = response["reason"]
+            elif (
+                response.get("retryable")
+                and self.attempts[job.key] <= self.cfg.retries
+                and self.used < self.cfg.budget
+                and now + delay < self.deadline
+            ):
+                self.previous[job.key] = {
+                    "reason": response["reason"],
+                    "fetched_at": response["fetched_at"],
+                }
+                pending.insert(0, job)
+                return
+            self.failures[group] += 1
+            if self.failures[group] >= 2:
+                self.stopped[group] = "repeated_errors"
+        else:
+            self.failures[group] = 0
+        self.finish(job, response)
+
+    def phase(self, jobs: list[Task], pool):
+        pending = self.preload(jobs)
+        active = {}
+        while pending or active:
+            occupied = {service(job.source) for job in active.values()}
+            remaining = []
+            wake = []
+            for job in pending:
+                reason = self.blocker(job)
+                if reason and reason != "wait":
+                    self.skip(job, reason)
+                    continue
+                group = service(job.source)
+                if reason == "wait" or group in occupied or len(active) >= self.cfg.workers:
+                    remaining.append(job)
+                    continue
+                now = time.monotonic()
+                ready = self.available.get(group, 0)
+                if ready >= self.deadline or now >= self.deadline:
+                    self.skip(job, "cooldown" if ready >= self.deadline else "deadline")
+                elif ready > now:
+                    remaining.append(job)
+                    wake.append(ready)
+                else:
+                    self.used += 1
+                    self.attempts[job.key] += 1
+                    timeout = min(self.cfg.timeout, max(0.01, self.deadline - now))
+                    future = pool.submit(_attempt, job, self.cfg, self.fetcher, timeout)
+                    active[future] = job
+                    occupied.add(group)
+            pending = remaining
+            if active:
+                wait_for = (
+                    max(0, min(wake) - time.monotonic())
+                    if wake and len(active) < self.cfg.workers
+                    else None
+                )
+                done, _ = wait(active, timeout=wait_for, return_when=FIRST_COMPLETED)
+                for future in done:
+                    self.complete(active.pop(future), future.result(), pending)
+            elif wake:
+                time.sleep(max(0, min(wake) - time.monotonic()))
+            elif pending:
+                raise RuntimeError("invalid pagination order")
+
+
+def search(
+    cfg: Settings,
+    *,
+    folder: Path | None = None,
+    resume=False,
+    fetcher=fetch,
+    progress=None,
+    pacing=None,
+) -> Run:
+    """Search selected services. Only a supplied folder enables on-disk state."""
+    if resume and folder is None:
+        raise ValueError("resume requires an output folder")
+    cache = Checkpoints(folder, cfg, resume) if folder is not None else None
+    started = utc()
+    scheduler = Scheduler(cfg, cache, fetcher, progress, pacing)
+    initial = tasks(replace(cfg, pages=1), seeds(cfg), [])
+    with ThreadPoolExecutor(max_workers=cfg.workers) as pool:
+        scheduler.phase(initial, pool)
+        primary = [scheduler.rows[j.key] for j in initial]
+        terms, dominant = expansion(cfg, primary)
+        extra = angles(cfg, terms, dominant)
+        if cache:
+            cache.retain(terms, extra)
+        plan = tasks(cfg, terms, extra)
+        scheduler.phase([j for j in plan if j.key not in scheduler.rows], pool)
+    return Run(
+        cfg, terms, extra, [scheduler.rows[j.key] for j in plan], started, utc(), scheduler.used
+    )

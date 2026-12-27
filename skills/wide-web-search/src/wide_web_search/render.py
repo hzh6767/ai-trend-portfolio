@@ -1,0 +1,126 @@
+"""Self-contained HTML plus line-oriented evidence and Markdown for agents."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import html
+import re
+from importlib.resources import files
+from pathlib import Path
+from urllib.parse import quote
+
+from .analysis import Research
+from .model import unique
+from .storage import encoded, write, write_json, write_lines
+from .urls import safe_url
+
+
+def escape(text: str) -> str:
+    return re.sub(r"([\\\[\]()*_~#|!$])", r"\\\1", html.escape(text, quote=False))
+
+
+def md_url(value: str) -> str:
+    return quote(safe_url(value), safe=":/?%#&=+.,@!-_~")
+
+
+def markdown(doc: Research) -> str:
+    a = doc.audit
+    c = a["counts"]
+    lines = [
+        "# " + escape(a["settings"]["topic"]),
+        "",
+        f"Wide Web Search · {a['finished']}",
+        "",
+        f"**{c['hits']}** 条记录 · **{c['urls']}** 个网址 · **{c['hosts']}** 个主机名 · **{c['unresolved']}** 个未完成任务",
+        "",
+        "搜索摘要仅供发现线索。不同网址可能转载同一报道。引用前请打开原文，核对作者、时间和上下文。全网召回率未知。",
+        "",
+        "## 待核对",
+        "",
+    ]
+    for gap in a["gaps"]:
+        lines.append("- " + escape(gap["detail"]))
+    if not a["gaps"]:
+        lines.append("- 本次计划未发现已知故障。仍应检查未收录网页、付费墙和未选用的来源。")
+    lines += [
+        "",
+        "## 来源",
+        "",
+        "| 来源 | 有结果 | 空结果 | 错误 | 跳过 | 网址 |",
+        "| --- | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for source, s in a["source_stats"].items():
+        lines.append(
+            f"| {escape(source)} | {s['ok']} | {s['empty']} | {s['errors']} | {s['skipped']} | {s['urls']} |"
+        )
+    lines += ["", "## 网页检索待补充", ""]
+    lines += ["- " + escape(q) for q in a["pending_web_queries"]] or [
+        "- 已有网页线索，仍需核实原文。"
+    ]
+    lines += [
+        "",
+        "## 检索结果",
+        "",
+        "按合并排序列出前 100 个网址。全部记录见 results.jsonl 和 hits.jsonl。",
+        "",
+    ]
+    for x in doc.results[:100]:
+        lines.append(f"### {x['position']}. [{escape(x['title'])}](<{md_url(x['url'])}>)")
+        lines.append("")
+        info = [x["id"], x["host"], ", ".join(x["sources"])]
+        if x["published"]:
+            info.append(x["date_kind"] + " " + x["published"])
+        if x["match_type"] in ("weak", "partial", "link_only"):
+            info.append(x["match_type"])
+        if x["time_match"] != "any":
+            info.append(x["time_match"])
+        lines.append(escape(" · ".join(info)))
+        if x.get("via"):
+            lines += ["", f"外部链接来自[此条目](<{md_url(x['via'])}>)，未核实目标内容。"]
+        if x["snippet"] and x["kind"] != "page_excerpt":
+            lines += ["", "> " + escape(x["snippet"])]
+        for index in x["hits"]:
+            hit = doc.hits[index - 1]
+            if hit.get("quote"):
+                lines += [
+                    "",
+                    ("原文摘录 · " if hit["kind"] == "page_excerpt" else "导入摘录 · ")
+                    + escape(hit["locator"]),
+                    "",
+                    "> " + escape(hit["quote"]),
+                ]
+        lines += [""]
+    return "\n".join(lines) + "\n"
+
+
+def asset(name):
+    return files("wide_web_search").joinpath("assets").joinpath(name).read_text(encoding="utf-8")
+
+
+def web_report(doc: Research) -> str:
+    script = asset("report.js")
+    hashcode = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
+    payload = encoded({"audit": doc.audit, "results": doc.results, "hits": doc.hits})
+    # Data lives in a non-executable script element. Replace the HTML parser's
+    # delimiters even inside untrusted snippets, URLs and query text.
+    payload = payload.replace("&", r"\u0026").replace("<", r"\u003c").replace(">", r"\u003e")
+    return (
+        asset("report.html")
+        .replace("@@CSP@@", hashcode)
+        .replace("@@STYLE@@", asset("report.css"))
+        .replace("@@SCRIPT@@", script)
+        .replace("@@DATA@@", payload)
+    )
+
+
+def export(doc: Research, folder: Path):
+    a = doc.audit
+    write_lines(folder / "hits.jsonl", doc.hits)
+    write_lines(folder / "results.jsonl", doc.results)
+    write_json(folder / "audit.json", a)
+    queries = unique([*a["pending_web_queries"], *(q["text"] for q in a["terms"] + a["followups"])])
+    write(folder / "queries.txt", "\n".join(queries) + "\n")
+    write(folder / "pending.txt", "".join(q + "\n" for q in a["pending_web_queries"]))
+    write(folder / "report.md", markdown(doc))
+    write(folder / "report.html", web_report(doc))

@@ -1,0 +1,344 @@
+"""Command line entry point. Machine output goes only to stdout."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+from . import __version__
+from .analysis import analyze
+from .catalog import settings, source_list
+from .demo import demo
+from .engine import search
+from .exchange import compare, load, merge
+from .model import MODES
+from .planner import preview
+from .render import export
+from .storage import encoded, fresh, read_json
+from .summary import page, summary
+
+
+class UsageError(ValueError):
+    pass
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        raise UsageError(message)
+
+
+def csv_values(raw):
+    return [name.strip() for name in raw.split(",")]
+
+
+def output_options(cmd):
+    cmd.add_argument("--out", type=Path, help="New or empty output directory")
+    cmd.add_argument(
+        "--top", type=int, default=12, help="Preview 1–100 URLs. Files retain every result"
+    )
+    cmd.add_argument(
+        "--strict", action="store_true", help="Exit 4 when any diagnostic gap is reported"
+    )
+
+
+def parser():
+    p = Parser(
+        prog="wide-web-search",
+        description="Multi-source public research with a record of gaps and retrievable evidence.",
+    )
+    p.add_argument("--version", action="version", version=__version__)
+    cmds = p.add_subparsers(dest="command", required=True)
+    for operation, description in (
+        ("sources", "Show catalog and configuration without making requests"),
+        ("plan", "Plan search tasks offline"),
+        ("search", "Search public sources and save evidence"),
+        ("read", "Read public HTML on explicitly trusted result hosts and save short excerpts"),
+        ("merge", "Add native-search results or excerpts from JSONL offline"),
+        ("inspect", "Filter saved results or inspect the complete provenance for one ID offline"),
+        ("diff", "Compare two runs offline"),
+        ("demo", "Generate a small synthetic offline report"),
+        ("mcp", "Serve read-only MCP tools over stdio"),
+    ):
+        cmd = cmds.add_parser(operation, help=description, description=description)
+        if operation == "mcp":
+            cmd.add_argument(
+                "--allow-provider",
+                action="append",
+                default=[],
+                help="Allow a configured optional provider by ID, only if a tool asks for it",
+            )
+            continue
+        cmd.add_argument("--json", action="store_true", help="Print one JSON object")
+        if operation in ("plan", "search"):
+            cmd.add_argument("topic", nargs="?", help="A public topic or exact entity name")
+            cmd.add_argument("--mode", choices=MODES, help="Default deep")
+            cmd.add_argument(
+                "--alias",
+                dest="aliases",
+                action="append",
+                help="Additional search term, repeatable",
+            )
+            cmd.add_argument(
+                "--site", dest="sites", action="append", help="Prioritize a domain, repeatable"
+            )
+            cmd.add_argument(
+                "--sources", type=csv_values, help="Explicit comma-separated provider IDs"
+            )
+            cmd.add_argument(
+                "--languages",
+                type=csv_values,
+                help="Comma-separated languages, primary first (zh,en,ja,fr,de,es)",
+            )
+            cmd.add_argument(
+                "--no-expand",
+                dest="expand",
+                action="store_false",
+                default=None,
+                help="Disable automatic aliases and angles",
+            )
+            cmd.add_argument("--since", help="First day of interest, YYYY-MM-DD")
+            cmd.add_argument("--until", help="Last day of interest, YYYY-MM-DD")
+            for key, kind, label in (
+                ("budget", int, "Maximum requests this invocation, including retries (1–400)"),
+                ("pages", int, "Maximum pages for each base term (1–8)"),
+                ("page-size", int, "Items per request (1–20)"),
+                ("retries", int, "Retries on temporary failures (0–2)"),
+                ("workers", int, "Concurrent services (1–8)"),
+                ("timeout", float, "Socket timeout in seconds (1–60)"),
+                ("deadline", float, "Soft wall time limit in seconds (1–1200)"),
+            ):
+                cmd.add_argument("--" + key, type=kind, help=label)
+        if operation == "search":
+            cmd.add_argument(
+                "--resume", type=Path, help="Continue an earlier run, retaining its settings"
+            )
+            cmd.add_argument(
+                "--verbose", action="store_true", help="Show per-task progress on stderr"
+            )
+        if operation == "read":
+            cmd.add_argument("run", type=Path)
+            cmd.add_argument(
+                "--host",
+                required=True,
+                action="append",
+                help="Exact publisher host, such as science.nasa.gov",
+            )
+            cmd.add_argument("--limit", type=int, default=5, help="Maximum eligible pages (1–20)")
+            cmd.add_argument(
+                "--term",
+                action="append",
+                default=[],
+                help="Override passage matching terms, repeatable",
+            )
+            cmd.add_argument("--timeout", type=float, default=10)
+        if operation in ("search", "demo", "merge", "read"):
+            output_options(cmd)
+        if operation == "merge":
+            cmd.add_argument("run", type=Path)
+            cmd.add_argument(
+                "files",
+                nargs="+",
+                type=Path,
+                help="JSON Lines files with url, title and optional metadata",
+            )
+        if operation == "inspect":
+            cmd.add_argument("run", type=Path)
+            cmd.add_argument(
+                "--match",
+                default="",
+                help="Filter across all recorded titles, URLs, publishers, snippets and queries",
+            )
+            cmd.add_argument("--id", dest="result_id", help="Return all observations for one W… ID")
+            cmd.add_argument("--top", type=int, default=12)
+            cmd.add_argument("--offset", type=int, default=0)
+        if operation == "diff":
+            cmd.add_argument("old", type=Path)
+            cmd.add_argument("new", type=Path)
+    return p
+
+
+def search_settings(args):
+    saved = {}
+    if getattr(args, "resume", None):
+        if args.out:
+            raise UsageError("use either --resume or --out")
+        saved = read_json(args.resume / "run.json")["settings"]
+    keys = (
+        "topic",
+        "mode",
+        "sources",
+        "languages",
+        "aliases",
+        "sites",
+        "expand",
+        "pages",
+        "page_size",
+        "budget",
+        "timeout",
+        "deadline",
+        "workers",
+        "retries",
+        "since",
+        "until",
+    )
+    supplied = {k: getattr(args, k) for k in keys if getattr(args, k) is not None}
+    if "topic" not in supplied and not saved:
+        raise UsageError("supply a topic or --resume directory")
+    return settings(**{**saved, **supplied})
+
+
+def progress(row):
+    print(
+        row["source"],
+        row["angle"],
+        "p" + str(row["page"]),
+        row["status"],
+        row.get("reason", ""),
+        "cached" if row.get("cached") else "",
+        file=sys.stderr,
+        flush=True,
+    )
+
+
+def execute(args):
+    command = args.command
+    if command == "sources":
+        data = source_list()
+        if args.json:
+            print(encoded({"sources": data}))
+        else:
+            for s in data:
+                key = s["setting"]
+                status = (
+                    ("configured" if s["configured"] else "missing") + " " + key
+                    if key
+                    else "no key"
+                )
+                print(f"{s['id']:15} {s['category']:12} {status:32} {s['note']}")
+        return 0
+    if command == "mcp":
+        from .mcp import serve
+
+        return serve(args.allow_provider)
+    if command == "plan":
+        plan = preview(search_settings(args))
+        if args.json:
+            print(encoded(plan))
+        else:
+            print(
+                f"{plan['jobs_before_live_expansion']} tasks before live expansion, request budget {plan['budget']}"
+            )
+            print("\n".join(plan["web_queries"]))
+        return 0
+    if command == "inspect":
+        if not 1 <= args.top <= 100 or args.offset < 0:
+            raise UsageError("use a nonnegative offset and --top in 1..100")
+        doc = load(args.run)
+        if args.result_id:
+            items = [h for h in doc.hits if h["result_id"] == args.result_id]
+            if not items:
+                raise UsageError("unknown result ID")
+            print(encoded({"observations": items}, pretty=not args.json))
+        else:
+            result = page(doc, args.top, args.offset, args.match)
+            if args.json:
+                print(encoded(result))
+            else:
+                print(f"{result['total']} matching URLs")
+                for item in result["results"]:
+                    print(f"[{item['id']}] {item['title']}\n  {item['url']}")
+        return 0
+    if command == "diff":
+        compared = compare(load(args.old), load(args.new))
+        if args.json:
+            print(encoded(compared))
+        else:
+            print(compared["note"])
+            for key in ("added", "not_seen", "changed_evidence"):
+                print(key, len(compared[key]))
+                for row in compared[key]:
+                    print(" ", row["id"], row["url"])
+        return 0
+    if not 1 <= args.top <= 100:
+        raise UsageError("--top must be 1–100")
+    folder = (
+        getattr(args, "resume", None)
+        or args.out
+        or Path("research") / datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
+    )
+    if command == "search":
+        cfg = search_settings(args)
+        run = search(
+            cfg,
+            folder=folder,
+            resume=bool(args.resume),
+            progress=progress if args.verbose else None,
+        )
+        doc = analyze(run)
+    else:
+        if command == "read":
+            from .reader import read_pages
+
+            if folder.exists() and (not folder.is_dir() or any(folder.iterdir())):
+                raise UsageError("output directory is not empty")
+            doc = read_pages(
+                args.run, args.host, limit=args.limit, terms=args.term, timeout=args.timeout
+            )
+        else:
+            doc = demo() if command == "demo" else merge(args.run, args.files)
+        fresh(folder)
+    export(doc, folder)
+    info = summary(doc, args.top)
+    info["output"] = str(folder.resolve())
+    info["demo"] = command == "demo"
+    if args.json:
+        print(encoded(info))
+    else:
+        c = info["counts"]
+        print(
+            f"{info['topic']} · {c['urls']} URLs · {c['hosts']} hosts · {c['unresolved']} unresolved tasks"
+        )
+        for item in info["results"]:
+            print(f"[{item['id']}] {item['title']}\n  {item['url']}")
+        for gap in info["gaps"]:
+            print("!", gap["detail"])
+        print(info["boundary"])
+        print(folder.resolve() / "report.html")
+    if not doc.results:
+        return 3
+    if args.strict and info["gaps"]:
+        return 4
+    return 0
+
+
+def main(argv=None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+    try:
+        return execute(parser().parse_args(argv))
+    except KeyboardInterrupt:
+        print("Interrupted. Completed search pages can be reused with --resume.", file=sys.stderr)
+        return 130
+    except (
+        ValueError,
+        TypeError,
+        OSError,
+        KeyError,
+        IndexError,
+        AttributeError,
+        RecursionError,
+    ) as exc:
+        message = (
+            str(exc)
+            if isinstance(exc, (ValueError, OSError))
+            else "invalid or incompatible run data"
+        )
+        if "--json" in argv:
+            print(encoded({"error": message}))
+        else:
+            print("Error:", message, file=sys.stderr)
+        return 2

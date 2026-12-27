@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wide-web-search"
+version = "1.0.0"
+description = "Multi-source web research for AI agents with provenance, resumable search and coverage diagnostics"
+requires-python = ">=3.10"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "hzh6767" }]
+dependencies = []
+keywords = ["search", "research", "agent", "mcp", "provenance"]
+
+[project.urls]
+Source = "https://github.com/hzh6767/ai-trend-portfolio/tree/master/skills/wide-web-search"
+
+[project.scripts]
+wide-web-search = "wide_web_search.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+wide_web_search = ["assets/*.html", "assets/*.css", "assets/*.js"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "B", "UP", "SIM"]
