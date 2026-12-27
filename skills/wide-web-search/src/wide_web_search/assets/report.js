@@ -6,6 +6,16 @@
   const words = {
     boundary:["数字只描述本轮检索。摘要、外部链接和重复出现的报道都需要核对原文，无法据此推算全网召回率。",
       "Counts describe this run. Verify excerpts, outgoing links and syndicated stories at the original source. Total web recall is unknown."],
+    runTitle:["每轮补到了什么","What each input adds"],
+    runHelp:["按输入顺序对比各轮。点击轮次名称看本轮全部记录，或只看新网址和旧网址的新内容。相同网址可包含多条不同记录。","Inputs are compared in the order supplied. Select a name to see that input or choose new URLs or additional evidence. A URL may have several observations."],
+    wholeBatch:["显示本轮全部记录","Show this whole input"],
+    allBatches:["全部轮次","All inputs"],allChanges:["所有变化","All changes"],
+    new_url:["新网址","New URLs"],new_evidence:["旧网址的新内容","Additional evidence"],
+    repeat:["重复内容","Repeated evidence"],kind_merge:["补充导入","Import"],kind_read:["原文读取","Page reading"],
+    comparePair:["对照两条记录","Compare two observations"],
+    compareHelp:["同一规范网址的两条样例。差异可能来自摘要、来源或元数据，不能据此断定原文被修改。其余记录可在下方展开。","Two examples for one canonical URL. Snippets, sources or metadata may differ even if the page never changed. Expand the full list below for all observations."],
+    mixed_dates:["各轮的日期范围不同，记录中保留各自的日期判断，不统一筛选日期。"],
+    input_unread_pages:["部分输入仍有未读网页，请结合原始范围与后续读取记录核对。"],
     checklist:["细节核对","Detail checklist"],
     leads:["发现的线索","Discovered leads"],
     leadHelp:["从提到主题的同一条记录中提取。追查完成只表示收到了响应，仍需核对原文。下方的网址数按整份报告统计。","These terms occur alongside the subject. A completed lookup can return unrelated results. URL counts cover the full report."],
@@ -65,7 +75,8 @@
     no_hits:["本轮没有可用结果，仍需补搜。"],
   };
   let en = 0, tab = "results", source = "", facet = "", detail = "", leadTerm = "", page = 1;
-  let jobLead = null;
+  let jobLead = null, batch = "", change = "";
+  const runs = a.collection?.runs || [];
   const leads = a.leads?.items || [];
   const byLead = new Map();
   for (const hit of hits) {
@@ -93,6 +104,93 @@
   };
   const printedDate = value => value.startsWith("????-") ? value.slice(5)+" ("+t("yearUnknown")+")" : value;
   const day = item => item.published ? t(item.date_kind) + " " + item.published : "";
+  function batchMatches(hit) {
+    return (!batch || hit.batch===batch) && (!change || hit.contribution===change);
+  }
+  function origin(hit) {
+    if (!hit.batch) return "";
+    return hit.batch+" #"+hit.original_hit+" · "+t(hit.contribution);
+  }
+  function pickBatch(id, kind) {
+    batch=id;change=kind;tab="results";page=1;
+    jobLead=null;leadTerm="";source="";detail="";facet="";$("filter").value="";
+    draw();
+    $("batch").focus({preventScroll:true});
+    $("collection").scrollIntoView();
+  }
+  function inputList() {
+    $("timeline").hidden=!runs.length;
+    $("batchTools").hidden=!runs.length;
+    if (!runs.length) return;
+    const list=$("runList");
+    list.replaceChildren();
+    $("runTotals").textContent=en
+      ? runs.length+" inputs · "+a.collection.shared_urls+" shared URLs · "+a.collection.updated_urls+" with additional evidence"
+      : runs.length+" 轮输入 · "+a.collection.shared_urls+" 个网址多次出现 · "+a.collection.updated_urls+" 个网址有新内容";
+    for (const run of runs) {
+      const box=node("div",undefined,"inputCard");
+      const name=[run.id,run.kind==="search"?run.topic:t("kind_"+run.kind)].join(" · ");
+      const note=en
+        ? run.urls+" URLs · "+run.exclusive_urls+" only here · "+run.new_hosts+" new hosts"
+        : "共 "+run.urls+" 个网址 · 仅本轮有 "+run.exclusive_urls+" 个 · 新增 "+run.new_hosts+" 个主机";
+      const label=node("button",name,"runName");
+      label.type="button";
+      label.title=t("wholeBatch");
+      label.setAttribute("aria-pressed",String(run.id===batch && !change));
+      label.onclick=()=>pickBatch(run.id,"");
+      box.append(label,node("p",note,"meta"));
+      const actions=node("div",undefined,"runActions");
+      for (const [key,n] of [["new_url",run.new_urls],["new_evidence",run.updated_urls]]) {
+        const button=node("button",t(key)+" · "+n);
+        button.type="button";
+        button.dataset.change=key;
+        button.setAttribute("aria-label",run.id+" · "+button.textContent);
+        button.setAttribute("aria-pressed",String(batch===run.id && change===key));
+        button.disabled=n===0;
+        button.onclick=()=>pickBatch(run.id,key);
+        actions.append(button);
+      }
+      box.append(actions);
+      list.append(box);
+    }
+    for (const [id,options,current] of [
+      ["batch",runs.map(r=>[r.id,r.id+" · "+(r.kind==="search"?r.topic:t("kind_"+r.kind))]),batch],
+      ["change",["new_url","new_evidence","repeat"].map(k=>[k,t(k)]),change],
+    ]) {
+      const select=$(id), title=t(id==="batch"?"allBatches":"allChanges");
+      select.setAttribute("aria-label",title);
+      select.replaceChildren();
+      for (const [value,name] of [["",title],...options]) {
+        const option=node("option",name);
+        option.value=value;select.append(option);
+      }
+      select.value=current;
+    }
+  }
+  function compareEvidence(result, entries) {
+    const later=entries.find(h=>h.contribution==="new_evidence");
+    if (!later) return null;
+    const prior=result.hits.map(id=>hits[id-1]).filter(h=>Number(h.batch.slice(1))<Number(later.batch.slice(1)));
+    if (!prior.length) return null;
+    const previous=prior.slice().reverse().find(h=>h.source===later.source) || prior.at(-1);
+    const box=node("details",undefined,"versions");
+    box.open=change==="new_evidence";
+    box.append(node("summary",t("comparePair")+" · "+previous.batch+" / "+later.batch));
+    box.append(node("p",t("compareHelp"),"note"));
+    const columns=node("div",undefined,"pair");
+    for (const item of [previous,later]) {
+      const side=node("div");
+      side.append(node("strong",origin(item)),node("div",[item.source,item.publisher,day(item)].filter(Boolean).join(" · "),"meta"));
+      side.append(link(item.url,item.title));
+      if (item.snippet && item.snippet!==item.quote) side.append(node("p",item.snippet));
+      if (item.quote) side.append(node("blockquote",item.quote),node("div",item.locator,"meta"));
+      if (item.via) side.append(node("div",item.via,"mono"));
+      side.append(node("div",item.fetched_at,"meta"));
+      columns.append(side);
+    }
+    box.append(columns);
+    return box;
+  }
   function headline() {
     document.documentElement.lang = en ? "en" : "zh-CN";
     document.title = cfg.topic + " · Wide Web Search";
@@ -136,7 +234,7 @@
     if (a.reads?.length) {
       $("unserved").append(node("h2",en ? "Page readings" : "原文读取记录"));
       for (const r of a.reads) {
-        const info = [r.status, r.reason, r.url];
+        const info = [r.batch, r.status, r.reason, r.url];
         if (r.omitted_paragraphs) info.push(en
           ? r.omitted_paragraphs + " more matching blocks"
           : "另有 " + r.omitted_paragraphs + " 个命中段落");
@@ -202,6 +300,7 @@
     for (const key of ["results","leads","jobs"]) $(key).setAttribute("aria-pressed",String(tab===key));
     $("leads").textContent=t("leads")+" ("+leads.length+")";
     $("leadHelp").hidden=tab!=="leads";
+    $("change").hidden=tab==="jobs";
     const searchLabel=t(tab==="leads" ? "leadFilter" : "filter");
     $("filter").placeholder=searchLabel;
     $("filter").setAttribute("aria-label",searchLabel);
@@ -229,7 +328,7 @@
   }
 
   function accepts(hit,row,query) {
-    if (source && source!==hit.source) return false;
+    if (!batchMatches(hit) || (source && source!==hit.source)) return false;
     if ((detail || leadTerm) && !selectedFields(hit).length) return false;
     if (facet==="linked" && !hit.via) return false;
     if (facet==="websites" && hit.kind!=="website_candidate") return false;
@@ -253,7 +352,7 @@
     const names={quote:en?"Passage":"摘录",snippet:en?"Snippet":"摘要",title:en?"Title":"标题"};
     const box=node("div",undefined,"evidence");
     const status=item.status==="match" ? (en?"Match":"命中") : t("relatedYear");
-    box.append(node("div",[status,names[item.field],hit.source,"#"+hit.id].join(" · "),"meta"));
+    box.append(node("div",[status,names[item.field],hit.source,"#"+hit.id,origin(hit)].filter(Boolean).join(" · "),"meta"));
     box.append(node("p",hit[item.field]));
     if (item.field==="quote" && hit.locator) box.append(node("div",hit.locator,"meta"));
     box.append(link(hit.url,en?"Open this source":"打开这条记录的原始链接"));
@@ -264,12 +363,14 @@
     const el=node("article"), meta=node("div",undefined,"meta");
     const entries=x.hits.map(id=>hits[id-1]).filter(hit=>accepts(hit,x,query));
     const best=(leadTerm || detail) ? bestEvidence(entries) : null;
-    const filtered=source || query || ["websites","linked","excerpt"].includes(facet);
+    const filtered=batch || change || source || query || ["websites","linked","excerpt"].includes(facet);
     const lead=best?.hit || (filtered ? entries[0] : x);
     meta.append(node("span","#"+x.position,"position"),node("span",x.host),node("span",day(lead)));
     if (["weak","partial","link_only"].includes(x.match_type)) meta.append(node("span",t(x.match_type),"tag skipped"));
     if (x.website_for?.length) meta.append(node("span",t("websiteNote"),"tag"));
     if (x.time_match!=="any") meta.append(node("span",t(x.time_match),"tag"));
+    if (x.batches) meta.append(node("span",x.batches.join(" / "),"tag"));
+    if (lead.batch) meta.append(node("span",origin(lead),"tag ok"));
     if (x.same_title_as) meta.append(node("span",t("mirror")+" "+x.same_title_as,"tag"));
     const h=node("h3"); h.append(link(lead.url,lead.title)); el.append(meta,h);
     if (best) el.append(detailBlock(best));
@@ -281,6 +382,10 @@
       const needsReview=x.date_review?.[target]?.length;
       el.append(node("p",[target,t(needsReview?"relatedYear":"dateForms"),found.map(printedDate).join(", ")].join(" · "),needsReview?"warn":"meta"));
     }
+    if (x.updated_in?.length) {
+      const version=compareEvidence(x,entries);
+      if (version) el.append(version);
+    }
     const tags=node("div",undefined,"meta");
     for (const name of x.sources) tags.append(node("span",name,"tag"));
     for (const key of x.detail_matches||[]) tags.append(node("span",key,"tag ok"));
@@ -289,6 +394,10 @@
     details.append(node("summary",t("from")+" ("+x.hits.length+")"));
     for (const index of x.hits) {
       const v=hits[index-1], hit=node("div",undefined,"hit");
+      if (v.batch) {
+        hit.append(node("strong",origin(v),"meta"));
+        if ((batch || change) && entries.includes(v)) hit.classList.add("matchedInput");
+      }
       hit.append(node("div",[v.source,v.query,"#"+v.rank,v.publisher,day(v)].filter(Boolean).join(" · "),"meta"));
       if ((leadTerm || detail) && selectedFields(v).length) {
         const exact=selectedFields(v).some(item=>item.status==="match");
@@ -307,7 +416,7 @@
   function leadHits(x,query) {
     const matches=!query || [x.term,...x.queries].some(value=>fold(value).includes(query));
     return (byLead.get(x.term)||[]).filter(({hit,field})=>
-      (!source || source===hit.source) && (matches || [hit[field],hit.url,hit.source,hit.locator]
+      batchMatches(hit) && (!source || source===hit.source) && (matches || [hit[field],hit.url,hit.source,hit.locator]
         .some(value=>fold(value).includes(query))));
   }
   function leadCard(x,query) {
@@ -335,7 +444,7 @@
         const log=key==="leadLog";
         tab=log?"jobs":"results";page=1;facet="";detail="";
         leadTerm=log?"":x.term;
-        if (log) source="";
+        if (log) { source="";batch="";change=""; }
         jobLead=log?x:null;
         $("filter").value="";
         draw();
@@ -350,6 +459,7 @@
   function jobCard(x) {
     const el=node("article"), meta=node("div",undefined,"meta");
     meta.append(node("span",x.source,"position"),node("span",t(x.status),"tag "+x.status));
+    if (x.batch) meta.append(node("span",x.batch,"tag"));
     if (x.cached) meta.append(node("span",t("cached"),"tag"));
     if (a.capped_jobs.includes(x.key)) meta.append(node("span",t("limited"),"tag"));
     const info=[t("page")+" "+x.page,x.count+" "+t("retrieved"),t("request")+" "+x.attempts,x.lang,x.angle,x.fetched_at];
@@ -365,6 +475,7 @@
       return leadHits(x,query).length>0;
     }
     if (tab==="jobs") {
+      if (batch && x.batch!==batch) return false;
       if (jobLead && (x.origin!==jobLead.origin || !["lead","lead_variant"].includes(x.angle))) return false;
       if (source && source!==x.source) return false;
       if (facet==="unresolvedOnly" && !a.unresolved_jobs.includes(x.key)) return false;
@@ -390,21 +501,24 @@
     $("page").textContent=page+" / "+pages;
     $("prev").disabled=page===1; $("next").disabled=page===pages;
     const label=tab==="jobs"?"plan":tab==="leads"?"leads":"urls";
-    $("current").textContent=[source||t("all"),jobLead?.term||leadTerm||detail,visible.length+" / "+rows.length,t(label)].filter(Boolean).join(" · ");
+    $("current").textContent=[batch,change?t(change):"",source||t("all"),jobLead?.term||leadTerm||detail,visible.length+" / "+rows.length,t(label)].filter(Boolean).join(" · ");
     $("cards").replaceChildren();
     const render=tab==="jobs"?jobCard:tab==="leads"?leadCard:resultCard;
     for (const x of visible.slice((page-1)*limit,page*limit)) $("cards").append(render(x,query));
     if (!visible.length) $("cards").append(node("p",t("none")));
   }
-  function draw(){ headline();checklist();sources();tabs();show(); }
+  function draw(){ headline();inputList();checklist();sources();tabs();show(); }
   $("sourcePanel").open=!matchMedia("(max-width:850px)").matches;
   $("lang").onclick=()=>{en=1-en;draw();};
   $("filter").oninput=()=>{page=1;show();};
   $("facet").onchange=()=>{page=1;facet=$("facet").value;show();};
-  $("reset").onclick=()=>{page=1;source="";facet="";detail="";leadTerm="";jobLead=null;$("filter").value="";draw();};
+  $("batch").onchange=()=>{batch=$("batch").value;page=1;inputList();show();};
+  $("change").onchange=()=>{change=$("change").value;page=1;inputList();show();};
+  $("reset").onclick=()=>{page=1;batch="";change="";source="";facet="";detail="";leadTerm="";jobLead=null;$("filter").value="";draw();};
   for (const key of ["results","leads","jobs"]) $(key).onclick=()=>{
     if (tab!==key) $("filter").value="";
-    tab=key;page=1;facet="";detail="";leadTerm="";jobLead=null;checklist();tabs();show();
+    if (key==="jobs") change="";
+    tab=key;page=1;facet="";detail="";leadTerm="";jobLead=null;inputList();checklist();tabs();show();
   };
   for (const key of ["prev","next"]) $(key).onclick=()=>{page+=key==="next"?1:-1;show();$("collection").scrollIntoView();};
   draw();

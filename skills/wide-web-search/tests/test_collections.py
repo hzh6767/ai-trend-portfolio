@@ -260,3 +260,11 @@ class Collections(unittest.TestCase):
         self.assertEqual(json.loads(raw)["total"], 1)
         self.assertEqual(execute("inspect", self.out, "--batch", "R9")[0], 2)
         self.assertEqual(execute("mentions", self.a, "HF-27", "--change", "repeat")[0], 2)
+
+    def test_markdown_records_per_batch_counts_and_membership(self):
+        export(combine([self.a, self.b]), self.out)
+        text = (self.out / "report.md").read_text(encoding="utf-8")
+        self.assertIn("每轮补到了什么", text)
+        self.assertIn("| R2 | Station | 3 | 1 | 1 | 1 |", text)
+        self.assertIn("R1 / R2", text)
+        self.assertIn("补充内容 R2", text)

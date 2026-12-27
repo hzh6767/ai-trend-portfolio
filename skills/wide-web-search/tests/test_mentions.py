@@ -1,5 +1,6 @@
 """Field-level evidence, offline follow-up questions and real report controls."""
 
+import html
 import json
 import os
 import re
@@ -10,6 +11,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from tests.test_collections import PRIMARY, SECONDARY, joined, sample
 from tests.test_export import execute
 from wide_web_search import render
 from wide_web_search.demo import demo, discovery_demo
@@ -239,7 +241,67 @@ class Mentions(unittest.TestCase):
 """
         self.exercise_report(discovery_demo(), exercise)
 
-    def exercise_report(self, doc, exercise):
+    @unittest.skipUnless(CHROME, "set CHROME_BIN to run the report checks")
+    def test_collection_in_chrome(self):
+        doc = joined(
+            sample(PRIMARY, details=["First reading"]),
+            sample(SECONDARY, details=["Corrected reading"]),
+        )
+        exercise = r"""
+(() => {
+  const done = text => { window.parent.document.body.textContent=text; };
+  try {
+    const check=(ok,name)=>{if(!ok) throw new Error(name);};
+    const el=id=>document.getElementById(id);
+    const cards=()=>[...el("cards").querySelectorAll("article")];
+    function select(id,value) {
+      el(id).value=value;
+      el(id).dispatchEvent(new Event("change"));
+    }
+    const fits=()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1;
+    check(window.innerWidth===EXPECTED_WIDTH,"viewport width");
+    check(!el("timeline").hidden && el("runList").children.length===2,"two inputs");
+    check(el("runTotals").textContent.includes("2 个网址多次出现"),"overlap count");
+    check(cards().length===4 && fits(),"initial geometry");
+    const updates=el("runList").querySelectorAll("[data-change=new_evidence]");
+    check(updates[0].disabled && !updates[1].disabled,"first input cannot update earlier evidence");
+    updates[1].click();
+    check(cards().length===1 && el("batch").value==="R2" && el("change").value==="new_evidence","input-specific updates");
+    const pair=cards()[0].querySelector(".pair");
+    check(pair.parentElement.open && pair.children.length===2,"comparison open");
+    check(pair.children[0].textContent.includes("6.5 m/s") && pair.children[1].textContent.includes("7.2 m/s"),"two values");
+    check(pair.children[0].textContent.includes("R1 #1") && pair.children[1].textContent.includes("R2 #2"),"original reference numbers");
+    check(cards()[0].querySelectorAll(".matchedInput").length===1,"one matching observation");
+    el("lang").click();
+    check(el("batch").value==="R2" && el("change").value==="new_evidence","translated filters retained");
+    check(el("runTitle").textContent.includes("each input") && fits(),"translated geometry");
+    el("detailList").children[0].click();
+    check(!cards().length,"earlier detail cannot leak through the same URL");
+    el("detailList").children[1].click();
+    check(cards().length===1 && cards()[0].querySelector(".evidence").textContent.includes("R2 #2"),"detail origin");
+    el("leads").click();
+    check(cards().length===2 && cards().every(c=>c.querySelector(".evidence").textContent.includes("R2 #2")),"lead origin");
+    el("jobs").click();
+    check(el("change").hidden && !el("change").value && cards().length===1,"batch-scoped jobs");
+    check(cards()[0].querySelector(".meta").textContent.includes("R2"),"job provenance");
+    el("results").click();
+    select("change","repeat");
+    check(cards().length===1 && cards()[0].textContent.includes("Open in July"),"repeated observation");
+    select("batch","R1");
+    check(!cards().length,"no earlier input for repeats");
+    select("change","new_url");
+    check(cards().length===3 && fits(),"first-seen URL filter");
+    el("reset").click();
+    check(cards().length===4 && !el("change").value && !el("batch").value,"reset full collection");
+    done("Checks complete");
+  } catch (error) { done("Report error "+error.message); }
+})();
+"""
+        for width in (320, 768, 1280):
+            with self.subTest(width=width):
+                self.exercise_report(doc, exercise.replace("EXPECTED_WIDTH", str(width)), width)
+
+    def exercise_report(self, doc, exercise, width=None):
         original = render.asset
 
         def fixture(name):
@@ -247,7 +309,15 @@ class Mentions(unittest.TestCase):
 
         browser_file = self.root / "browser.html"
         with patch.object(render, "asset", side_effect=fixture):
-            browser_file.write_text(render.web_report(doc), encoding="utf-8")
+            page_html = render.web_report(doc)
+            if width:
+                # A desktop window can silently clamp widths below 500px.
+                markup = html.escape(page_html, quote=True)
+                page_html = (
+                    f'<!doctype html><meta charset="utf-8"><body><iframe width="{width}" '
+                    f'height="900" srcdoc="{markup}"></iframe></body>'
+                )
+            browser_file.write_text(page_html, encoding="utf-8")
         process = subprocess.run(
             [
                 CHROME, "--headless", "--no-first-run", "--disable-sync",

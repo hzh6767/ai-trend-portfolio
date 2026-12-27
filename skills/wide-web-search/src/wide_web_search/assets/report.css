@@ -113,3 +113,26 @@ footer{border-top:1px solid var(--rule);padding-top:18px;margin-top:24px;flex-wr
  button{padding:7px 10px}
 }
 @media print{body,main{background:white}aside,.tools,.pages,#lang,nav{display:none}.layout{display:block}article{break-inside:avoid}}
+
+#timeline{border-top:1px solid var(--rule);padding:16px 0 22px}
+#runList{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(290px,100%),1fr));gap:10px;margin-top:12px}
+.inputCard{display:flex;flex-direction:column;gap:7px;padding:14px 16px;border:1px solid var(--rule);border-radius:10px;background:white;min-width:0;overflow-wrap:anywhere}
+.inputCard button[aria-pressed=true]{color:var(--sea);border-color:var(--sea);background:var(--muted)}
+.runName{text-align:left;color:var(--sea);border-color:transparent;background:transparent;overflow-wrap:anywhere;font-weight:650;padding:4px 6px;margin:-4px -6px 0}
+.runActions,#batchTools:not([hidden]){display:flex;flex-wrap:wrap;gap:8px}
+.runActions{margin-top:auto;padding-top:5px}
+.runActions button{font-size:13px;padding:6px 9px}
+#batchTools{margin:10px 0}
+#batchTools select{flex:1 1 200px}
+.versions .pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(245px,100%),1fr));gap:10px;margin:8px 0 16px}
+.pair>div{padding:12px;background:var(--paper);border-left:3px solid var(--rule);min-width:0;overflow-wrap:anywhere}
+.pair>div:last-child,.matchedInput{border-color:var(--sea)}
+.pair strong,.pair a{font-size:14px}
+.pair blockquote{margin:8px 0}
+@media (max-width:540px){
+  nav{flex-wrap:wrap}
+  .stamp,.pages,.brand{overflow-wrap:anywhere}
+  #metrics{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .metric{overflow-wrap:anywhere}
+}
+@media print{#batchTools,.runActions{display:none}}

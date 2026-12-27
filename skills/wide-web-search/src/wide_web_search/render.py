@@ -55,6 +55,19 @@ def markdown(doc: Research) -> str:
         lines.append(
             f"| {escape(source)} | {s['ok']} | {s['empty']} | {s['errors']} | {s['skipped']} | {s['urls']} |"
         )
+    if a.get("collection"):
+        lines += [
+            "", "## 每轮补到了什么", "",
+            "按输入顺序计算。旧网址有新内容可能源自不同的摘要、摘录或日期信息。请核对原文。",
+            "",
+            "| 轮次 | 主题 | 网址 | 新网址 | 旧网址有新内容 | 仅本轮出现 |",
+            "| --- | --- | ---: | ---: | ---: | ---: |",
+        ]
+        for row in a["collection"]["runs"]:
+            lines.append(
+                f"| {row['id']} | {escape(row['topic'])} | {row['urls']} | {row['new_urls']} | "
+                f"{row['updated_urls']} | {row['exclusive_urls']} |"
+            )
     if a.get("term_coverage"):
         lines += [
             "",
@@ -124,6 +137,10 @@ def markdown(doc: Research) -> str:
         lines.append(f"### {x['position']}. [{escape(x['title'])}](<{md_url(x['url'])}>)")
         lines.append("")
         info = [x["id"], x["host"], ", ".join(x["sources"])]
+        if x.get("batches"):
+            info.append(" / ".join(x["batches"]))
+            if x["updated_in"]:
+                info.append("补充内容 " + " / ".join(x["updated_in"]))
         if x["published"]:
             info.append(x["date_kind"] + " " + x["published"])
         if x["match_type"] in ("weak", "partial", "link_only"):
@@ -145,6 +162,7 @@ def markdown(doc: Research) -> str:
                 lines += [
                     "",
                     ("原文摘录 · " if hit["kind"] == "page_excerpt" else "导入摘录 · ")
+                    + (f"{hit['batch']} #{hit['original_hit']} · " if hit.get("batch") else "")
                     + escape(hit["locator"]),
                     "",
                     "> " + escape(hit["quote"]),

@@ -18,6 +18,12 @@
   <div id="metrics"></div>
   <p class="caution" data-t="boundary"></p>
 </section>
+<section id="timeline" hidden aria-labelledby="runTitle">
+  <h2 id="runTitle" data-t="runTitle"></h2>
+  <p class="note" id="runTotals"></p>
+  <p class="note" data-t="runHelp"></p>
+  <div id="runList"></div>
+</section>
 <section id="checklist" hidden aria-labelledby="checkTitle">
   <h2 id="checkTitle" data-t="checklist"></h2>
   <p class="note" data-t="checkHelp"></p>
@@ -35,6 +41,10 @@
   <section id="collection">
     <nav><button id="results" data-t="links" aria-pressed="true"></button><button id="leads" data-t="leads" aria-pressed="false"></button><button id="jobs" data-t="activity" aria-pressed="false"></button></nav>
     <p class="note" id="leadHelp" data-t="leadHelp" hidden></p>
+    <div id="batchTools" hidden>
+      <select id="batch"></select>
+      <select id="change"></select>
+    </div>
     <div class="tools">
       <input id="filter" type="search" autocomplete="off">
       <select id="facet"></select>
