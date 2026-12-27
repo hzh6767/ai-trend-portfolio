@@ -58,6 +58,10 @@ For a trusted public host already present in the results, you can collect short 
 python scripts/search.py read research/moon --host www.nasa.gov --term lunar --limit 3 --out research/checked
 ~~~
 
+For another batch, run `read` on the previous output folder with the same terms and a new `--out`. Check `read_scope.pending` first. Previously attempted pages, including errors and empty matches, no longer take a slot. Hosts that stopped further reading are listed separately. Respect their access rules and cooldowns.
+
+The reader considers short headings, lists and table rows. Look at `unquoted_terms` in the reading log for terms found outside the three excerpts. Check these in the original page or do a focused pass with a different term list.
+
 Pass an exact host from the raw URL. The reader checks publisher rules and limits requests to qualifying HTTPS HTML pages. It stores up to three short matching passages per page. Verify dates, claims and context against the original publication. See the [format guide](references/formats.md) for restrictions and examples.
 
 ## Configure an agent

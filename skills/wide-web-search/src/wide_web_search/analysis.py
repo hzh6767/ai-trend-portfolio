@@ -330,6 +330,20 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
             "read_incomplete",
             "Some requested pages could not be read or yielded no readable passages. See reads in audit.json.",
         )
+    if metadata.get("read_scope", {}).get("deferred"):
+        gap(
+            "deferred_pages",
+            "Some hosts stopped further reading. Review access rules and cooldowns before a fresh run.",
+        )
+    limited = [
+        r for r in metadata.get("reads", [])
+        if r.get("unquoted_terms") or r.get("omitted_paragraphs")
+    ]
+    if limited:
+        gap(
+            "excerpt_limit",
+            f"{len(limited)} page reads contain additional matching text. Check omitted paragraphs and unquoted terms in the reading log.",
+        )
     if metadata.get("read_scope", {}).get("pending"):
         gap(
             "unread_pages",

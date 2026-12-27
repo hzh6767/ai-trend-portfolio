@@ -86,6 +86,14 @@ python scripts/search.py diff research/demo research/combined
 
 搜索阶段只联系所选服务。阅读原文需要单独执行 `read`。它会检查网站规则，只读取符合条件的公开 HTML 页面，最多为每页保存三个匹配段落的短摘录。无法访问、禁止摘录和没有命中文字均有记录。原文仍需人工或 AI 在上下文中复核。详见[阅读边界](references/formats.md)。
 
+持续阅读时，把上一次 `read` 的输出作为新的输入目录。相同的一组关键词会跳过已经尝试过的页面，包括没匹配到正文和读取出错的页面。请检查 `read_scope.pending` 和 `read_scope.deferred`，只有前者适合继续读取。遇到站点暂停时，请先核对访问规则和冷却时间。
+
+~~~sh
+python scripts/search.py read research/checked --host www.nasa.gov --term lunar --limit 3 --out research/next --json
+~~~
+
+短标题、列表和表格行也会参加匹配。每页摘录有上限，打开报告的原文读取记录，查看哪些词在网页中出现过但没有进入摘录。可换用这些词做针对性复查。
+
 ## 默认来源与可选服务
 
 18 个无需自行填写密钥的适配器覆盖 DuckDuckGo HTML、Wiby、Wikipedia、Wikipedia 外链、Wikidata、Wikinews、Bing News RSS、Google News RSS、Crossref、arXiv、DataCite、OpenAlex、Internet Archive、Open Library、GitHub 公开仓库、Hacker News、Stack Overflow 和 GDELT。部分服务可能限流、要求验证或改变访问条件。

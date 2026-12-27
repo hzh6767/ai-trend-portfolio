@@ -47,6 +47,8 @@
     web_queries_pending:[a.pending_web_queries.length+" 个查询尚未得到通用网页或导入结果。"],
     site_missing:["目标站点缺少直接网址。"],
     source_warnings:["有来源返回不完整的数据或超过单页上限。"],
+    deferred_pages:["部分站点已暂停读取。请先检查访问规则和冷却时间。"],
+    excerpt_limit:["有匹配内容超出摘录上限，请在原文读取记录中核对剩余段落和关键词。"],
     language_gap:["部分语言未能匹配实体名，可补充别名或翻译。"],
     host_concentration:["超过半数网址来自同一主机，请追溯原始发布方。"],
     date_review:["含有日期不明、不精确、冲突或在指定时间以外的线索，已全部保留。"],
@@ -102,7 +104,15 @@
     }
     if (a.reads?.length) {
       $("unserved").append(node("h2",en ? "Page readings" : "原文读取记录"));
-      for (const r of a.reads) $("unserved").append(node("code",[r.status,r.reason,r.url].filter(Boolean).join(" · ")));
+      for (const r of a.reads) {
+        const info = [r.status, r.reason, r.url];
+        if (r.omitted_paragraphs) info.push(en
+          ? r.omitted_paragraphs + " more matching blocks"
+          : "另有 " + r.omitted_paragraphs + " 个命中段落");
+        if (r.unquoted_terms?.length) info.push(
+          (en ? "Matches outside excerpts · " : "命中但未摘录 · ") + r.unquoted_terms.join(" / "));
+        $("unserved").append(node("code", info.filter(Boolean).join(" · ")));
+      }
     }
     $("filter").placeholder = t("filter");
     $("filter").setAttribute("aria-label",t("filter"));

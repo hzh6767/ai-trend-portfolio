@@ -43,6 +43,7 @@ SKIP = {
     "dialog",
     "select",
 }
+VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
 HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
 BLOCKS = {
     "p",
@@ -58,6 +59,8 @@ BLOCKS = {
     "dt",
     "pre",
     "figcaption",
+    "caption",
+    "table",
     *HEADINGS,
 }
 
@@ -108,25 +111,49 @@ class Article(HTMLParser):
         self.auth_wall = False
         self.title_open = False
         self.content_depth = 0
+        self.row_depth = 0
+        self.matched_terms = set()
+        self.excerpted_terms = set()
 
     def handle_starttag(self, tag, attrs):
         attr = dict(attrs)
         if tag == "input" and (attr.get("type") or "").lower() == "password":
             self.auth_wall = True
-        if tag in SKIP:
-            self.ignore.append(tag)
-        if self.ignore:
-            return
+        # Honor page-level publication restrictions even in ignored containers.
         if tag == "meta":
             name = (attr.get("property") or attr.get("name") or attr.get("itemprop") or "").lower()
             content = attr.get("content") or ""
             if name in ("robots", "widewebsearch") and publisher_restricts_excerpts(content):
                 self.robo_blocked = True
-            if name in ("article:published_time", "datepublished", "datepub"):
+            if not self.ignore and name in ("article:published_time", "datepublished", "datepub"):
                 with contextlib.suppress(ValueError):
                     self.published = date.fromisoformat(content[:10]).isoformat()
+        if self.ignore:
+            if tag == self.ignore[-1]:
+                self.ignore.append(tag)
+            return
+        hidden = (
+            "hidden" in attr
+            or (attr.get("aria-hidden") or "").strip().lower() == "true"
+            or re.search(r"(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\b",
+                         attr.get("style") or "", re.I)
+        )
+        if hidden or tag in SKIP:
+            if tag not in VOID:
+                self.ignore.append(tag)
+            return
         if tag == "title":
             self.title_open = True
+        if tag in ("td", "th"):
+            self.current.append(None)
+            return
+        if self.row_depth and tag in BLOCKS and tag != "tr":
+            self.current.append(" ")
+            return
+        if tag == "tr":
+            self.flush()
+            self.row_depth += 1
+            return
         if tag in BLOCKS:
             self.flush()
         if tag in ("main", "article"):
@@ -149,6 +176,16 @@ class Article(HTMLParser):
             return
         if tag == "title":
             self.title_open = False
+        if tag in ("td", "th"):
+            self.current.append(None)
+            return
+        if self.row_depth and tag in BLOCKS and tag != "tr":
+            self.current.append(" ")
+            return
+        if tag == "tr":
+            self.flush()
+            self.row_depth = max(0, self.row_depth - 1)
+            return
         if tag in BLOCKS:
             self.flush()
         if tag in ("main", "article"):
@@ -157,13 +194,31 @@ class Article(HTMLParser):
             self.heading = ""
 
     def flush(self):
-        raw = "".join(self.current)
-        text = clean(raw, max(32000, len(raw)))
+        # A tab marks a cell boundary. A space could turn separate cells such
+        # as "1" and "935.3" into the grouped decimal "1 935.3".
+        cells = []
+        parts = []
+        for value in self.current:
+            if value is None:
+                if parts:
+                    cells.append("".join(parts))
+                    parts = []
+            else:
+                parts.append(value)
+        if parts:
+            cells.append("".join(parts))
         self.current = []
-        if self.heading and text:
+        cleaned = (clean(raw, max(32000, len(raw))) for raw in cells)
+        text = "\t".join(part for part in cleaned if part)
+        if not text:
+            return
+        # Short units can be the entire answer, e.g. a date in a heading, an
+        # identifier in a list or the value and unit in a single table row.
+        label = "table row" if self.row_depth else "heading" if self.heading else "paragraph"
+        section = "" if self.heading else self.head
+        self.sections.append((self.content_depth > 0, section, text, label))
+        if self.heading:
             self.head = clean(text, 140)
-        elif len(text) >= 24 or (len(text) >= 12 and not text.isascii()):
-            self.sections.append((self.content_depth > 0, self.head, text))
 
     def passages(self, terms):
         self.flush()
@@ -171,13 +226,13 @@ class Article(HTMLParser):
             raise FetchError("login_form")
         if self.robo_blocked:
             raise FetchError("publisher_restriction")
-        preferred = any(in_body for in_body, _, _ in self.sections)
         patterns = {term_key(q): phrase(q) for q in terms if term_key(q)}
         candidates = []
         seen, excerpts = set(), set()
-        for n, (in_body, section, text) in enumerate(self.sections, 1):
-            if preferred and not in_body:
-                continue
+        # Prefer the article body when identical words occur twice. Keep
+        # separate leads in a byline or abstract outside the main element.
+        blocks = sorted(enumerate(self.sections, 1), key=lambda pair: not pair[1][0])
+        for n, (_, section, text, label) in blocks:
             norm = term_key(text)
             if norm in seen:
                 continue
@@ -194,7 +249,7 @@ class Article(HTMLParser):
                     continue
                 excerpts.add(folded)
                 matched = {q for q, p in patterns.items() if p.search(folded)}
-                locator = (section + " · " if section else "") + f"paragraph {n}"
+                locator = (section + " · " if section else "") + f"{label} {n}"
                 if len(text) > 300:
                     locator += f" · characters {start + 1}–{start + len(passage)}"
                 candidates.append((matched, n, passage, locator))
@@ -204,11 +259,20 @@ class Article(HTMLParser):
         covered = set()
         for _ in range(min(3, len(candidates))):
             best = max(
-                candidates, key=lambda item: (len(item[0] - covered), len(item[0]), -item[1])
+                candidates,
+                key=lambda item: (
+                    len(item[0] - covered),
+                    self.sections[item[1] - 1][0],
+                    len(item[0]),
+                    self.sections[item[1] - 1][3] != "heading",
+                    -item[1],
+                ),
             )
             candidates.remove(best)
             covered.update(best[0])
             ordered.append(best)
+        self.matched_terms = {key for item in ordered + candidates for key in item[0]}
+        self.excerpted_terms = covered
         return [(len(keys), n, text, where) for keys, n, text, where in ordered + candidates]
 
 
@@ -315,28 +379,52 @@ def read_pages(folder: Path, hosts: list[str], *, limit=5, terms=(), timeout=10)
     keywords = unique(
         [clean(t) for t in terms] or [x["text"] for x in doc.audit["terms"] + doc.audit["details"]]
     )
-    queue = {}
+    # An attempted page must not occupy the first slot of every continuation
+    # just because it yielded no excerpt. Compare the term set across invocations.
+    fingerprint = {term_key(t) for t in keywords}
+    prior = doc.audit.get("reads", [])
     done = {
         r["url"]
-        for r in doc.audit.get("reads", [])
-        if r.get("status") == "read" and r["terms"] == keywords
+        for r in prior
+        if r.get("status") in ("read", "no_matching_text", "error")
+        and {term_key(t) for t in r.get("terms", [])} == fingerprint
     }
+    stopped = {
+        urlsplit(r["url"]).hostname
+        for r in prior
+        if r.get("host_stopped") and urlsplit(r["url"]).hostname in chosen
+    }
+    queue = {}
+    deferred = set()
     for row in doc.results:
         url = allowed_path(row["url"], chosen)
-        if url and url not in done:
+        if not url or url in done:
+            continue
+        if urlsplit(url).hostname in stopped:
+            deferred.add(url)
+        else:
             queue.setdefault(url, row)
     if not queue:
+        if stopped:
+            raise ValueError("no unread pages on active hosts. Check host stops in the reading log")
         raise ValueError(
-            "no unread eligible HTTPS result URLs for the exact host names. Check www prefixes, query strings and file types"
+            "no unread eligible HTTPS result URLs for these terms and exact hosts. Check the reading log, www prefixes, query strings and file types"
         )
     if len(doc.hits) + min(len(queue), limit) * 3 > MAX_LINES:
         raise ValueError("too many combined records")
     hits = list(doc.hits)
-    reads = list(doc.audit.get("reads", []))
+    reads = list(prior)
     access = {}
     available = {}
-    for url, row in list(queue.items())[:limit]:
+    attempted = set()
+    for url, row in queue.items():
+        if len(attempted) >= limit:
+            break
         host = urlsplit(url).hostname
+        if host in stopped:
+            deferred.add(url)
+            continue
+        attempted.add(url)
         record = {"url": url, "status": "error", "excerpts": 0, "terms": keywords, "started": utc()}
         reads.append(record)
         try:
@@ -345,16 +433,16 @@ def read_pages(folder: Path, hosts: list[str], *, limit=5, terms=(), timeout=10)
                     access[host] = rules_for(host, timeout)
                     available[host] = time.monotonic() + access[host][1]
                 except FetchError as exc:
-                    access[host] = exc.reason
-            if isinstance(access[host], str):
-                raise FetchError("host_stopped/" + access[host])
+                    raise FetchError(
+                        "host_stopped/" + exc.reason, stop=True, delay=exc.delay
+                    ) from exc
             rules, delay, extras = access[host]
             if not rules.can_fetch(AGENT, url) or any(
                 wildcard(rule, urlsplit(url).path) for rule in extras
             ):
                 raise FetchError("robots_denied")
             if delay > 10:
-                raise FetchError("publisher_crawl_delay")
+                raise FetchError("publisher_crawl_delay", stop=True)
             time.sleep(max(0, available[host] - time.monotonic()))
             public_dns(host)
             try:
@@ -373,9 +461,17 @@ def read_pages(folder: Path, hosts: list[str], *, limit=5, terms=(), timeout=10)
             article.feed(text)
             article.close()
             snippets = article.passages(keywords)
+            matched = {snippet[1] for snippet in snippets}
+            retained = {snippet[1] for snippet in snippets[:3]}
             record.update(
                 status="read" if snippets else "no_matching_text",
-                matched_paragraphs=len({snippet[1] for snippet in snippets}),
+                matched_paragraphs=len(matched),
+                omitted_paragraphs=len(matched - retained),
+                matched_terms=[t for t in keywords if term_key(t) in article.matched_terms],
+                unquoted_terms=[
+                    t for t in keywords
+                    if term_key(t) in article.matched_terms - article.excerpted_terms
+                ],
                 sha256=hashlib.sha256(data).hexdigest(),
                 fetched_at=utc(),
             )
@@ -406,10 +502,16 @@ def read_pages(folder: Path, hosts: list[str], *, limit=5, terms=(), timeout=10)
                 record["excerpts"] += 1
         except FetchError as exc:
             record["reason"] = exc.reason
-            if exc.stop or exc.delay:
-                access[host] = exc.reason
+            if exc.stop or exc.delay or exc.reason.startswith("host_stopped/"):
+                stopped.add(host)
+                record["host_stopped"] = True
+                if exc.delay:
+                    record["retry_after_seconds"] = exc.delay
         except (ValueError, AssertionError, RecursionError):
             record["reason"] = "unreadable_html"
+    for url in queue.keys() - attempted:
+        if urlsplit(url).hostname in stopped:
+            deferred.add(url)
     return assemble(
         cfg,
         {
@@ -418,8 +520,11 @@ def read_pages(folder: Path, hosts: list[str], *, limit=5, terms=(), timeout=10)
             "read_at": utc(),
             "read_scope": {
                 "hosts": sorted(chosen),
-                "eligible": len(queue),
-                "pending": max(0, len(queue) - limit),
+                "eligible": len(set(queue) | deferred),
+                "attempted": len(attempted),
+                "pending": len(queue.keys() - attempted - deferred),
+                "deferred": len(deferred),
+                "stopped_hosts": sorted(stopped),
             },
         },
         hits,
