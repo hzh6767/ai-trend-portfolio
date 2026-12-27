@@ -6,12 +6,14 @@ The ten projects below are self-contained offline CLIs with unit tests and a Pyt
 
 ## Wide Web Search · AI 多源检索
 
-[使用说明](skills/wide-web-search) · [Agent Skill](skills/wide-web-search/SKILL.md) · [Downloads](https://github.com/hzh6767/ai-trend-portfolio/releases/tag/wide-web-search-v1.1.0) · [English guide](skills/wide-web-search/README.en.md)
+[使用说明](skills/wide-web-search) · [Agent Skill](skills/wide-web-search/SKILL.md) · [Downloads](skills/wide-web-search/references/releases.md) · [English guide](skills/wide-web-search/README.en.md)
 
 **[Wide Web Search](skills/wide-web-search)** is a standalone agent skill, command-line research tool and local MCP server. It follows multilingual aliases and candidate websites, tracks dates and details in the evidence and exports searchable offline reports with the remaining gaps. Public searches submit terms to selected providers. The demo and test suite stay offline.
 
 ~~~sh
 python skills/wide-web-search/scripts/search.py demo --out research/demo
+python skills/wide-web-search/scripts/search.py mentions research/demo "2025-07-03" --json
+python skills/wide-web-search/scripts/search.py verify research/demo --json
 python skills/wide-web-search/scripts/search.py search "月球探测" --alias "lunar exploration" --detail 月球背面 --out research/moon
 ~~~
 

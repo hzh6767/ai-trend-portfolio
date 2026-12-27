@@ -1,12 +1,12 @@
 # Wide Web Search
 
-[简体中文](README.md) · [Downloads](https://github.com/hzh6767/ai-trend-portfolio/releases/tag/wide-web-search-v1.1.0) · [Agent skill](SKILL.md) · [MCP](references/integration.md) · [Formats and boundaries](references/formats.md)
+[简体中文](README.md) · [Downloads](references/releases.md) · [Agent skill](SKILL.md) · [MCP](references/integration.md) · [Formats and boundaries](references/formats.md)
 
 Research public information in several languages, preserve every observation that was collected, and see which searches failed, hit their limits or still need follow-up. The CLI, agent skill and stdio MCP server share a Python 3.10+ standard-library implementation.
 
 ## Start with a local example
 
-Unzip the skill release or enter `skills/wide-web-search` in this repository. Run these commands from that directory.
+Extract [the 1.2.0 skill ZIP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.2.0/downloads/wide-web-search-v1.2.0/wide-web-search-1.2.0.zip) or enter `skills/wide-web-search` in this repository. Run these commands from that directory.
 
 ~~~sh
 python scripts/search.py demo --out research/demo
@@ -25,7 +25,7 @@ python scripts/search.py inspect research/moon --match nasa --json
 python scripts/search.py search --resume research/moon --pages 4 --budget 60 --json
 ~~~
 
-For the standalone archive replace `python scripts/search.py` with `python wide-web-search.pyz`. A wheel or `python -m pip install .` also installs the `wide-web-search` command.
+For the [standalone archive](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.2.0/downloads/wide-web-search-v1.2.0/wide-web-search.pyz) replace `python scripts/search.py` with `python wide-web-search.pyz`. A wheel or `python -m pip install .` also installs the `wide-web-search` command.
 
 | Mode | Default providers | Request budget | Core pages | Soft deadline |
 | --- | ---: | ---: | ---: | ---: |
@@ -96,4 +96,4 @@ python scripts/check.py
 python scripts/package.py
 ~~~
 
-The tests use local fixtures. The packaging script creates a skill ZIP and a single-file Python application. The [MIT license](LICENSE) covers the code. Rights to third-party documents remain with their owners.
+The tests use local fixtures. The packaging script creates a skill ZIP, a single-file Python application and their checksums. Use `python scripts/package.py --stored` to reproduce the distributed files. The [MIT license](LICENSE) covers the code. Rights to third-party documents remain with their owners.

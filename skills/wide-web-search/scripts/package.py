@@ -7,7 +7,7 @@ import hashlib
 import io
 import sys
 from pathlib import Path
-from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -23,18 +23,27 @@ RUNTIME = [
 ]
 
 
-def archive(entries: dict[str, bytes]) -> bytes:
+def source(path: Path) -> bytes:
+    # All package files are UTF-8 text. Normalize checkout line endings so
+    # Windows and Unix builds contain the same code and the same CSP inputs.
+    return path.read_text(encoding="utf-8").encode("utf-8")
+
+
+def archive(entries: dict[str, bytes], *, stored=False) -> bytes:
     output = io.BytesIO()
     with ZipFile(output, "w") as stream:
         for name, content in sorted(entries.items()):
             info = ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
             info.create_system = 3
             info.external_attr = 0o100644 << 16
-            stream.writestr(info, content, compress_type=ZIP_DEFLATED, compresslevel=9)
+            if stored:
+                stream.writestr(info, content, compress_type=ZIP_STORED)
+            else:
+                stream.writestr(info, content, compress_type=ZIP_DEFLATED, compresslevel=9)
     return output.getvalue()
 
 
-def build(dest: Path):
+def build(dest: Path, *, stored=False):
     dest.mkdir(parents=True, exist_ok=True)
     bundle = [
         *RUNTIME,
@@ -53,6 +62,7 @@ def build(dest: Path):
                 "references/website-test.md",
                 "references/formats.md",
                 "references/integration.md",
+                "references/releases.md",
                 "scripts/search.py",
                 "scripts/package.py",
                 "scripts/check.py",
@@ -63,19 +73,28 @@ def build(dest: Path):
     ]
     if any(p.is_symlink() or not p.resolve().is_relative_to(ROOT) for p in bundle):
         raise ValueError("unexpected file in build inputs")
-    skill = {PREFIX + "/" + p.relative_to(ROOT).as_posix(): p.read_bytes() for p in bundle}
-    app = {p.relative_to(ROOT / "src").as_posix(): p.read_bytes() for p in RUNTIME}
+    skill = {PREFIX + "/" + p.relative_to(ROOT).as_posix(): source(p) for p in bundle}
+    app = {p.relative_to(ROOT / "src").as_posix(): source(p) for p in RUNTIME}
     app["__main__.py"] = b"from wide_web_search.cli import main\nraise SystemExit(main())\n"
-    app["LICENSE"] = (ROOT / "LICENSE").read_bytes()
+    app["LICENSE"] = source(ROOT / "LICENSE")
+    sums = []
     for filename, data in (
-        (f"{PREFIX}-{__version__}.zip", archive(skill)),
-        (PREFIX + ".pyz", archive(app)),
+        (f"{PREFIX}-{__version__}.zip", archive(skill, stored=stored)),
+        (PREFIX + ".pyz", archive(app, stored=stored)),
     ):
         (dest / filename).write_bytes(data)
-        print(hashlib.sha256(data).hexdigest(), filename)
+        line = hashlib.sha256(data).hexdigest() + "  " + filename
+        sums.append(line)
+        print(line)
+    (dest / "SHA256SUMS.txt").write_bytes(("\n".join(sums) + "\n").encode("ascii"))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=ROOT / "dist")
-    build(parser.parse_args().out)
+    parser.add_argument(
+        "--stored", action="store_true",
+        help="Reproduce the published archives without platform-specific compression",
+    )
+    args = parser.parse_args()
+    build(args.out, stored=args.stored)

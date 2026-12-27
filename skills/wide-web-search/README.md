@@ -1,12 +1,12 @@
 # Wide Web Search
 
-[English](README.en.md) · [安装包和校验值](https://github.com/hzh6767/ai-trend-portfolio/releases/tag/wide-web-search-v1.1.0) · [给 AI 的 Skill](SKILL.md) · [接入 MCP](references/integration.md) · [数据格式](references/formats.md)
+[English](README.en.md) · [安装包和校验值](references/releases.md) · [给 AI 的 Skill](SKILL.md) · [接入 MCP](references/integration.md) · [数据格式](references/formats.md)
 
 一套为 AI 做公开资料检索的工具。输入主题后，它会分批搜索网页、新闻、论文、档案、书籍、开源项目和社区讨论，保留每次命中的出处，并把**还有哪些地方没查到**列出来。支持 Python 3.10 及以上，运行只需要标准库。
 
 ## 三分钟上手
 
-下载发布页中的 `wide-web-search-1.1.0.zip`，解压后进入 `wide-web-search`。也可以直接进入本仓库的 `skills/wide-web-search`。
+下载 [wide-web-search-1.2.0.zip](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.2.0/downloads/wide-web-search-v1.2.0/wide-web-search-1.2.0.zip)，解压后进入 `wide-web-search`。也可以直接进入本仓库的 `skills/wide-web-search`。
 
 ~~~sh
 python scripts/search.py demo --out research/demo
@@ -15,7 +15,7 @@ python scripts/search.py search "月球探测" --alias "lunar exploration" --sit
 
 第一条命令用虚构数据生成离线示例。第二条会把公开检索词发给所选服务。打开输出目录里的 **report.html**，可以筛选来源、展开原始摘要、查找弱相关线索，或者切换到“搜索记录”看哪些查询失败了。报告自带中英文界面，可以离线打开。
 
-如果只想下载一个文件，使用发布页里的 `wide-web-search.pyz`。
+也可以直接使用 [单文件程序 wide-web-search.pyz](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.2.0/downloads/wide-web-search-v1.2.0/wide-web-search.pyz)。下载后建议核对 [SHA-256 校验值](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.2.0/downloads/wide-web-search-v1.2.0/SHA256SUMS.txt)。
 
 ~~~sh
 python wide-web-search.pyz search "詹姆斯·韦伯太空望远镜" --alias "James Webb Space Telescope" --mode exhaustive --out research/webb
@@ -160,6 +160,6 @@ python scripts/check.py
 python scripts/package.py
 ~~~
 
-测试使用本地样例，覆盖全部适配器和关键失败分支，不要求网络或密钥。打包脚本在 `dist/` 生成技能压缩包和单文件命令行版本。也可运行 `python -m pip install .` 后使用 `wide-web-search` 命令。
+测试使用本地样例，覆盖全部适配器和关键失败分支，不要求网络或密钥。打包脚本在 `dist/` 生成技能压缩包、单文件命令行版本和校验值。复现发布文件时请使用 `python scripts/package.py --stored`。也可运行 `python -m pip install .` 后使用 `wide-web-search` 命令。
 
 [MIT License](LICENSE) · 许可证适用于本项目代码。第三方资料保留原有权利。
