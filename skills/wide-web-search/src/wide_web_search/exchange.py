@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 
 from .analysis import Research, assemble
+from .batches import additional_batch, evidence
 from .catalog import settings
 from .integrity import SCHEMA, check_core
 from .model import VERSION, clean, language, short_id, utc
@@ -88,8 +89,10 @@ def supplementary_count(hits: list[dict]) -> int:
     return sum(h.get("category") in ("page", "external") for h in hits)
 
 
-def load(folder: Path) -> Research:
+def load(folder: Path, *, require_manifest=False) -> Research:
     checked = check_core(folder)
+    if require_manifest and not checked:
+        raise ValueError("combine requires a report with a manifest. Check legacy data before rebuilding it")
     audit = read_json(folder / "audit.json")
     if not isinstance(audit, dict) or audit.get("version") != VERSION:
         raise ValueError("unsupported report version")
@@ -130,6 +133,7 @@ def merge(folder: Path, files: list[Path]) -> Research:
     if not total:
         raise ValueError("no external records to merge")
     audit = {**base.audit, "merged_at": utc()}
+    additional_batch(audit, hits[len(base.hits):], [], "merge", audit["merged_at"])
     return assemble(cfg, audit, hits)
 
 
@@ -141,12 +145,7 @@ def compare(old: Research, new: Research) -> dict:
         data = {}
         for h in doc.hits:
             key = canonical(h["url"])
-            data.setdefault(key, set()).add(
-                tuple(
-                    h.get(k, "")
-                    for k in ("title", "snippet", "published", "publisher", "quote", "locator")
-                )
-            )
+            data.setdefault(key, set()).add(evidence(h))
         return data
 
     before, after = index(old), index(new)

@@ -20,6 +20,7 @@ from urllib.parse import quote, urlsplit, urlunsplit
 from urllib.robotparser import RobotFileParser
 
 from .analysis import assemble
+from .batches import additional_batch
 from .catalog import settings
 from .details import phrase
 from .exchange import MAX_LINES, load, supplementary_count
@@ -512,20 +513,18 @@ def read_pages(folder: Path, hosts: list[str], *, limit=5, terms=(), timeout=10)
     for url in queue.keys() - attempted:
         if urlsplit(url).hostname in stopped:
             deferred.add(url)
-    return assemble(
-        cfg,
-        {
-            **doc.audit,
-            "reads": reads,
-            "read_at": utc(),
-            "read_scope": {
-                "hosts": sorted(chosen),
-                "eligible": len(set(queue) | deferred),
-                "attempted": len(attempted),
-                "pending": len(queue.keys() - attempted - deferred),
-                "deferred": len(deferred),
-                "stopped_hosts": sorted(stopped),
-            },
+    updated = {
+        **doc.audit,
+        "reads": reads,
+        "read_at": utc(),
+        "read_scope": {
+            "hosts": sorted(chosen),
+            "eligible": len(set(queue) | deferred),
+            "attempted": len(attempted),
+            "pending": len(queue.keys() - attempted - deferred),
+            "deferred": len(deferred),
+            "stopped_hosts": sorted(stopped),
         },
-        hits,
-    )
+    }
+    additional_batch(updated, hits[len(doc.hits):], reads[len(prior):], "read", updated["read_at"])
+    return assemble(cfg, updated, hits)

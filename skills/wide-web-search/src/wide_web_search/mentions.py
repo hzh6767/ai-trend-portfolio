@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from .analysis import Research
+from .batches import provenance
 from .details import content_fields, locate, phrase
 from .model import clean, term_key, unique
 
@@ -17,6 +18,7 @@ def field_order(field):
 def describe(hit, field):
     return {
         **field,
+        **provenance(hit),
         "text": hit[field["field"]],
         "hit_id": hit["id"],
         "title": hit["title"],
@@ -98,6 +100,7 @@ def mentions(
     for _, hit, fields, together in matches[offset : offset + limit]:
         rows.append({
             "hit_id": hit["id"],
+            **provenance(hit),
             "result_id": hit["result_id"],
             "source": hit["source"],
             "kind": hit["kind"],

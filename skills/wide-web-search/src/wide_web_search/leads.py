@@ -89,10 +89,11 @@ class Lead:
         )
 
 
-def collect(cfg: Settings, hits, *, annotate=False):
+def collect(cfg: Settings, hits, *, annotate=False, names=(), checklist=None):
     """Round-robin by type so a long chronology cannot hide a single measurement."""
-    names = [cfg.topic, *cfg.aliases]
-    supplied = [*names, *(t.text for t in targets(cfg)[0])]
+    names = [cfg.topic, *cfg.aliases, *names]
+    values = targets(cfg)[0] if checklist is None else checklist
+    supplied = [*names, *(t.text for t in values)]
     skip = {term_key(token) for text in supplied for _, token in tokens(text)}
     skip.update(code_spelling(term_key(text)) for text in supplied)
     core = marked(cfg.topic)[0]
@@ -247,9 +248,9 @@ def discover(cfg, primary):
     return [followup(cfg, x.kind, x.token) for x in leads[:limit]]
 
 
-def summarize(cfg, jobs, hits):
+def summarize(cfg, jobs, hits, *, names=(), checklist=None):
     """Also index later pages and local additions. No new requests here."""
-    leads, limits = collect(cfg, hits, annotate=True)
+    leads, limits = collect(cfg, hits, annotate=True, names=names, checklist=checklist)
     by_request = {}
     for job in jobs:
         if job.get("angle") in LEAD_ANGLES:

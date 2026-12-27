@@ -175,16 +175,23 @@ def missing_queries(cfg: Settings, rows: list[dict]) -> set[str]:
 
 
 def trace(
-    cfg: Settings, terms: list[dict], rows: list[dict], hits: list[dict], results: list[dict]
+    cfg: Settings, terms: list[dict], rows: list[dict], hits: list[dict], results: list[dict],
+    *, checklist=None, names=(),
 ):
     for hit in hits:
         hit.pop("detail_evidence", None)
-    checklist, skipped = targets(cfg)
+    checklist, skipped = targets(cfg) if checklist is None else (checklist, 0)
     if not checklist:
         return [], skipped
     for result in results:
         result["detail_matches"] = []
-    labels = [q["text"] for q in terms]
+    variants = defaultdict(set)
+    chosen = {}
+    for target in checklist:
+        key = term_key(target.text)
+        variants[key].add(target.query)
+        chosen.setdefault(key, target)
+    labels = [q["text"] for q in terms] + list(names)
     core = marked(cfg.topic)[0]
     if cfg.expand and len(core) >= 2:
         labels.append(core)
@@ -197,7 +204,7 @@ def trace(
         has_subject = any(pattern.search(value) for pattern in subjects for value in parts.values())
         observations.append((h, parts, has_subject))
     details = []
-    for target in checklist:
+    for target in chosen.values():
         pattern = phrase(target.text)
         dates = defaultdict(set)
         review = defaultdict(set)
@@ -234,12 +241,14 @@ def trace(
                 hosts.add(result["host"])
                 if len(sample) < 5:
                     sample.append(result["id"])
-        jobs = [j for j in rows if j.get("text") == target.query and not j.get("entity")]
+        queries = variants[term_key(target.text)]
+        jobs = [j for j in rows if j.get("text") in queries and not j.get("entity")]
         details.append(
             {
                 "text": target.text,
                 "origin": target.origin,
                 "query": target.query,
+                **({"queries": sorted(queries)} if len(queries) > 1 else {}),
                 "lang": target.lang,
                 **(
                     {

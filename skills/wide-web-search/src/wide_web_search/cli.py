@@ -59,6 +59,7 @@ def parser():
         ("search", "Search public sources and save evidence"),
         ("read", "Read public HTML on explicitly trusted result hosts and save short excerpts"),
         ("merge", "Add native-search results or excerpts from JSONL offline"),
+        ("combine", "Unify saved searches offline, retaining evidence from every run"),
         ("inspect", "Filter saved results or inspect the complete provenance for one ID offline"),
         ("leads", "Inspect dates, measurements and identifiers in saved observations offline"),
         ("mentions", "Find a detail in saved observations, including new words or dates"),
@@ -157,8 +158,10 @@ def parser():
             )
         if operation in ("verify", "rebuild"):
             cmd.add_argument("run", type=Path)
-        if operation in ("search", "demo", "merge", "read", "rebuild"):
+        if operation in ("search", "demo", "merge", "read", "rebuild", "combine"):
             output_options(cmd)
+        if operation == "combine":
+            cmd.add_argument("runs", nargs="+", type=Path, help="Saved searches in comparison order")
         if operation == "merge":
             cmd.add_argument("run", type=Path)
             cmd.add_argument(
@@ -379,6 +382,10 @@ def execute(args):
     else:
         if command == "rebuild":
             doc = load(args.run)
+        elif command == "combine":
+            from .combine import combine
+
+            doc = combine(args.runs)
         elif command == "read":
             from .reader import read_pages
 
@@ -403,6 +410,12 @@ def execute(args):
         print(
             f"{info['topic']} · {c['urls']} URLs · {c['hosts']} hosts · {c['unresolved']} unresolved tasks"
         )
+        if "collection" in info:
+            for run in info["collection"]["runs"]:
+                print(
+                    f"  {run['id']} · {run['topic']} · {run['new_urls']} new URLs · "
+                    f"{run['updated_urls']} URLs with additional evidence"
+                )
         for detail in info["details"]:
             print(
                 f"  {detail['text']} · {detail['urls']} URLs · {detail['with_topic']} with topic · {detail['quoted_urls']} in excerpts"

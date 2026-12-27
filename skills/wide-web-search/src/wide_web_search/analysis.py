@@ -10,6 +10,7 @@ from dataclasses import asdict, dataclass
 from datetime import date
 from urllib.parse import urlsplit
 
+from .batches import reindex, research_context
 from .catalog import SOURCES
 from .details import content, phrase, trace
 from .engine import Run
@@ -117,8 +118,9 @@ def on_site(link: str, site: str) -> bool:
     return host == site or host.endswith("." + site)
 
 
-def rank(cfg: Settings, terms: list[str], hits: list[dict]) -> list[dict]:
+def rank(cfg: Settings, terms: list[str], hits: list[dict], *, sites=None) -> list[dict]:
     """Reciprocal rank fusion. Each source contributes at most once per URL."""
+    sites = cfg.sites if sites is None else sites
     groups = defaultdict(list)
     for number, hit in enumerate(hits, 1):
         value = canonical(hit["url"])
@@ -172,7 +174,7 @@ def rank(cfg: Settings, terms: list[str], hits: list[dict]) -> list[dict]:
             position = min(h["entity"]["position"] for h in candidates)
             score = max(score, rrf * weight * (0.98 / (1 + 0.08 * (position - 1))))
         host = hostname(link)
-        if any(on_site(link, site) for site in cfg.sites):
+        if any(on_site(link, site) for site in sites):
             score *= 2.0
         results.append(
             {
@@ -234,9 +236,13 @@ def rank(cfg: Settings, terms: list[str], hits: list[dict]) -> list[dict]:
 
 def _source_stats(cfg, rows, hits):
     stats = {}
-    for source in unique(list(cfg.sources) + [h["source"] for h in hits]):
-        jobs = [x for x in rows if x["source"] == source]
-        records = [h for h in hits if h["source"] == source]
+    source_jobs, source_hits = defaultdict(list), defaultdict(list)
+    for row in rows:
+        source_jobs[row["source"]].append(row)
+    for hit in hits:
+        source_hits[hit["source"]].append(hit)
+    for source in unique([*cfg.sources, *source_hits]):
+        jobs, records = source_jobs[source], source_hits[source]
         counts = Counter(x["status"] for x in jobs)
         reasons = Counter(x["reason"] for x in jobs if x.get("reason") and x["reason"] != "no_more")
         stats[source] = {
@@ -288,9 +294,17 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
     """Rebuild all metrics from hits, including after an offline merge."""
     rows = metadata["jobs"]
     terms = metadata["terms"]
-    results = rank(cfg, [q["text"] for q in terms], hits)
-    details, detail_overflow = trace(cfg, terms, rows, hits, results)
-    leads = summarize_leads(cfg, rows, hits)
+    batches = metadata.get("batches", [])
+    names, checklist, overflow, sites = research_context(batches) if batches else (
+        (), None, 0, cfg.sites,
+    )
+    results = rank(cfg, [q["text"] for q in terms], hits, sites=sites)
+    details, detail_overflow = trace(
+        cfg, terms, rows, hits, results, checklist=checklist, names=names,
+    )
+    detail_overflow += overflow
+    leads = summarize_leads(cfg, rows, hits, names=names, checklist=checklist)
+    collection = reindex(batches, rows, hits, results) if batches else None
     stats = _source_stats(cfg, rows, hits)
     coverage = coverage_by_term(terms, rows, hits)
     hosts = Counter(r["host"] for r in results)
@@ -302,7 +316,7 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
         if x["status"] == "error" or (x["status"] == "skipped" and x["reason"] != "no_more")
     ]
     done = {
-        (x["source"], x["text"], x["lang"], x["page"])
+        (x.get("batch"), x["source"], x["text"], x["lang"], x["page"])
         for x in rows
         if x["status"] in ("ok", "empty")
     }
@@ -310,7 +324,7 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
         x["key"]
         for x in rows
         if x.get("more")
-        and (x.get("entity") or (x["source"], x["text"], x["lang"], x["page"] + 1) not in done)
+        and (x.get("entity") or (x.get("batch"), x["source"], x["text"], x["lang"], x["page"] + 1) not in done)
     ]
     web_hits = [h for h in hits if h["category"] in ("web", "external")]
     web_requests = {h["query"] for h in web_hits}
@@ -322,7 +336,7 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
     unserved = [q for q in planned if q not in web_requests]
     weak_web = [q for q in planned if q in web_requests and q not in on_topic]
     site_gaps = [
-        site for site in cfg.sites if not any(on_site(result["url"], site) for result in results)
+        site for site in sites if not any(on_site(result["url"], site) for result in results)
     ]
     warnings = Counter(w for row in rows for w in row.get("warnings", []))
     omitted = sum(x.get("omitted", 0) for x in rows)
@@ -332,6 +346,20 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
     def gap(code, detail):
         gaps.append({"code": code, "detail": detail})
 
+    if metadata.get("mixed_dates"):
+        gap(
+            "mixed_dates",
+            "Input date ranges differ. Each observation retains its original date classification. "
+            "No common date filter was applied.",
+        )
+    if batches and any(
+        b.get("read_scope", {}).get("pending") or b.get("read_scope", {}).get("deferred")
+        for b in batches
+    ):
+        gap(
+            "input_unread_pages",
+            "Some inputs had unread pages. Check the original reading scopes and later reads.",
+        )
     unchecked = [item["text"] for item in coverage if item["status"] == "unchecked"]
     empty_terms = [item["text"] for item in coverage if item["status"] == "empty"]
     if unchecked:
@@ -481,6 +509,7 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
     }
     audit = {
         **metadata,
+        **({"collection": collection} if collection else {}),
         "counts": counts,
         "details": details,
         "leads": leads,

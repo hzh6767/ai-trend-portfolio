@@ -57,6 +57,9 @@ def page(doc: Research, limit=10, offset=0, match="", detail="") -> dict:
     for row in rows[offset : offset + limit]:
         item = {key: row[key] for key in fields}
         item["observations"] = len(row["hits"])
+        if "batches" in row:
+            for key in ("batches", "updated_in", "variants"):
+                item[key] = row[key]
         if row.get("detail_matches"):
             item["detail_matches"] = row["detail_matches"]
         for key in ("detail_dates", "date_review"):
@@ -81,6 +84,7 @@ def summary(doc: Research, limit=10) -> dict:
         "topic": a["settings"]["topic"],
         "finished": a["finished"],
         "counts": a["counts"],
+        **({"collection": a["collection"]} if a.get("collection") else {}),
         "terms": a["terms"],
         "term_coverage": a["term_coverage"],
         "details": a["details"],
