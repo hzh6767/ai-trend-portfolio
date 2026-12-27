@@ -35,11 +35,32 @@ def request_for(task: Task, languages: tuple[str, ...]) -> RequestSpec:
     def get(url, headers=None, **params):
         return RequestSpec(url + "?" + urlencode(params), headers or {})
 
+    if task.cursor and not (
+        name in ("wikidata", "wiki-links")
+        and page > 1
+        and isinstance(task.cursor, str)
+        and task.cursor.isascii()
+        and task.cursor.isdigit()
+        and len(task.cursor) <= 20
+    ):
+        raise FetchError("invalid_cursor")
+    if task.entity:
+        if name != "wikidata" or page != 1:
+            raise FetchError("invalid_entity_request")
+        return get(
+            "https://www.wikidata.org/w/api.php",
+            action="wbgetclaims",
+            entity=task.entity.qid,
+            property="P856",
+            format="json",
+        )
     if name == "duckduckgo":
         return get("https://html.duckduckgo.com/html/", q=q)
     if name == "wiby":
         return get("https://wiby.me/json/", q=q)
     if name == "wiki-links":
+        if page > 1 and not task.cursor:
+            raise FetchError("missing_cursor")
         return get(
             f"https://{lang}.wikipedia.org/w/api.php",
             action="query",
@@ -49,6 +70,7 @@ def request_for(task: Task, languages: tuple[str, ...]) -> RequestSpec:
             prop="extlinks",
             elprotocol="https",
             ellimit=n,
+            **({"elcontinue": task.cursor, "continue": "||"} if task.cursor else {}),
             format="json",
             formatversion=2,
         )
@@ -72,7 +94,8 @@ def request_for(task: Task, languages: tuple[str, ...]) -> RequestSpec:
             gsrsearch=q,
             gsrlimit=n,
             gsroffset=offset,
-            prop="langlinks|extracts",
+            prop="langlinks|extracts|info" if lang == "zh" else "langlinks|extracts",
+            **({"inprop": "varianttitles"} if lang == "zh" else {}),
             exlimit=n,
             exintro=1,
             explaintext=1,
@@ -88,8 +111,21 @@ def request_for(task: Task, languages: tuple[str, ...]) -> RequestSpec:
             search=q,
             language=lang,
             uselang=target_language(lang, languages),
+            **({"continue": task.cursor or offset} if page > 1 else {}),
             limit=n,
             format="json",
+        )
+    if name == "bing-news":
+        market = {
+            "zh": "zh-CN",
+            "ja": "ja-JP",
+            "en": "en-US",
+            "fr": "fr-FR",
+            "de": "de-DE",
+            "es": "es-ES",
+        }
+        return get(
+            "https://www.bing.com/news/search", q=q, format="rss", setlang=lang, mkt=market[lang]
         )
     if name == "google-news":
         hl, region, code = REGIONS[lang]

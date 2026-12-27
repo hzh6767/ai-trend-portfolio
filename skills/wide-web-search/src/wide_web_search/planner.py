@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from datetime import date, timedelta
 
 from .catalog import SOURCES
-from .model import Question, Settings, Task, language, term_key, unique
+from .details import targets
+from .model import Entity, Question, Settings, Task, language, term_key, unique
 from .urls import hostname
 
 # Search phrases, not machine translations of the input. A translated entity must
@@ -85,6 +87,37 @@ def expansion(cfg: Settings, initial: list[dict]) -> tuple[list[Question], str]:
     return terms, dominant
 
 
+def websites(cfg: Settings, initial: list[dict], *, completed=None) -> list[Task]:
+    """Look up a few candidate entities, including ambiguous names, within the same budget."""
+    if not cfg.expand or "wikidata" not in cfg.sources:
+        return []
+    limit = {"quick": 2, "deep": 4, "exhaustive": 8}[cfg.mode]
+    per_term = 3 if cfg.mode == "exhaustive" else 2
+    jobs: dict[str, Task] = {}
+    rows = [r for r in initial if r["source"] == "wikidata" and r.get("items")]
+    # Round-robin across user terms. Never schedule a URL from a result as a request.
+    for index in range(per_term):
+        for row in rows:
+            if index >= len(row["items"]):
+                continue
+            item = row["items"][index]
+            match = re.fullmatch(
+                r"https://www\.wikidata\.org/wiki/(Q[1-9][0-9]{0,14})", item["url"]
+            )
+            if not match:
+                continue
+            entity = Entity(match[1], item["title"], item.get("snippet", ""), index + 1)
+            question = Question(row["text"], row["lang"], "website", entity.url)
+            if entity.qid in jobs:
+                continue
+            job = Task("wikidata", question, 1, cfg.page_size, entity)
+            # New names can move a previous hit below the live lookup cap on
+            # resume. Keep its successful checkpoint without another request.
+            if len(jobs) < limit or (completed and completed(job)):
+                jobs[entity.qid] = job
+    return list(jobs.values())
+
+
 def angles(cfg: Settings, terms: list[Question], dominant="") -> list[Question]:
     questions = []
 
@@ -92,6 +125,9 @@ def angles(cfg: Settings, terms: list[Question], dominant="") -> list[Question]:
         questions.append(Question(text, lang, angle, "planner"))
 
     primary = terms[0]
+    for target in targets(cfg)[0]:
+        if term_key(target.query) != term_key(cfg.topic):
+            questions.append(Question(target.query, target.lang, "detail", target.origin))
     for site in cfg.sites:
         add(f"{cfg.topic} site:{site}", primary.lang, "site")
     if cfg.since or cfg.until:
@@ -129,7 +165,24 @@ def angles(cfg: Settings, terms: list[Question], dominant="") -> list[Question]:
     return unique(questions)
 
 
-def tasks(cfg: Settings, terms: list[Question], extra: list[Question]) -> list[Task]:
+def detail_sources(cfg: Settings) -> list[str]:
+    """Prefer a mix of text indexes for combined terms, always within the chosen sources."""
+    order = ("web", "news", "reference", "papers", "community", "archives", "data", "books", "code")
+    groups = {
+        name: [
+            key
+            for key in cfg.sources
+            if key not in ("wikidata", "wiki-links", "arxiv") and SOURCES[key].category == name
+        ]
+        for name in order
+    }
+    candidates = [names[0] for names in groups.values() if names]
+    candidates += [source for names in groups.values() for source in names[1:]]
+    limit = {"quick": 2, "deep": 4, "exhaustive": 8}[cfg.mode]
+    return (candidates or list(cfg.sources))[:limit]
+
+
+def tasks(cfg: Settings, terms: list[Question], extra: list[Question], priority=None) -> list[Task]:
     """Breadth before depth. Extra searches go to engines that support free text."""
     plan = {}
 
@@ -137,10 +190,31 @@ def tasks(cfg: Settings, terms: list[Question], extra: list[Question]) -> list[T
         task = Task(source, question, page, cfg.page_size)
         plan.setdefault(task.key, task)
 
-    for term in terms:
-        for name in cfg.sources:
-            add(name, term)
+    def base(questions):
+        for term in questions:
+            for name in cfg.sources:
+                add(name, term)
+
+    # Give uncovered details a chance before spending the remaining budget on
+    # translated aliases. The user's base terms always remain first.
+    focused = [q for q in extra if q.angle == "detail"]
+    priority = priority if priority is not None else {q.text for q in focused}
+    channels = detail_sources(cfg) if focused else []
+    base([q for q in terms if q.angle in ("base", "alias")])
+    for name in channels[:1]:
+        for q in focused:
+            if q.text in priority:
+                add(name, q)
+    for q in focused:
+        if q.text in priority:
+            for name in channels[1:]:
+                add(name, q)
+    base([q for q in terms if q.angle not in ("base", "alias")])
     for q in extra:
+        if q.angle == "detail":
+            for name in channels:
+                add(name, q)
+            continue
         for name in cfg.sources:
             category = SOURCES[name].category
             if (
@@ -176,6 +250,9 @@ def preview(cfg: Settings) -> dict:
         "budget": cfg.budget,
         "languages": cfg.languages,
         "jobs_before_live_expansion": len(jobs),
+        "details": [
+            dict(text=t.text, origin=t.origin, query=t.query, lang=t.lang) for t in targets(cfg)[0]
+        ],
         "web_queries": unique(q.text for q in queries + followups),
         "tasks": [task.dump() for task in jobs],
     }

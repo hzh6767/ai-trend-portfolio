@@ -1,12 +1,12 @@
 # Wide Web Search
 
-[English](README.en.md) · [安装包和校验值](https://github.com/hzh6767/ai-trend-portfolio/releases/tag/wide-web-search-v1.0.0) · [给 AI 的 Skill](SKILL.md) · [接入 MCP](references/integration.md) · [数据格式](references/formats.md)
+[English](README.en.md) · [安装包和校验值](https://github.com/hzh6767/ai-trend-portfolio/releases/tag/wide-web-search-v1.1.0) · [给 AI 的 Skill](SKILL.md) · [接入 MCP](references/integration.md) · [数据格式](references/formats.md)
 
 一套为 AI 做公开资料检索的工具。输入主题后，它会分批搜索网页、新闻、论文、档案、书籍、开源项目和社区讨论，保留每次命中的出处，并把**还有哪些地方没查到**列出来。支持 Python 3.10 及以上，运行只需要标准库。
 
 ## 三分钟上手
 
-下载发布页中的 `wide-web-search-1.0.0.zip`，解压后进入 `wide-web-search`。也可以直接进入本仓库的 `skills/wide-web-search`。
+下载发布页中的 `wide-web-search-1.1.0.zip`，解压后进入 `wide-web-search`。也可以直接进入本仓库的 `skills/wide-web-search`。
 
 ~~~sh
 python scripts/search.py demo --out research/demo
@@ -33,15 +33,31 @@ python wide-web-search.pyz search "詹姆斯·韦伯太空望远镜" --alias "Ja
 
 > 用 $wide-web-search 查 2024 年月球计时标准的进展。先查 NASA 原始公告，再查独立报道和更正。区分原文发布时间与其他网站转载的时间。列出仍有分歧的细节并附链接。
 
+## 核对容易遗漏的细节
+
+把关键日期、名称或数字作为 `--detail` 传入。每个细节都有独立统计，可以从报告直接筛出有关网址。
+
+~~~sh
+python scripts/search.py search "嫦娥六号" --alias "Chang'e 6" --detail "2024-06-25" --detail "1935.3" --detail "月球背面" --detail "far side" --mode deep --out research/sample
+python scripts/search.py inspect research/sample --detail "2024-06-25" --json
+~~~
+
+程序先搜主题和别名，再优先补查第一轮没有提到的细节。默认还会从主题里识别部分引号内容、编号、数值和日期。每次可传入 12 个细节，另自动提取最多 6 个。显式细节和自动扩词共用请求额度。
+
+- **提及网址**　只匹配标题、摘要和摘录。查询词、网址、发布时间元数据和未打开的目录链接不计入。
+- **共同出现**　同一条记录同时提到细节和主题、核心词或别名。**摘录命中**只统计实际取得或导入的摘录。这两项都要结合上下文判断。
+- **日期复核**　可识别常见中、日、英、德、法、西文日期格式。指定完整日期时，月日相同但年份不同或不明的记录单独列出，不算准确命中。`inspect --detail` 会一并返回这些记录，便于复核。
+- **候选官网**　从 Wikidata 的网站属性 P856 提取线索。查看对应的实体和说明，留意重名、过期或错误链接。不会自动请求这些站点。[24 个对象的测试方法与结果](references/website-test.md)
+
 ## 搜索深度
 
 | 模式 | 默认来源数 | 本次请求上限 | 每个核心词的页数上限 | 软时间上限 |
 | --- | ---: | ---: | ---: | ---: |
-| `quick` | 7 | 8 | 1 | 30 秒 |
-| `deep`（默认） | 14 | 42 | 2 | 90 秒 |
-| `exhaustive` | 17 | 110 | 3 | 210 秒 |
+| `quick` | 8 | 10 | 1 | 30 秒 |
+| `deep`（默认） | 15 | 42 | 2 | 90 秒 |
+| `exhaustive` | 18 | 110 | 3 | 210 秒 |
 
-每次请求默认取 10 条。重试占用请求额度。不同服务有各自的速率和分页限制，实际使用量取决于结果、失败情况和时间。软时间上限控制新请求的启动，正在进行的网络读取可能稍晚完成。
+默认每页请求 10 条。对于自行确定页长的服务，程序会保留每次响应中前 100 条有效记录，并在超过上限时报告省略的数量。重试占用请求额度。不同服务有各自的速率和分页限制，实际使用量取决于结果、失败情况和时间。软时间上限控制新请求的启动，正在进行的网络读取可能稍晚完成。
 
 ~~~sh
 python scripts/search.py sources
@@ -50,8 +66,8 @@ python scripts/search.py search "日食" --alias "solar eclipse" --languages zh,
 python scripts/search.py search --resume research/eclipse --pages 5 --budget 60 --json
 ~~~
 
-- **扩词**　优先用原词和手工别名，随后尝试从百科和实体标签中找到与原名匹配的其他语言名称。再补充原始公告、近期消息、争议、文档和更正等角度。复杂句子不会被自动准确翻译，可重复传入 `--alias`。
-- **多语言**　支持 `zh,en,ja,fr,de,es`，第一项为主语言。未指定时会尝试识别中文、日文和英文。`--no-expand` 关闭自动扩词，仍保留显式别名、指定站点和日期查询。
+- **扩词**　优先用原词和手工别名，随后尝试从百科和实体标签中找到与原名匹配的其他语言名称。中文条目名称精确匹配时会尝试补搜简体或繁体标题。再补充原始公告、近期消息、争议、文档和更正等角度。复杂句子不会被自动准确翻译，可重复传入 `--alias`。
+- **多语言**　支持 `zh,en,ja,fr,de,es`，第一项为主语言。未指定时会尝试识别中文、日文和英文。`--no-expand` 关闭自动扩词、自动提取细节和候选官网查找，仍保留显式别名、细节、指定站点和日期查询。
 - **收集细节**　按规范化网址合并同一链接，保留不同摘要和原始网址。同标题的不同网址会分别保留。排序使用每个来源的最佳名次、主题匹配和站点多样性，不将排名当作可信度。
 - **日期和站点**　`--site` 增加定向查询和排序权重。`--since`、`--until` 是关注范围。日期不明、范围以外和只提供更新时间的资料仍然保留，可在报告里筛选。
 - **继续搜索**　`--resume` 复用成功页和空结果，允许加深页数、调整本次额度。要找新的变化，请使用新目录再运行 `diff`。不要让多个进程同时写同一个目录。
@@ -72,7 +88,7 @@ python scripts/search.py diff research/demo research/combined
 
 ## 默认来源与可选服务
 
-17 个无需自行填写密钥的适配器覆盖 DuckDuckGo HTML、Wiby、Wikipedia、Wikipedia 外链、Wikidata、Wikinews、Google News RSS、Crossref、arXiv、DataCite、OpenAlex、Internet Archive、Open Library、GitHub 公开仓库、Hacker News、Stack Overflow 和 GDELT。部分服务可能限流、要求验证或改变访问条件。
+18 个无需自行填写密钥的适配器覆盖 DuckDuckGo HTML、Wiby、Wikipedia、Wikipedia 外链、Wikidata、Wikinews、Bing News RSS、Google News RSS、Crossref、arXiv、DataCite、OpenAlex、Internet Archive、Open Library、GitHub 公开仓库、Hacker News、Stack Overflow 和 GDELT。部分服务可能限流、要求验证或改变访问条件。
 
 另外 5 个适配器需主动选择。设置环境变量本身不会启用付费搜索。
 
@@ -98,7 +114,7 @@ python scripts/search.py search "solar eclipse" --sources wikipedia,wiki-links,c
 | `results.jsonl` | 全部去重结果和稳定编号 |
 | `hits.jsonl` | 每次命中的网址、检索词、排名、摘要和日期类型 |
 | `audit.json` | 实际请求、缓存命中、失败、跳过、分页上限和原文检查 |
-| `queries.txt` 和 `pending.txt` | 全部检索词和未取得通用网页线索的待补词 |
+| `queries.txt`、`pending.txt` 和 `weak.txt` | 全部检索词、未取得通用网页或导入线索的词、仅有间接匹配的词 |
 | `run.json` 和 `.checkpoint/` | 联网检索的恢复状态 |
 
 **无法保证全网零遗漏。** 搜索引擎没有一个可验证的全网总数。私有页面、未收录内容、动态页面、本地语言差异、付费墙、删除记录和服务上限都会产生缺口。不同网站也可能转载同一消息。请结合原始文件、独立来源和反例判断。

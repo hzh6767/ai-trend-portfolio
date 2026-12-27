@@ -1,2 +1,2 @@
-{"source":"native","query":"海风观测站 年度记录","url":"https://example.org/wind","title":"海风观测站原始记录 · 虚构示例","published":"2025-07-03","quote":"本次样本仅用于演示数据合并。","locator":"第一节，第二段"}
-{"source":"bulletin","query":"海风观测站 更正","url":"https://example.com/bulletin","title":"观测方法更正 · 虚构示例","snippet":"演示新增独立网址时如何保留出处。"}
+{"source":"native","query":"海风观测站 年度记录","url":"https://example.org/wind","title":"海风观测站原始记录 · 虚构示例","published":"2025-07-03","quote":"本次 2025年7月3日的采样点记录仅用于演示数据合并。","locator":"第一节，第二段"}
+{"source":"bulletin","query":"海风观测站 更正","url":"https://example.com/bulletin","title":"观测方法更正 · 虚构示例","snippet":"海风观测站更正了示例中的采样时间。"}

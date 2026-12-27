@@ -48,6 +48,44 @@ class Evidence(unittest.TestCase):
         self.doc = demo()
         export(self.doc, self.run)
 
+    def test_weak_results_and_missing_searches_have_different_handoffs(self):
+        cfg = settings("art", mode="quick", sources=["wiby"])
+        doc = analyze(
+            search(
+                cfg, fetcher=lambda *_: b'[{"URL":"https://example.org/art","Title":"Online cart"}]'
+            )
+        )
+        self.assertEqual(doc.audit["weak_web_queries"], ["art"])
+        self.assertEqual(doc.audit["pending_web_queries"], [])
+        weak = self.home / "weak"
+        export(doc, weak)
+        self.assertEqual((weak / "weak.txt").read_text().strip(), "art")
+        extra = self.home / "add.jsonl"
+        write_lines(extra, [{"url": "https://example.net/art", "title": "Art of the 20th century"}])
+        self.assertEqual(merge(weak, [extra]).audit["weak_web_queries"], [])
+
+    def test_exact_site_with_www_is_found(self):
+        for link, missing in (
+            ("https://www.example.org/", "no"),
+            ("https://other.example.org/", "yes"),
+        ):
+            cfg = settings("Moon", mode="quick", sources=["wiby"], sites=["www.example.org"])
+            raw = json.dumps([{"URL": link, "Title": "Moon"}]).encode()
+            doc = analyze(search(cfg, fetcher=lambda _, __, value=raw: value))
+            self.assertEqual(
+                "site_missing" in {g["code"] for g in doc.audit["gaps"]}, missing == "yes"
+            )
+
+    def test_demo_remains_identifiable_after_an_offline_merge(self):
+        output = self.home / "combined"
+        status, raw, _ = execute(
+            "merge", self.run, HOME / "examples" / "extra.jsonl", "--out", output, "--json"
+        )
+        self.assertEqual(status, 0)
+        self.assertTrue(json.loads(raw)["demo"])
+        self.assertEqual(json.loads(raw)["counts"]["details_missing"], 0)
+        self.assertIn("虚构演示", (output / "report.md").read_text(encoding="utf-8"))
+
     def test_output_roundtrip_and_provenance(self):
         self.assertEqual(
             set(x.name for x in self.run.iterdir()),
@@ -59,6 +97,7 @@ class Evidence(unittest.TestCase):
                 "report.html",
                 "queries.txt",
                 "pending.txt",
+                "weak.txt",
             },
         )
         other = load(self.run)

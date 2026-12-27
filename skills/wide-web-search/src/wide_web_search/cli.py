@@ -75,6 +75,12 @@ def parser():
             cmd.add_argument("topic", nargs="?", help="A public topic or exact entity name")
             cmd.add_argument("--mode", choices=MODES, help="Default deep")
             cmd.add_argument(
+                "--detail",
+                dest="details",
+                action="append",
+                help="Search for and track a specific phrase or number, repeatable",
+            )
+            cmd.add_argument(
                 "--alias",
                 dest="aliases",
                 action="append",
@@ -96,14 +102,18 @@ def parser():
                 dest="expand",
                 action="store_false",
                 default=None,
-                help="Disable automatic aliases and angles",
+                help="Disable automatic aliases, angles and directory lookups",
             )
             cmd.add_argument("--since", help="First day of interest, YYYY-MM-DD")
             cmd.add_argument("--until", help="Last day of interest, YYYY-MM-DD")
             for key, kind, label in (
                 ("budget", int, "Maximum requests this invocation, including retries (1–400)"),
                 ("pages", int, "Maximum pages for each base term (1–8)"),
-                ("page-size", int, "Items per request (1–20)"),
+                (
+                    "page-size",
+                    int,
+                    "Requested page size (1–20). Fixed-size feeds can return up to 100",
+                ),
                 ("retries", int, "Retries on temporary failures (0–2)"),
                 ("workers", int, "Concurrent services (1–8)"),
                 ("timeout", float, "Socket timeout in seconds (1–60)"),
@@ -150,6 +160,11 @@ def parser():
                 default="",
                 help="Filter across all recorded titles, URLs, publishers, snippets and queries",
             )
+            cmd.add_argument(
+                "--detail",
+                default="",
+                help="Only results mentioning a checklist detail in their content",
+            )
             cmd.add_argument("--id", dest="result_id", help="Return all observations for one W… ID")
             cmd.add_argument("--top", type=int, default=12)
             cmd.add_argument("--offset", type=int, default=0)
@@ -171,6 +186,7 @@ def search_settings(args):
         "sources",
         "languages",
         "aliases",
+        "details",
         "sites",
         "expand",
         "pages",
@@ -236,13 +252,15 @@ def execute(args):
         if not 1 <= args.top <= 100 or args.offset < 0:
             raise UsageError("use a nonnegative offset and --top in 1..100")
         doc = load(args.run)
+        if args.result_id and (args.detail or args.match):
+            raise UsageError("use either --id or the filtering options")
         if args.result_id:
             items = [h for h in doc.hits if h["result_id"] == args.result_id]
             if not items:
                 raise UsageError("unknown result ID")
             print(encoded({"observations": items}, pretty=not args.json))
         else:
-            result = page(doc, args.top, args.offset, args.match)
+            result = page(doc, args.top, args.offset, args.match, args.detail)
             if args.json:
                 print(encoded(result))
             else:
@@ -292,7 +310,7 @@ def execute(args):
     export(doc, folder)
     info = summary(doc, args.top)
     info["output"] = str(folder.resolve())
-    info["demo"] = command == "demo"
+    info["demo"] = bool(doc.audit.get("demo"))
     if args.json:
         print(encoded(info))
     else:
@@ -300,6 +318,10 @@ def execute(args):
         print(
             f"{info['topic']} · {c['urls']} URLs · {c['hosts']} hosts · {c['unresolved']} unresolved tasks"
         )
+        for detail in info["details"]:
+            print(
+                f"  {detail['text']} · {detail['urls']} URLs · {detail['with_topic']} with topic · {detail['quoted_urls']} in excerpts"
+            )
         for item in info["results"]:
             print(f"[{item['id']}] {item['title']}\n  {item['url']}")
         for gap in info["gaps"]:

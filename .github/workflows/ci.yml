@@ -4,12 +4,18 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
+        os: [ubuntu-latest]
+        python: ["3.12"]
         project:
           - rag-eval-kit
           - prompt-injection-firewall
@@ -22,12 +28,25 @@ jobs:
           - 08-model-drift-monitor
           - 09-tool-contract-checker
           - skills/wide-web-search
+        include:
+          - project: skills/wide-web-search
+            os: windows-latest
+            python: "3.10"
+          - project: skills/wide-web-search
+            os: macos-latest
+            python: "3.13"
+          - project: skills/wide-web-search
+            os: ubuntu-latest
+            python: "3.14"
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python }}
       - name: Test and compile
+        if: matrix.project != 'skills/wide-web-search'
         shell: bash
         working-directory: ${{ matrix.project }}
         env:
@@ -36,3 +55,12 @@ jobs:
           set -euo pipefail
           python -m unittest discover -s tests -v
           python -m compileall -q src tests
+      - name: Test the skill and run its standalone package offline
+        if: matrix.project == 'skills/wide-web-search'
+        working-directory: skills/wide-web-search
+        run: |
+          python scripts/check.py
+          python -m compileall -q src tests scripts
+          python scripts/package.py
+          python dist/wide-web-search.pyz demo --out research/ci --json
+          python dist/wide-web-search.pyz inspect research/ci --detail 2025-07-03 --json

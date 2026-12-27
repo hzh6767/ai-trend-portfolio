@@ -19,7 +19,7 @@ Help the user find the fullest defensible answer. Report important findings firs
 
 ~~~sh
 python scripts/search.py plan "月球探测" --alias "lunar exploration" --site nasa.gov --json
-python scripts/search.py search "月球探测" --alias "lunar exploration" --site nasa.gov --mode exhaustive --out research/moon --json
+python scripts/search.py search "月球探测" --alias "lunar exploration" --site nasa.gov --detail "月球背面" --detail "far side" --mode exhaustive --out research/moon --json
 ~~~
 
 Use `deep` for normal research and `exhaustive` for explicit requests to minimize omissions. Adjust the budget to the user's time constraints. For a date range provide `--since YYYY-MM-DD --until YYYY-MM-DD`. These options mark candidates for review. Check the original publication and event dates yourself. Configured services that can incur charges require explicit selection and authorization.
@@ -30,7 +30,9 @@ Use `deep` for normal research and `exhaustive` for explicit requests to minimiz
 
 ## 3. Close specific gaps
 
-- Review `audit.json`, `pending.txt` and the result counts. Check all pages, including weak matches and links without snippets. The JSON preview is a sample. Inspect candidates with `inspect research/moon --match NASA --json` or `inspect research/moon --id RESULT_ID --json` after the CLI command.
+- Pass important names, identifiers, dates or figures with repeatable `--detail` arguments, or `details` in MCP. Review each row of `details`, including zero matches. Use `inspect RUN --detail TERM --json` or `search_page` with `detail`. Check `date_review` for missing or different years. Do not assume a shared month and day indicates the same event.
+- Follow candidate website links only after checking the associated Wikidata entity. Verify the publisher independently. An encyclopedia property alone does not establish ownership.
+- Review `audit.json`, `pending.txt`, `weak.txt` and the result counts. Check all pages, including weak matches and links without snippets. The JSON preview is a sample. Inspect candidates with `inspect research/moon --match NASA --json` or `inspect research/moon --id RESULT_ID --json` after the CLI command.
 - Use the host's native web search for pending queries, time-sensitive announcements, jurisdiction-specific sources and contradictions even when specialized providers returned many hits. A books or community hit does not establish current official policy.
 - For a missing result page, continue with `python scripts/search.py search --resume research/moon --pages 5 --budget 60 --json`. Successful pages are reused. Honor cooldowns. Do not bypass verification, authentication, rate limits or paywalls.
 - Search again when a checked source reveals new people, names, events, dates or references. Add targeted terms. Keep distinct claims separate. For a refresh, use a new folder, then `diff OLD NEW --json`.

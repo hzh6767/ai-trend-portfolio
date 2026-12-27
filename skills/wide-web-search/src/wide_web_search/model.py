@@ -84,9 +84,12 @@ class Settings:
     since: str = ""
     until: str = ""
     expand: bool = True
+    details: tuple[str, ...] = ()
 
     def identity(self) -> str:
         obj = asdict(self)
+        if not self.details:
+            del obj["details"]  # Keep 1.0 checkpoints compatible.
         for key in ("budget", "timeout", "deadline", "retries", "workers", "pages"):
             del obj[key]
         return short_id([VERSION, obj], 32)
@@ -101,14 +104,36 @@ class Question:
 
 
 @dataclass(frozen=True)
+class Entity:
+    """A Wikidata search hit, not a confirmed identity."""
+
+    qid: str
+    label: str
+    description: str
+    position: int
+
+    def __post_init__(self):
+        if not re.fullmatch(r"Q[1-9][0-9]{0,14}", self.qid):
+            raise ValueError("invalid Wikidata identifier")
+
+    @property
+    def url(self) -> str:
+        return "https://www.wikidata.org/wiki/" + self.qid
+
+
+@dataclass(frozen=True)
 class Task:
     source: str
     question: Question
     page: int
     size: int
+    entity: Entity | None = None
+    cursor: str = ""
 
     @property
     def key(self) -> str:
+        if self.entity:
+            return short_id([self.source, "P856", self.entity.qid, self.size])
         return short_id([self.source, self.question.text, self.question.lang, self.page, self.size])
 
     def dump(self) -> dict:
@@ -118,6 +143,8 @@ class Task:
             "page": self.page,
             "size": self.size,
             **asdict(self.question),
+            **({"entity": asdict(self.entity)} if self.entity else {}),
+            **({"requested_cursor": self.cursor} if self.cursor else {}),
         }
 
 
@@ -141,6 +168,9 @@ class Batch:
     dropped: int = 0
     warnings: list[str] = field(default_factory=list)
     backoff: float = 0
+    omitted: int = 0
+    extra: int = 0
+    cursor: str = ""
 
 
 @dataclass(frozen=True)

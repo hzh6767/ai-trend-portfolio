@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import tempfile
 from dataclasses import asdict
@@ -77,6 +78,26 @@ class Checkpoints:
         self.root.mkdir(exist_ok=True)
         self.identity = identity
         self.resume = resume
+        self.pause_path = self.root / "services.json"
+        self.pauses = {}
+        if resume and self.pause_path.is_file():
+            saved = read_json(self.pause_path)
+            if saved.get("identity") != identity or not isinstance(saved.get("pauses"), dict):
+                raise ValueError("invalid service checkpoint")
+            for entry in saved["pauses"].values():
+                if (
+                    not isinstance(entry, dict)
+                    or type(entry.get("until")) not in (float, int)
+                    or not math.isfinite(entry["until"])
+                    or not isinstance(entry.get("reason"), str)
+                ):
+                    raise ValueError("invalid service checkpoint")
+            self.pauses = saved["pauses"]
+
+    def pause(self, group: str, until: float, stop_reason: str):
+        """A later phase can limit a service used by an earlier phase on resume."""
+        self.pauses[group] = {"until": until, "reason": stop_reason}
+        write_json(self.pause_path, {"identity": self.identity, "pauses": self.pauses})
 
     def retain(self, terms: list[Question], followups: list[Question]):
         """Keep earlier search angles if a late source changes the next plan."""
@@ -117,6 +138,10 @@ class Checkpoints:
         ):
             raise ValueError("invalid checkpoint for " + job.key)
         return row
+
+    def completed(self, job: Task) -> bool:
+        row = self.get(job)
+        return bool(row and row["status"] in ("ok", "empty"))
 
     def save(self, row: dict):
         write_json(self.root / (row["key"] + ".json"), dict(row, identity=self.identity))

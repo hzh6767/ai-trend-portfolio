@@ -44,20 +44,26 @@ def normalized_term(value: str) -> str:
     return re.sub(r"[\s·・‐–-]+", "", term_key(value))
 
 
-def propose(batch: Batch, task: Task, matched: str, label: str, lang: str, link: str):
+def propose(
+    batch: Batch, task: Task, matched: str, label: str, lang: str, link: str, *, variant=False
+):
     """Only expand an exact entity match. Overviews and ambiguous titles stay as leads."""
+    if not isinstance(label, str) or not isinstance(matched, str):
+        return
     term = clean(label, 120)
     if (
         normalized_term(matched) != normalized_term(task.question.text)
         or not term
-        or lang == task.question.lang
+        or (lang == task.question.lang and not variant)
         or term_key(term) == term_key(matched)
         or len(label) > 120
         or re.search(r'[:/\\<>{}\[\]"|=\n]', label)
         or not safe_url(link)
     ):
         return
-    batch.suggestions.append(Question(term, lang, "translation", link))
+    batch.suggestions.append(
+        Question(term, lang, "script_variant" if variant else "translation", link)
+    )
 
 
 class WebParser(HTMLParser):
@@ -118,6 +124,20 @@ def web(data: bytes) -> Batch:
     return Batch([Item(**row) for row in parser.rows])
 
 
+def news_link(value: str) -> str:
+    """Resolve an explicit publisher URL in a Bing RSS record without a network request."""
+    if not safe_url(value):
+        return ""
+    parts = urlsplit(value)
+    if parts.hostname not in ("www.bing.com", "bing.com") or parts.path != "/news/apiclick.aspx":
+        return value
+    try:
+        urls = parse_qs(parts.query, max_num_fields=40).get("url", [])
+    except ValueError:
+        return ""
+    return urls[0] if len(urls) == 1 and safe_url(urls[0]) else ""
+
+
 def xml_feed(task: Task, data: bytes) -> Batch:
     # Both feeds are UTF-8. Reject DTDs and entities before parsing.
     text = data.decode("utf-8-sig")
@@ -148,13 +168,18 @@ def xml_feed(task: Task, data: bytes) -> Batch:
             )
     elif root.tag == "rss" and root.find("channel") is not None:
         for row in root.findall("channel/item"):
+            url = row.findtext("link", "")
+            publisher = row.findtext("source", "")
+            if task.source == "bing-news":
+                url = news_link(url)
+                publisher = row.findtext("{*}Source", publisher)
             batch.items.append(
                 Item(
-                    row.findtext("link", ""),
+                    url,
                     row.findtext("title", ""),
                     plain(row.findtext("description", "")),
                     news_date(row.findtext("pubDate")),
-                    row.findtext("source", ""),
+                    publisher,
                 )
             )
     else:
@@ -162,13 +187,70 @@ def xml_feed(task: Task, data: bytes) -> Batch:
     return batch
 
 
+def website_claims(task: Task, obj: dict) -> Batch:
+    """Return Wikidata statements as directory leads. Never fetch their targets."""
+    entity = task.entity
+    if not entity:
+        raise FetchError("missing_entity")
+    claims = obj["claims"]
+    # MediaWiki encodes an empty mapping as [] in some format versions.
+    statements = [] if claims == [] else claims.get("P856", [])
+    if not isinstance(statements, list):
+        raise FetchError("invalid_response")
+    batch = Batch()
+    candidates = []
+    for record in statements:
+        if not isinstance(record, dict):
+            batch.dropped += 1
+            continue
+        rank = record.get("rank")
+        if rank == "deprecated":
+            continue
+        snak = record.get("mainsnak")
+        if not isinstance(snak, dict) or snak.get("property") != "P856":
+            batch.dropped += 1
+            continue
+        if snak.get("snaktype") in ("novalue", "somevalue"):
+            continue
+        value = snak.get("datavalue")
+        url = value.get("value") if isinstance(value, dict) else None
+        if (
+            rank not in ("preferred", "normal")
+            or snak.get("snaktype") != "value"
+            or snak.get("datatype") != "url"
+            or not safe_url(url)
+        ):
+            batch.dropped += 1
+            continue
+        candidates.append((rank, url))
+    seen = set()
+    for rank, url in sorted(candidates, key=lambda pair: pair[0] != "preferred"):
+        if url in seen:
+            continue
+        seen.add(url)
+        label = f"{entity.label} · {hostname(url)}"
+        batch.items.append(
+            Item(
+                url, label, entity.description, publisher=f"Wikidata P856 ({rank})", via=entity.url
+            )
+        )
+    return batch
+
+
 def wiki(task: Task, obj: dict) -> Batch:
     name, lang = task.source, task.question.lang
-    batch = Batch(more="continue" in obj)
+    batch = Batch()
+    continuation = obj.get("continue", {})
+    cursor = continuation.get("elcontinue") if name == "wiki-links" else obj.get("search-continue")
+    if name in ("wiki-links", "wikidata") and cursor is not None:
+        batch.more = True
+        if re.fullmatch(r"[0-9]{1,20}", str(cursor)):
+            batch.cursor = str(cursor)
+        else:
+            batch.warnings.append("invalid_continuation")
     if name == "wiki-links":
         if "query" not in obj and "batchcomplete" in obj:
             return batch
-        batch.more = "elcontinue" in obj.get("continue", {})
         for row in obj["query"]["pages"]:
             ref = (
                 "https://"
@@ -185,7 +267,8 @@ def wiki(task: Task, obj: dict) -> Batch:
                 batch.items.append(Item(url, title, via=ref))
         return batch
     if name == "wikidata":
-        batch.more = "search-continue" in obj
+        if task.entity:
+            return website_claims(task, obj)
         rows = obj["search"]
         for row in rows:
             link = "https://www.wikidata.org/wiki/" + quote(row["id"], safe="")
@@ -202,15 +285,29 @@ def wiki(task: Task, obj: dict) -> Batch:
     if name == "wikipedia":
         if "query" not in obj and "batchcomplete" in obj:
             return batch
+        batch.more = "gsroffset" in continuation
         rows = sorted(obj["query"]["pages"], key=lambda row: row.get("index", 0))
     else:
+        batch.more = "sroffset" in continuation
         rows = obj["query"]["search"]
     for row in rows:
         title = row["title"]
         path = quote(title.replace(" ", "_"), safe="()_-")
         link = f"https://{lang}.{name}.org/wiki/{path}"
+        match = title
+        variants = row.get("varianttitles")
+        if lang == "zh" and isinstance(variants, dict):
+            forms = [variants.get(key) for key in ("zh-hans", "zh-hant")]
+            if any(
+                isinstance(value, str)
+                and normalized_term(value) == normalized_term(task.question.text)
+                for value in forms
+            ):
+                match = task.question.text
+                for value in forms:
+                    propose(batch, task, match, value, lang, link, variant=True)
         for label in row.get("langlinks", []):
-            propose(batch, task, title, label.get("title", ""), label["lang"], link)
+            propose(batch, task, match, label.get("title", ""), label["lang"], link)
         detail = plain(row.get("snippet")) if name == "wikinews" else row.get("extract", "")
         batch.items.append(Item(link, title, detail))
     return batch
@@ -397,21 +494,23 @@ def parse(task: Task, data: bytes) -> Batch:
     try:
         if task.source == "duckduckgo":
             batch = web(data)
-        elif task.source in ("google-news", "arxiv"):
+        elif task.source in ("bing-news", "google-news", "arxiv"):
             batch = xml_feed(task, data)
         else:
             obj = json.loads(data)
             if task.source == "wiby" and isinstance(obj, list):
-                batch = Batch(
-                    [
+                batch = Batch()
+                for row in obj:
+                    if not isinstance(row, dict) or not row.get("URL"):
+                        batch.dropped += 1
+                        continue
+                    batch.items.append(
                         Item(
                             row["URL"],
                             plain(row.get("Title") or row["URL"]),
                             plain(row.get("Snippet") or row.get("Description")),
                         )
-                        for row in obj
-                    ]
-                )
+                    )
             elif not isinstance(obj, dict):
                 raise FetchError("unexpected_json")
             elif "error" in obj or "error_id" in obj:
@@ -422,13 +521,18 @@ def parse(task: Task, data: bytes) -> Batch:
                     if task.source in ("wikipedia", "wikidata", "wikinews", "wiki-links")
                     else other_json(task, obj)
                 )
-        if len(batch.items) > task.size:
-            batch.more = True
-            batch.warnings.append("page_clipped")
+        # Some feeds and indexes ignore page sizes. Preserve the whole natural
+        # response up to a bounded limit, without extra requests. Invalid records
+        # must not displace usable results later in the same response.
+        fixed = {"bing-news", "google-news", "duckduckgo", "wiby", "searxng"}
+        cap = 100 if task.source in fixed else task.size
         valid = []
-        for item in batch.items[: task.size]:
+        for item in batch.items:
             if not safe_url(item.url):
                 batch.dropped += 1
+                continue
+            if len(valid) >= cap:
+                batch.omitted += 1
                 continue
             title = clean(item.title, 500) if isinstance(item.title, str) else ""
             if not title:
@@ -447,6 +551,10 @@ def parse(task: Task, data: bytes) -> Batch:
             )
         if not valid and batch.dropped:
             raise FetchError("no_usable_records")
+        if batch.omitted:
+            batch.more = True
+            batch.warnings.append("page_clipped")
+        batch.extra = max(0, len(valid) - task.size)
         batch.items = valid
         return batch
     except (

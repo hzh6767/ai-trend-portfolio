@@ -9,10 +9,11 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 from .catalog import SOURCES, configured
+from .details import missing_queries
 from .endpoints import request_for
 from .model import Question, Settings, Task, utc
 from .parsers import parse
-from .planner import angles, expansion, seeds, tasks
+from .planner import angles, expansion, seeds, tasks, websites
 from .storage import Checkpoints
 from .transport import FetchError, fetch
 
@@ -65,6 +66,15 @@ class Scheduler:
         self.failures = Counter()
         self.attempts = Counter()
         self.previous = {}
+        if self.cache:
+            for group, entry in self.cache.pauses.items():
+                remaining = entry["until"] - time.time()
+                if remaining > 0:
+                    self.available[group] = max(
+                        self.available.get(group, 0), time.monotonic() + remaining
+                    )
+                    if entry["reason"]:
+                        self.stopped[group] = entry["reason"]
 
     def finish(self, job, result, cached=False):
         row = {**job.dump(), **result, "cached": cached, "attempts": self.attempts[job.key]}
@@ -134,6 +144,15 @@ class Scheduler:
                 return "previous_unavailable"
             if not prev.get("more"):
                 return "no_more"
+            if job.source in ("wikidata", "wiki-links"):
+                cursor = prev.get("cursor")
+                if not cursor:
+                    return "missing_cursor"
+                if any(
+                    self.rows.get(replace(job, page=p).key, {}).get("requested_cursor") == cursor
+                    for p in range(2, job.page)
+                ):
+                    return "repeated_cursor"
         if self.used >= self.cfg.budget:
             return "budget"
         if time.monotonic() >= self.deadline:
@@ -149,6 +168,12 @@ class Scheduler:
         self.available[group] = now + delay
         if response.get("backoff") or response.get("stop"):
             response["not_before"] = time.time() + (response.get("backoff") or 300)
+            if self.cache:
+                self.cache.pause(
+                    group,
+                    response["not_before"],
+                    response["reason"] if response.get("stop") else "",
+                )
             self.available[group] = max(
                 self.available[group], now + (response.get("backoff") or 300)
             )
@@ -203,6 +228,9 @@ class Scheduler:
                     self.used += 1
                     self.attempts[job.key] += 1
                     timeout = min(self.cfg.timeout, max(0.01, self.deadline - now))
+                    if job.page > 1 and job.source in ("wikidata", "wiki-links"):
+                        previous = self.rows[replace(job, page=job.page - 1).key]
+                        job = replace(job, cursor=previous["cursor"])
                     future = pool.submit(_attempt, job, self.cfg, self.fetcher, timeout)
                     active[future] = job
                     occupied.add(group)
@@ -245,8 +273,12 @@ def search(
         extra = angles(cfg, terms, dominant)
         if cache:
             cache.retain(terms, extra)
-        plan = tasks(cfg, terms, extra)
-        scheduler.phase([j for j in plan if j.key not in scheduler.rows], pool)
+        priority = missing_queries(cfg, primary)
+        remaining = [j for j in tasks(cfg, terms, extra, priority) if j.key not in scheduler.rows]
+        completed = cache.completed if cache and resume else None
+        followup = websites(cfg, primary, completed=completed) + remaining
+        scheduler.phase(followup, pool)
+        plan = initial + followup
     return Run(
         cfg, terms, extra, [scheduler.rows[j.key] for j in plan], started, utc(), scheduler.used
     )

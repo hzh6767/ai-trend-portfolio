@@ -12,6 +12,7 @@ import ipaddress
 import re
 import socket
 import time
+import unicodedata
 from datetime import date
 from html.parser import HTMLParser
 from pathlib import Path
@@ -20,6 +21,7 @@ from urllib.robotparser import RobotFileParser
 
 from .analysis import assemble
 from .catalog import settings
+from .details import phrase
 from .exchange import MAX_LINES, load
 from .model import RequestSpec, clean, short_id, term_key, unique, utc
 from .transport import AGENT, FetchError, fetch, publisher_restricts_excerpts
@@ -58,6 +60,38 @@ BLOCKS = {
     "figcaption",
     *HEADINGS,
 }
+
+
+def visible_offset(text: str, normalized: str, offset: int) -> int:
+    """Locate a folded match in the original text, including length-changing folds."""
+    if len(text) == len(normalized):
+        return offset
+    low, high = 0, len(text)
+    while low < high:
+        mid = (low + high + 1) // 2
+        size = len(unicodedata.normalize("NFKC", text[:mid]).casefold())
+        if size > offset:
+            high = mid - 1
+        else:
+            low = mid
+    return low
+
+
+def excerpt(text, at, length):
+    """A single continuous selection of up to 300 characters, including the term."""
+    start = max(0, min(at - min(65, max(0, 300 - length)), len(text) - 300))
+    if start > 0 and not text[start - 1].isspace():
+        boundary = text.find(" ", start, min(start + 32, at))
+        if boundary != -1:
+            start = boundary + 1
+    end = min(start + 300, len(text))
+    if end < len(text) and not text[end].isspace():
+        boundary = text.rfind(" ", max(start + 210, at + length), end)
+        if boundary != -1:
+            end = boundary
+    while start < end and text[start].isspace():
+        start += 1
+    return start, text[start:end].rstrip()
 
 
 class Article(HTMLParser):
@@ -123,7 +157,8 @@ class Article(HTMLParser):
             self.heading = ""
 
     def flush(self):
-        text = clean("".join(self.current), 32000)
+        raw = "".join(self.current)
+        text = clean(raw, max(32000, len(raw)))
         self.current = []
         if self.heading and text:
             self.head = clean(text, 140)
@@ -137,8 +172,9 @@ class Article(HTMLParser):
         if self.robo_blocked:
             raise FetchError("publisher_restriction")
         preferred = any(in_body for in_body, _, _ in self.sections)
-        hits = []
-        seen = set()
+        patterns = {term_key(q): phrase(q) for q in terms if term_key(q)}
+        candidates = []
+        seen, excerpts = set(), set()
         for n, (in_body, section, text) in enumerate(self.sections, 1):
             if preferred and not in_body:
                 continue
@@ -146,29 +182,34 @@ class Article(HTMLParser):
             if norm in seen:
                 continue
             seen.add(norm)
-            matched = [q for q in terms if term_key(q) in norm]
-            if not matched:
-                continue
-            # Return a contiguous excerpt from the normalized visible text.
-            # Avoid clipping words when the surrounding language uses spaces.
-            positions = [m.start() for q in matched if (m := re.search(re.escape(q), text, re.I))]
-            match_start = min(positions or [min(norm.index(term_key(q)) for q in matched)])
-            start = max(0, min(match_start - 65, len(text) - 300))
-            if start > 0 and not text[start - 1].isspace():
-                boundary = text.find(" ", start, min(start + 32, match_start))
-                if boundary != -1:
-                    start = boundary + 1
-            end = min(start + 300, len(text))
-            if end < len(text) and not text[end].isspace():
-                boundary = text.rfind(" ", max(start + 210, match_start + 1), end)
-                if boundary != -1:
-                    end = boundary
-            passage = text[start:end].strip()
-            if not any(term_key(q) in term_key(passage) for q in matched):
-                continue
-            locator = (section + " · " if section else "") + f"paragraph {n}"
-            hits.append((len(matched), n, passage, locator))
-        return sorted(hits, key=lambda row: (-row[0], row[1]))
+            for pattern in patterns.values():
+                match = pattern.search(norm)
+                if not match:
+                    continue
+                at = visible_offset(text, norm, match.start())
+                end = visible_offset(text, norm, match.end())
+                start, passage = excerpt(text, at, end - at)
+                folded = term_key(passage)
+                if folded in excerpts or not pattern.search(folded):
+                    continue
+                excerpts.add(folded)
+                matched = {q for q, p in patterns.items() if p.search(folded)}
+                locator = (section + " · " if section else "") + f"paragraph {n}"
+                if len(text) > 300:
+                    locator += f" · characters {start + 1}–{start + len(passage)}"
+                candidates.append((matched, n, passage, locator))
+        # Spend the three excerpt slots on different terms where possible.
+        # Keep remaining candidates for an accurate matching-paragraph count.
+        ordered = []
+        covered = set()
+        for _ in range(min(3, len(candidates))):
+            best = max(
+                candidates, key=lambda item: (len(item[0] - covered), len(item[0]), -item[1])
+            )
+            candidates.remove(best)
+            covered.update(best[0])
+            ordered.append(best)
+        return [(len(keys), n, text, where) for keys, n, text, where in ordered + candidates]
 
 
 def trusted_host(value):
@@ -271,7 +312,9 @@ def read_pages(folder: Path, hosts: list[str], *, limit=5, terms=(), timeout=10)
     chosen = {trusted_host(h) for h in hosts}
     doc = load(folder)
     cfg = settings(**doc.audit["settings"])
-    keywords = unique([clean(t) for t in terms] or [x["text"] for x in doc.audit["terms"]])
+    keywords = unique(
+        [clean(t) for t in terms] or [x["text"] for x in doc.audit["terms"] + doc.audit["details"]]
+    )
     queue = {}
     done = {
         r["url"]
@@ -332,7 +375,7 @@ def read_pages(folder: Path, hosts: list[str], *, limit=5, terms=(), timeout=10)
             snippets = article.passages(keywords)
             record.update(
                 status="read" if snippets else "no_matching_text",
-                matched_paragraphs=len(snippets),
+                matched_paragraphs=len({snippet[1] for snippet in snippets}),
                 sha256=hashlib.sha256(data).hexdigest(),
                 fetched_at=utc(),
             )

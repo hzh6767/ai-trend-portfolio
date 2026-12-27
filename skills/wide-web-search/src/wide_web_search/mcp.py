@@ -50,6 +50,7 @@ def tools(allowed):
     args = {
         "topic": string(),
         "aliases": array(string(), 12),
+        "details": array(string(120), 12),
         "languages": array({"type": "string", "enum": list(LANGUAGES)}, 6),
         "mode": {"type": "string", "enum": ["quick", "deep"]},
         "sources": array({"type": "string", "enum": list(allowed)}, len(allowed)),
@@ -76,7 +77,13 @@ def tools(allowed):
         tool(
             "search_page",
             "Read or filter a previous result set in this session without new requests.",
-            {**run, "match": string(180), "limit": number(1, 20), "offset": number(0, 10000)},
+            {
+                **run,
+                "detail": string(120),
+                "match": string(180),
+                "limit": number(1, 20),
+                "offset": number(0, 10000),
+            },
             ["run_id"],
         ),
         tool(
@@ -140,7 +147,7 @@ class Session:
         limit = args.pop("limit", 10)
         if name in ("web_search", "search_plan"):
             mode = args.pop("mode", "quick")
-            args.setdefault("budget", 8 if mode == "quick" else 24)
+            args.setdefault("budget", 10 if mode == "quick" else 24)
             cfg = settings(
                 **args,
                 mode=mode,
@@ -175,6 +182,7 @@ class Session:
             return {
                 "run_id": run_id,
                 "source_stats": a["source_stats"],
+                "details": a["details"],
                 "gaps": a["gaps"],
                 "jobs": rows[start : start + 30],
                 "next_offset": start + 30 if start + 30 < len(rows) else None,

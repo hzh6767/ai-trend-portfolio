@@ -227,6 +227,24 @@ class Engine(unittest.TestCase):
         self.assertEqual(again.attempts, 0)
         self.assertTrue(again.rows[0]["cached"])
 
+    def test_followup_rate_limit_blocks_earlier_page_retries_on_resume(self):
+        cfg = settings("Moon", sources=["hn"], aliases=["Satellite"], pages=2, retries=0)
+
+        def upstream(spec, timeout):
+            query = parse_qs(urlsplit(spec.url).query)
+            if query["query"] == ["Moon"]:
+                raise FetchError("temporary")
+            if query["page"] == ["1"]:
+                raise FetchError("rate_limited", stop=True, delay=90)
+            return hn_page(spec, timeout)
+
+        original = search(cfg, fetcher=upstream, folder=self.path)
+        self.assertEqual(original.attempts, 3)
+        should_not_run = Mock(side_effect=AssertionError("service must still be cooling down"))
+        again = search(cfg, fetcher=should_not_run, folder=self.path, resume=True)
+        self.assertEqual(again.attempts, 0)
+        self.assertEqual(again.rows[0]["reason"], "source_stopped/rate_limited")
+
     def test_sequential_runs_respect_shared_service_backoff(self):
         clock = {}
         f = Mock(side_effect=FetchError("rate_limited", stop=True, delay=120))

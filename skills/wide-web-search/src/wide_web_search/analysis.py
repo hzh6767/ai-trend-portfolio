@@ -8,11 +8,15 @@ import re
 from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass
 from datetime import date
+from urllib.parse import urlsplit
 
 from .catalog import SOURCES
+from .details import content, phrase, trace
 from .engine import Run
 from .model import VERSION, Settings, short_id, term_key, unique
 from .urls import canonical, hostname
+
+LINK_TYPES = ("outbound_link", "website_candidate")
 
 
 @dataclass
@@ -67,7 +71,14 @@ def observations(run: Run) -> list[dict]:
                     "page": row["page"],
                     "task": row["key"],
                     "fetched_at": row["fetched_at"],
-                    "kind": "outbound_link" if item.get("via") else "search_result",
+                    "kind": (
+                        "website_candidate"
+                        if row.get("entity")
+                        else "outbound_link"
+                        if item.get("via")
+                        else "search_result"
+                    ),
+                    **({"entity": row["entity"]} if row.get("entity") else {}),
                 }
             )
     return hits
@@ -100,6 +111,11 @@ def relevance(hit: dict, terms: list[str]) -> float:
     return best
 
 
+def on_site(link: str, site: str) -> bool:
+    host = urlsplit(link).hostname or ""
+    return host == site or host.endswith("." + site)
+
+
 def rank(cfg: Settings, terms: list[str], hits: list[dict]) -> list[dict]:
     """Reciprocal rank fusion. Each source contributes at most once per URL."""
     groups = defaultdict(list)
@@ -121,7 +137,7 @@ def rank(cfg: Settings, terms: list[str], hits: list[dict]) -> list[dict]:
             records,
             key=lambda h: (
                 bool(h.get("quote")),
-                h["kind"] != "outbound_link",
+                h["kind"] not in LINK_TYPES,
                 h["time_match"] == "inside",
                 relevance(h, terms),
                 bool(h.get("snippet")),
@@ -143,12 +159,19 @@ def rank(cfg: Settings, terms: list[str], hits: list[dict]) -> list[dict]:
             "uncertain": 0.9,
             "outside": 0.34,
         }[times]
-        match = max(relevance(h, terms) for h in records)
+        direct = [h for h in records if h["kind"] not in LINK_TYPES]
+        match = max(relevance(h, terms) for h in direct or records)
         score = rrf * (0.40 + 0.60 * match) * weight
         if best["kind"] == "outbound_link":
             score *= 0.95
+        candidates = [h for h in records if h["kind"] == "website_candidate"]
+        if candidates:
+            # The website property is a useful navigational signal across languages.
+            # It does not imply a lexical match or independent verification.
+            position = min(h["entity"]["position"] for h in candidates)
+            score = max(score, rrf * weight * (0.98 / (1 + 0.08 * (position - 1))))
         host = hostname(link)
-        if any(host == site or host.endswith("." + site) for site in cfg.sites):
+        if any(on_site(link, site) for site in cfg.sites):
             score *= 2.0
         results.append(
             {
@@ -162,6 +185,7 @@ def rank(cfg: Settings, terms: list[str], hits: list[dict]) -> list[dict]:
                 "publisher": best.get("publisher", ""),
                 "via": best.get("via", ""),
                 "kind": best["kind"],
+                "website_for": unique(h["via"] for h in candidates),
                 "time_match": times,
                 "sources": sorted(best_ranks),
                 "categories": sorted({h["category"] for h in records}),
@@ -172,7 +196,7 @@ def rank(cfg: Settings, terms: list[str], hits: list[dict]) -> list[dict]:
                 "matched": bool(match),
                 "match_type": (
                     "link_only"
-                    if best["kind"] == "outbound_link"
+                    if best["kind"] in LINK_TYPES
                     else "title"
                     if match >= 0.92
                     else "excerpt"
@@ -235,6 +259,7 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
     rows = metadata["jobs"]
     terms = metadata["terms"]
     results = rank(cfg, [q["text"] for q in terms], hits)
+    details, detail_overflow = trace(cfg, terms, rows, hits, results)
     stats = _source_stats(cfg, rows, hits)
     hosts = Counter(r["host"] for r in results)
     categories = Counter(h["category"] for h in hits)
@@ -252,23 +277,54 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
     limits = [
         x["key"]
         for x in rows
-        if x.get("more") and (x["source"], x["text"], x["lang"], x["page"] + 1) not in done
+        if x.get("more")
+        and (x.get("entity") or (x["source"], x["text"], x["lang"], x["page"] + 1) not in done)
     ]
-    web_requests = {h["query"] for h in hits if h["category"] in ("web", "external")}
+    web_hits = [h for h in hits if h["category"] in ("web", "external")]
+    web_requests = {h["query"] for h in web_hits}
+    patterns = [phrase(q["text"]) for q in terms]
+    on_topic = {
+        h["query"] for h in web_hits if any(p.search(part) for part in content(h) for p in patterns)
+    }
     planned = unique(q["text"] for q in terms + metadata["followups"])
     unserved = [q for q in planned if q not in web_requests]
+    weak_web = [q for q in planned if q in web_requests and q not in on_topic]
     site_gaps = [
-        site
-        for site in cfg.sites
-        if not any(host == site or host.endswith("." + site) for host in hosts)
+        site for site in cfg.sites if not any(on_site(result["url"], site) for result in results)
     ]
     warnings = Counter(w for row in rows for w in row.get("warnings", []))
+    omitted = sum(x.get("omitted", 0) for x in rows)
     dropped = sum(x.get("dropped", 0) for x in rows)
     gaps = []
 
     def gap(code, detail):
         gaps.append({"code": code, "detail": detail})
 
+    missing = [x["text"] for x in details if not x["urls"]]
+    isolated = [x["text"] for x in details if x["urls"] and not x["with_topic"]]
+    if missing:
+        gap("details_missing", "No matching title, snippet or passage for " + ", ".join(missing))
+    if isolated:
+        gap(
+            "details_isolated",
+            "No literal topic or alias in the same observation as " + ", ".join(isolated),
+        )
+    ambiguous = [
+        d["text"]
+        for d in details
+        if d.get("review_urls") or (d.get("year_unspecified") and len(d["dates"]) > 1)
+    ]
+    if ambiguous:
+        gap(
+            "details_dates",
+            "The same month and day occurs with other or unspecified years. Review date context for "
+            + ", ".join(ambiguous),
+        )
+    if detail_overflow:
+        gap(
+            "detail_limit",
+            f"{detail_overflow} further phrases exceeded automatic extraction limits. Add explicit details.",
+        )
     if metadata.get("reads") and any(item["status"] != "read" for item in metadata["reads"]):
         gap(
             "read_incomplete",
@@ -306,12 +362,18 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
             "web_queries_pending",
             f"{len(unserved)} planned queries have no general web or imported hits.",
         )
+    if weak_web:
+        gap(
+            "web_queries_weak",
+            f"{len(weak_web)} web queries returned only indirect lexical matches. Check these results and try alternative wording.",
+        )
     if site_gaps:
         gap("site_missing", "No direct URL for: " + ", ".join(site_gaps))
     if dropped or warnings:
         gap(
             "source_warnings",
-            f"{dropped} unusable records. Source warnings: " + str(dict(warnings)),
+            f"{dropped} unusable records, {omitted} over built-in limits. Source warnings: "
+            + str(dict(warnings)),
         )
     if len(cfg.languages) > 1 and len({q["lang"] for q in terms}) < len(cfg.languages):
         gap(
@@ -331,6 +393,10 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
     counts = {
         "hits": len(hits),
         "urls": len(results),
+        "website_candidates": sum(bool(r["website_for"]) for r in results),
+        "details": len(details),
+        "details_missing": len(missing),
+        "details_isolated": len(isolated),
         "hosts": len(hosts),
         "merged": len(hits) - len(results),
         "same_headline": sum(bool(x["same_title_as"]) for x in results),
@@ -347,11 +413,15 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
         "unresolved": len(partial),
         "capped": len(limits),
         "dropped": dropped,
+        "omitted": omitted,
+        "extra_retained": sum(x.get("extra", 0) for x in rows),
         "imported": sum(h["category"] == "external" for h in hits),
     }
     audit = {
         **metadata,
         "counts": counts,
+        "details": details,
+        "detail_overflow": detail_overflow,
         "source_stats": stats,
         "category_hits": dict(categories),
         "hosts": dict(hosts.most_common()),
@@ -360,6 +430,7 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
         "warnings": dict(warnings),
         "gaps": gaps,
         "pending_web_queries": unserved,
+        "weak_web_queries": weak_web,
         "capped_jobs": limits,
         "unresolved_jobs": [x["key"] for x in partial],
         "boundary": "Counts describe this run. Total web recall is unknown. Search results, extracts and repeated URLs are leads, not proof.",

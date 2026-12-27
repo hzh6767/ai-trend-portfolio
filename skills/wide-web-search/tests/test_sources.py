@@ -104,6 +104,7 @@ JSON = {
 }
 RAW = {
     "duckduckgo": b'<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.org%2Fresult">A <b>Moon</b></a><a class="result__snippet">Our &amp; theirs</a>',
+    "bing-news": b'<rss xmlns:n="https://www.bing.com/news"><channel><item><title>Moon</title><link>https://www.bing.com/news/apiclick.aspx?ref=FexRss&amp;url=https%3A%2F%2Fexample.org%2Fresult</link><n:Source>Newsroom</n:Source></item></channel></rss>',
     "google-news": b"<rss><channel><item><title>Moon</title><link>https://example.org/result</link><source>Example</source><pubDate>Tue, 08 Oct 2024 12:00:00 GMT</pubDate></item></channel></rss>",
     "arxiv": b'<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Moon</title><id>http://arxiv.org/abs/1100.001</id><summary>Example</summary><author><name>Lee</name></author></entry></feed>',
 }

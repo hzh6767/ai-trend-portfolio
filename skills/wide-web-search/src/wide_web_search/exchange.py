@@ -52,7 +52,7 @@ def external_hit(row: dict, topic: str, number: int) -> dict:
         raise ValueError("a public HTTP(S) url and title are required")
     if not re.fullmatch(r"[A-Za-z0-9_.-]{1,48}", source):
         raise ValueError("source must be a short identifier")
-    query = text_field(row, "query", 360, topic) or topic
+    query = text_field(row, "query", 600, topic) or topic
     rank = row.get("rank", number)
     if type(rank) is not int or not 1 <= rank <= 1_000_000:
         raise ValueError("rank must be a positive integer")

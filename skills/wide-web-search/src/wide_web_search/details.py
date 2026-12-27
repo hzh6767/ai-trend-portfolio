@@ -1,0 +1,225 @@
+"""Trace specific details in retrieved text. A lexical occurrence is never verification."""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from collections import defaultdict
+from dataclasses import dataclass
+
+from .calendar_dates import Day, calendar_day, occurrences
+from .model import Settings, clean, language, term_key, unique
+
+# Explicit details always come first. Automatic discovery uses only the public topic.
+MARKED = re.compile(
+    r'"([^"]{1,120})"|“([^”]{1,120})”|「([^」]{1,120})」|《([^》]{1,120})》'
+    r"|(?<![a-zA-Z0-9])([A-Za-z]{1,12}[-_][0-9]{1,12}[a-zA-Z]?"
+    r"|[0-9]{4}[-/][0-9]{1,2}(?:[-/][0-9]{1,2})?"
+    r"|[0-9]{1,12}[.][0-9]{1,8}%?|[0-9]{2,12}%?)(?![a-zA-Z0-9])"
+)
+WESTERN = r"0-9a-z\u00c0-\u02af"
+
+
+@dataclass(frozen=True)
+class Target:
+    text: str
+    origin: str
+    query: str
+    lang: str
+
+
+def phrase(value: str) -> re.Pattern | Day:
+    """Match a phrase without accepting 'art' in 'article' or 2024 in 12024."""
+    key = term_key(value)
+    day = calendar_day(key)
+    if day:
+        return day
+    before = rf"(?<![{WESTERN}])" if re.match(rf"[{WESTERN}]", key) else ""
+    after = rf"(?![{WESTERN}])" if re.search(rf"[{WESTERN}]$", key) else ""
+    if key and key[0].isdigit():
+        before += r"(?<![0-9][.,])"
+    if key and key[-1].isdigit():
+        after += r"(?![.][0-9])"
+    literal = re.escape(key)
+    if re.fullmatch(r"[0-9]{4,12}\.[0-9]+", key):
+        integer, decimal = key.split(".")
+        chunks = re.findall(r"[0-9]{1,3}(?=(?:[0-9]{3})*$)", integer)
+        grouped = r"[, ]".join(chunks) + r"\." + decimal
+        literal = "(?:" + literal + "|" + grouped + ")"
+    return re.compile(before + literal + after)
+
+
+def marked(topic: str):
+    """Prefer a whole date or quoted phrase to any numbers inside it."""
+    value = unicodedata.normalize("NFKC", topic)
+    spans = [(m.start(), m.end(), m.group(), "date") for _, m in occurrences(value)]
+    for match in MARKED.finditer(value):
+        text = clean(next(part for part in match.groups() if part))
+        if match[5]:
+            if any(match.start() < end and match.end() > start for start, end, _, _ in spans):
+                continue
+            origin = "identifier"
+        else:
+            spans = [s for s in spans if s[0] < match.start() or s[1] > match.end()]
+            origin = "quoted"
+        spans.append((match.start(), match.end(), text, origin))
+    rest = value
+    for start, end, _, _ in sorted(spans, reverse=True):
+        rest = rest[:start] + " " + rest[end:]
+    core = clean(rest).strip(" ，、：:;；,.-–/()（）")
+    return core, [(text, origin) for _, _, text, origin in sorted(spans)]
+
+
+def related_subject(cfg: Settings, detail: str):
+    lang = cfg.languages[0]
+    # Switch scripts only if the user supplied a corresponding alias.
+    if re.search(r"[\u3040-\u30ff\u3400-\u9fff]", detail):
+        goal = language(detail)
+    elif lang in ("zh", "ja") and re.search("[a-zA-Z]", detail):
+        goal = "en"
+    else:
+        goal = lang
+    if goal in cfg.languages and goal != lang:
+        for text in cfg.aliases:
+            if language(text) == goal:
+                return text, goal
+    return cfg.topic, lang
+
+
+def targets(cfg: Settings) -> tuple[list[Target], int]:
+    """Make a small checklist. Keep the core subject in every follow-up query."""
+    values = {}
+    for detail in cfg.details:
+        key = term_key(detail)
+        subject, lang = related_subject(cfg, detail)
+        text = subject if phrase(detail).search(term_key(subject)) else f"{subject} {detail}"
+        values[key] = Target(detail, "user", text, lang)
+    if not cfg.expand:
+        return list(values.values()), 0
+    core, inferred_values = marked(cfg.topic)
+    skipped = 0
+    inferred = 0
+    for text, origin in inferred_values:
+        key = term_key(text)
+        if not key or key == term_key(cfg.topic) or key in values:
+            continue
+        if inferred >= 6:
+            skipped += 1
+            continue
+        query = f"{core} {text}" if core and len(core) >= 2 else cfg.topic
+        values[key] = Target(text, origin, query, cfg.languages[0])
+        inferred += 1
+    return list(values.values()), skipped
+
+
+def content(hit: dict) -> list[str]:
+    if hit.get("via"):
+        return []
+    # Query text, URLs and publisher / date fields are deliberately excluded.
+    return [
+        term_key(hit[field])
+        for field in ("title", "snippet", "quote")
+        if hit.get(field)
+        and not (field == "title" and hit["title"].startswith(("http://", "https://")))
+    ]
+
+
+def missing_queries(cfg: Settings, rows: list[dict]) -> set[str]:
+    """Prioritize details without a single text occurrence in the first pass."""
+    checklist, _ = targets(cfg)
+    if not checklist:
+        return set()
+    texts = [part for row in rows for hit in row.get("items", []) for part in content(hit)]
+    return {item.query for item in checklist if not any(map(phrase(item.text).search, texts))}
+
+
+def trace(
+    cfg: Settings, terms: list[dict], rows: list[dict], hits: list[dict], results: list[dict]
+):
+    checklist, skipped = targets(cfg)
+    if not checklist:
+        return [], skipped
+    for result in results:
+        result["detail_matches"] = []
+    labels = [q["text"] for q in terms]
+    core = marked(cfg.topic)[0]
+    if cfg.expand and len(core) >= 2:
+        labels.append(core)
+    subjects = [phrase(q) for q in unique(labels)]
+    observations = []
+    for h in hits:
+        parts = content(h)
+        if not parts:
+            continue
+        has_subject = any(pattern.search(field) for pattern in subjects for field in parts)
+        observations.append((h, parts, has_subject))
+    details = []
+    for target in checklist:
+        pattern = phrase(target.text)
+        dates = defaultdict(set)
+        review = defaultdict(set)
+        mentions = defaultdict(set)
+        ids, quoted, context, sources = set(), set(), set(), set()
+        for hit, parts, has_subject in observations:
+            value = hit["result_id"]
+            if isinstance(pattern, Day):
+                matched = False
+                for part in parts:
+                    for found, _ in occurrences(part):
+                        relation = pattern.relation(found)
+                        if relation:
+                            dates[found.label].add(value)
+                            mentions[value].add(found.label)
+                            if relation == "match":
+                                matched = True
+                            else:
+                                review[value].add(found.label)
+                if not matched:
+                    continue
+            elif not any(map(pattern.search, parts)):
+                continue
+            ids.add(value)
+            sources.add(hit["source"])
+            if has_subject:
+                context.add(value)
+            if hit.get("quote") and pattern.search(term_key(hit["quote"])):
+                quoted.add(value)
+        sample, hosts = [], set()
+        for result in results:
+            if result["id"] in mentions:
+                result.setdefault("detail_dates", {})[target.text] = sorted(mentions[result["id"]])
+            if result["id"] in review:
+                result.setdefault("date_review", {})[target.text] = sorted(review[result["id"]])
+            if result["id"] in ids:
+                result["detail_matches"].append(target.text)
+                hosts.add(result["host"])
+                if len(sample) < 5:
+                    sample.append(result["id"])
+        jobs = [j for j in rows if j.get("text") == target.query and not j.get("entity")]
+        details.append(
+            {
+                "text": target.text,
+                "origin": target.origin,
+                "query": target.query,
+                "lang": target.lang,
+                **(
+                    {
+                        "dates": dict(sorted((key, len(group)) for key, group in dates.items())),
+                        "review_urls": len(review),
+                        "additional_urls": len(set(review) - ids),
+                        "year_unspecified": pattern.year is None,
+                    }
+                    if isinstance(pattern, Day)
+                    else {}
+                ),
+                "urls": len(ids),
+                "hosts": len(hosts),
+                "with_topic": len(context),
+                "quoted_urls": len(quoted),
+                "sources": sorted(sources),
+                "sample_ids": sample,
+                "completed_tasks": sum(j["status"] in ("ok", "empty") for j in jobs),
+                "planned_tasks": len(jobs),
+            }
+        )
+    return details, skipped

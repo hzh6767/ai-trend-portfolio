@@ -3,12 +3,21 @@
 from __future__ import annotations
 
 from .analysis import Research
+from .model import term_key
 
 
-def page(doc: Research, limit=10, offset=0, match="") -> dict:
+def page(doc: Research, limit=10, offset=0, match="", detail="") -> dict:
     needle = match.strip().casefold()
+    selected = term_key(detail)
+    if selected and not any(term_key(d["text"]) == selected for d in doc.audit["details"]):
+        raise ValueError("detail is not in the checklist for this run")
 
     def matches(row):
+        if selected and not any(
+            term_key(v) == selected
+            for v in [*row.get("detail_matches", []), *row.get("date_review", {})]
+        ):
+            return False
         if not needle:
             return True
         for index in row["hits"]:
@@ -22,6 +31,7 @@ def page(doc: Research, limit=10, offset=0, match="") -> dict:
                     "snippet",
                     "publisher",
                     "source",
+                    "via",
                     "quote",
                     "locator",
                 )
@@ -43,12 +53,18 @@ def page(doc: Research, limit=10, offset=0, match="") -> dict:
         "match_type",
         "kind",
         "via",
+        "website_for",
         "same_title_as",
     )
     page_rows = []
     for row in rows[offset : offset + limit]:
         item = {key: row[key] for key in fields}
         item["observations"] = len(row["hits"])
+        if row.get("detail_matches"):
+            item["detail_matches"] = row["detail_matches"]
+        for key in ("detail_dates", "date_review"):
+            if row.get(key):
+                item[key] = row[key]
         page_rows.append(item)
     return {
         "total": len(rows),
@@ -65,9 +81,11 @@ def summary(doc: Research, limit=10) -> dict:
         "finished": a["finished"],
         "counts": a["counts"],
         "terms": a["terms"],
+        "details": a["details"],
         "attempts": a["attempts"],
         "gaps": a["gaps"],
         "pending_web_queries": a["pending_web_queries"],
+        "weak_web_queries": a["weak_web_queries"],
         "reads": a.get("reads", []),
         "read_scope": a.get("read_scope", {}),
         "boundary": a["boundary"],

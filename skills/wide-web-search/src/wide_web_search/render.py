@@ -30,7 +30,7 @@ def markdown(doc: Research) -> str:
     lines = [
         "# " + escape(a["settings"]["topic"]),
         "",
-        f"Wide Web Search · {a['finished']}",
+        ("虚构演示 · " if a.get("demo") else "") + f"Wide Web Search · {a['finished']}",
         "",
         f"**{c['hits']}** 条记录 · **{c['urls']}** 个网址 · **{c['hosts']}** 个主机名 · **{c['unresolved']}** 个未完成任务",
         "",
@@ -54,10 +54,32 @@ def markdown(doc: Research) -> str:
         lines.append(
             f"| {escape(source)} | {s['ok']} | {s['empty']} | {s['errors']} | {s['skipped']} | {s['urls']} |"
         )
+    if a.get("details"):
+        lines += [
+            "",
+            "## 细节核对",
+            "",
+            "按不同网址统计标题、摘要或摘录中的原词。共同出现指同一条记录也提到主题或别名。需要打开原文确认事实。",
+            "",
+            "| 细节 | 提及网址 | 共同出现 | 摘录命中 | 样例编号 |",
+            "| --- | ---: | ---: | ---: | --- |",
+        ]
+        for row in a["details"]:
+            sample = ", ".join(row["sample_ids"]) or "—"
+            lines.append(
+                f"| {escape(row['text'])} | {row['urls']} | {row['with_topic']} | {row['quoted_urls']} | {sample} |"
+            )
+        for row in a["details"]:
+            if row.get("dates"):
+                values = ", ".join(f"{k} × {v}" for k, v in row["dates"].items())
+                lines += ["", f"文中日期 · {escape(row['text'])} · {values}。???? 表示未写明年份。"]
     lines += ["", "## 网页检索待补充", ""]
     lines += ["- " + escape(q) for q in a["pending_web_queries"]] or [
         "- 已有网页线索，仍需核实原文。"
     ]
+    if a["weak_web_queries"]:
+        lines += ["", "## 网页线索仅有弱匹配", ""]
+        lines += ["- " + escape(q) for q in a["weak_web_queries"]]
     lines += [
         "",
         "## 检索结果",
@@ -76,10 +98,14 @@ def markdown(doc: Research) -> str:
         if x["time_match"] != "any":
             info.append(x["time_match"])
         lines.append(escape(" · ".join(info)))
-        if x.get("via"):
+        if x.get("website_for"):
+            links = [f"[{ref.rsplit('/', 1)[-1]}](<{md_url(ref)}>)" for ref in x["website_for"]]
+            lines += ["", "Wikidata 候选官网 · " + "、".join(links) + "。请核对对应实体和时效。"]
+        if x.get("via") and x["kind"] != "website_candidate":
             lines += ["", f"外部链接来自[此条目](<{md_url(x['via'])}>)，未核实目标内容。"]
         if x["snippet"] and x["kind"] != "page_excerpt":
-            lines += ["", "> " + escape(x["snippet"])]
+            prefix = "条目说明 · " if x["kind"] == "website_candidate" else ""
+            lines += ["", "> " + prefix + escape(x["snippet"])]
         for index in x["hits"]:
             hit = doc.hits[index - 1]
             if hit.get("quote"):
@@ -122,5 +148,6 @@ def export(doc: Research, folder: Path):
     queries = unique([*a["pending_web_queries"], *(q["text"] for q in a["terms"] + a["followups"])])
     write(folder / "queries.txt", "\n".join(queries) + "\n")
     write(folder / "pending.txt", "".join(q + "\n" for q in a["pending_web_queries"]))
+    write(folder / "weak.txt", "".join(q + "\n" for q in a["weak_web_queries"]))
     write(folder / "report.md", markdown(doc))
     write(folder / "report.html", web_report(doc))

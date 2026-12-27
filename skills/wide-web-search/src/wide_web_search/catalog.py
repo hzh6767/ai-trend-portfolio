@@ -17,13 +17,21 @@ SOURCES = {
         "Wikipedia outbound links",
         "references",
         1,
-        False,
         note="Unverified leads from the top matching encyclopedia page.",
     ),
     "wikipedia": Source("Wikipedia", "reference", 1),
-    "wikidata": Source("Wikidata", "reference", 1, False, note="Labels and entity aliases."),
+    "wikidata": Source(
+        "Wikidata", "reference", 1, note="Aliases and candidate websites from Wikidata P856."
+    ),
     "wikinews": Source(
         "Wikinews", "news", 1, note="Community news archive. Coverage varies by language."
+    ),
+    "bing-news": Source(
+        "Bing News RSS",
+        "news",
+        4,
+        False,
+        note="Publisher links from public RSS. Availability varies by region.",
     ),
     "google-news": Source(
         "Google News RSS", "news", 3, False, note="Publisher links may be wrapped by Google."
@@ -52,11 +60,11 @@ SOURCES = {
         note="Trusted HTTPS instance with JSON enabled.",
     ),
 }
-QUICK = ("duckduckgo", "wikipedia", "wikinews", "crossref", "hn", "wiby", "wiki-links")
-DEEP = QUICK + ("wikidata", "google-news", "arxiv", "archive", "github", "datacite", "openlibrary")
+QUICK = ("duckduckgo", "wikipedia", "wikinews", "crossref", "hn", "wiby", "wiki-links", "wikidata")
+DEEP = QUICK + ("bing-news", "google-news", "arxiv", "archive", "github", "datacite", "openlibrary")
 PUBLIC = tuple(key for key, source in SOURCES.items() if not source.setting)
 DEFAULTS = {
-    "quick": (QUICK, 1, 8, 30),
+    "quick": (QUICK, 1, 10, 30),
     "deep": (DEEP, 2, 42, 90),
     "exhaustive": (PUBLIC, 3, 110, 210),
 }
@@ -94,6 +102,7 @@ def settings(
     mode="deep",
     sources=None,
     aliases=(),
+    details=(),
     languages=None,
     sites=(),
     pages=None,
@@ -124,6 +133,7 @@ def settings(
         (sources, "sources"),
         (languages, "languages"),
         (aliases, "aliases"),
+        (details, "details"),
         (sites, "sites"),
     ):
         if not isinstance(values, (list, tuple)) or not all(isinstance(x, str) for x in values):
@@ -134,6 +144,8 @@ def settings(
         raise ValueError("select one or more of " + ", ".join(LANGUAGES))
     if len(aliases) > 12 or any(not clean(x) or len(x) > 240 for x in aliases):
         raise ValueError("provide up to 12 nonempty aliases of at most 240 characters each")
+    if len(details) > 12 or any(not clean(x) or len(x) > 120 for x in details):
+        raise ValueError("provide up to 12 nonempty details of at most 120 characters each")
     if len(sites) > 12 or any(not domain(x) or ":" in x for x in sites):
         raise ValueError("provide up to 12 bare site names, such as nasa.gov")
     if not isinstance(expand, bool):
@@ -166,6 +178,10 @@ def settings(
         if term_key(term) not in seen:
             terms.append(term)
             seen.add(term_key(term))
+    targets = {}
+    for value in details:
+        target = clean(value)
+        targets.setdefault(term_key(target), target)
     return Settings(
         topic,
         tuple(names),
@@ -183,4 +199,5 @@ def settings(
         since,
         until,
         expand,
+        tuple(targets.values()),
     )

@@ -12,7 +12,9 @@ from .transport import FetchError
 
 def demo():
     cfg = settings(
-        "海风观测站 · 离线演示",
+        "海风观测站",
+        details=["采样点", "2025-07-03", "风速", "更正"],
+        budget=4,
         mode="quick",
         sources=["duckduckgo", "hn", "wikipedia", "google-news"],
         retries=0,
@@ -22,9 +24,9 @@ def demo():
         if spec.url.startswith("https://html.duckduckgo.com/"):
             return """
             <a class="result__a" href="https://example.org/wind?utm_source=demo">海风观测站年度记录</a>
-            <a class="result__snippet">演示摘要，记录采样点变化。</a>
+            <a class="result__snippet">演示摘要，记录 2025年7月3日的采样点变化。</a>
             <a class="result__a" href="https://example.net/review">海风观测站年度记录</a>
-            <a class="result__snippet">同标题的独立网址，保留作为另一条线索。</a>
+            <a class="result__snippet">演示摘要，原文提到 7月3日的风速，未说明年份。</a>
             """.encode()
         if spec.url.startswith("https://hn.algolia.com/"):
             return json.dumps(

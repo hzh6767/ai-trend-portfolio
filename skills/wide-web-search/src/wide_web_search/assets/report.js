@@ -6,6 +6,16 @@
   const words = {
     boundary:["数字只描述本轮检索。摘要、外部链接和重复出现的报道都需要核对原文，无法据此推算全网召回率。",
       "Counts describe this run. Verify excerpts, outgoing links and syndicated stories at the original source. Total web recall is unknown."],
+    checklist:["细节核对","Detail checklist"],
+    checkHelp:["点击一项查看标题、摘要或摘录含该词的网址。共同出现指同一条记录也提到了主题或别名。命中不代表说法成立。","Select a detail to see URLs where it appears in a title, snippet or passage. The topic count requires a topic or alias in the same observation. A match does not establish a claim."],
+    yearUnknown:["年份不明","year unknown"],weakQueries:["网页仅有弱匹配","Only indirect web matches"],
+    web_queries_weak:[(a.weak_web_queries?.length||0)+" 个网页查询只有间接匹配，建议换词复查。"],
+    withTopic:["共同出现","with topic"],quoted:["摘录命中","in passages"],missing:["尚未命中","No text matches"],
+    details_dates:["有相同月日对应不同年份，或没有注明年份。请检查每条记录的日期。"],
+    relatedYear:["需复核年份","Review year"],dateForms:["文中日期","Dates found"],
+    details_missing:[c.details_missing+" 项细节尚未在标题、摘要或摘录中出现。"],
+    details_isolated:[c.details_isolated+" 项细节未与主题或别名出现在同一条记录。"],
+    detail_limit:["自动提取已达上限，可把剩余重点显式加入检索。"],
     queries:["待补搜的网页查询","Queries without general web hits"],
     sources:["按来源筛选","Filter by source"],
     guide:["右侧为不同网址数。! 表示仍有错误或未完成的请求。","Numbers count distinct URLs. ! indicates errors or unfinished requests."],
@@ -16,6 +26,7 @@
     gaps:["项需核对 · 查看已知缺口与待搜词","issues to review · Gaps and follow-up queries"],
     none:["暂无此项记录","No matching items"],all:["全部来源","All sources"],
     any:["全部状态","Any status"],multiple:["多来源命中","Multiple sources"],duplicate:["同标题线索","Repeated titles"],
+    websites:["候选官网","Website candidates"],websiteNote:["Wikidata 所列官网，需核对实体和时效","Website listed by Wikidata. Check identity and date."],
     linked:["外部链接","Outbound links"],excerpt:["带摘录","With excerpts"],weak:["无直接词匹配","No lexical match"],
     partial:["部分匹配","Partial match"],link_only:["仅链接","Link only"],read_incomplete:["部分页面未能读取或没有可用正文。"],unread_pages:["指定站点仍有可读的候选页面，可继续读取。"],
     inside:["日期在范围内","Within dates"],outside:["日期在范围外","Outside dates"],
@@ -41,7 +52,7 @@
     date_review:["含有日期不明、不精确、冲突或在指定时间以外的线索，已全部保留。"],
     no_hits:["本轮没有可用结果，仍需补搜。"],
   };
-  let en = 0, tab = "results", source = "", facet = "", page = 1;
+  let en = 0, tab = "results", source = "", facet = "", detail = "", page = 1;
   const limit = 15;
   const t = key => words[key]?.[en] ?? key;
   const node = (tag, text, cls) => {
@@ -58,13 +69,14 @@
     el.target = "_blank"; el.rel = "noopener noreferrer nofollow";
     return el;
   };
+  const printedDate = value => value.startsWith("????-") ? value.slice(5)+" ("+t("yearUnknown")+")" : value;
   const day = item => item.published ? t(item.date_kind) + " " + item.published : "";
   function headline() {
     document.documentElement.lang = en ? "en" : "zh-CN";
     document.title = cfg.topic + " · Wide Web Search";
     $("lang").textContent = en ? "中文" : "English";
     for (const el of document.querySelectorAll("[data-t]")) el.textContent = t(el.dataset.t);
-    $("stamp").textContent = [cfg.mode, a.finished, cfg.languages.join(" / "),
+    $("stamp").textContent = [a.demo ? (en?"Fictional demo":"虚构演示") : "",cfg.mode, a.finished, cfg.languages.join(" / "),
       cfg.since || cfg.until ? t("window")+" "+(cfg.since || "…")+" — "+(cfg.until || "…") : ""].filter(Boolean).join("  ·  ");
     $("topic").textContent = cfg.topic;
     $("metrics").replaceChildren();
@@ -84,6 +96,10 @@
     $("unserved").replaceChildren();
     for (const q of a.pending_web_queries) $("unserved").append(node("code",q));
     if (!a.pending_web_queries.length) $("unserved").append(node("p",t("blind")));
+    if (a.weak_web_queries?.length) {
+      $("unserved").append(node("h2",t("weakQueries")));
+      for (const q of a.weak_web_queries) $("unserved").append(node("code",q));
+    }
     if (a.reads?.length) {
       $("unserved").append(node("h2",en ? "Page readings" : "原文读取记录"));
       for (const r of a.reads) $("unserved").append(node("code",[r.status,r.reason,r.url].filter(Boolean).join(" · ")));
@@ -91,6 +107,31 @@
     $("filter").placeholder = t("filter");
     $("filter").setAttribute("aria-label",t("filter"));
     $("facet").setAttribute("aria-label",t("any"));
+  }
+  function checklist() {
+    const list=$("detailList"), rows=a.details||[];
+    $("checklist").hidden=!rows.length;
+    list.replaceChildren();
+    for (const row of rows) {
+      const b=node("button");
+      b.type="button";
+      if (!row.urls) b.className="missing";
+      b.setAttribute("aria-pressed",String(detail===row.text));
+      const bar=node("div",undefined,"bar");
+      bar.dataset.level=row.quoted_urls ? "quote" : row.urls ? "mention" : "none";
+      const info=row.urls ? [row.urls+" "+t("urls"),row.with_topic+" "+t("withTopic"),row.quoted_urls+" "+t("quoted")].join(" · ") : t("missing");
+      b.append(bar,node("strong",row.text),node("span",info));
+      if (row.dates && Object.keys(row.dates).length) b.append(node("span",Object.entries(row.dates).map(([k,n])=>printedDate(k)+" × "+n).join(" · ")));
+      if (row.review_urls) b.append(node("span",t("relatedYear")+" · "+row.review_urls,"warn"));
+      b.addEventListener("click",()=>{
+        detail=detail===row.text ? "" : row.text;
+        tab="results";page=1;source="";facet="";$("filter").value="";
+        draw();
+        $("collection").scrollIntoView();
+        $("detailList").querySelectorAll("button")[rows.indexOf(row)].focus({preventScroll:true});
+      });
+      list.append(b);
+    }
   }
   function sources() {
     const area=$("sourceList");
@@ -118,7 +159,7 @@
   function tabs() {
     for (const key of ["results","jobs"]) $(key).setAttribute("aria-pressed",String(tab===key));
     const options=tab==="jobs" ? ["unresolvedOnly","error","empty","skipped","ok","cached","limited"] :
-      ["multiple","duplicate","linked","excerpt","weak","partial",...(cfg.since||cfg.until ? ["inside","outside","uncertain","unknown","conflict"] : [])];
+      ["multiple","duplicate","linked","websites","excerpt","weak","partial",...(cfg.since||cfg.until ? ["inside","outside","uncertain","unknown","conflict"] : [])];
     $("facet").replaceChildren();
     for (const key of ["",...options]) {
       const option=node("option",t(key || "any"));
@@ -130,15 +171,21 @@
     const el=node("article"), meta=node("div",undefined,"meta");
     meta.append(node("span","#"+x.position,"position"),node("span",x.host),node("span",day(x)));
     if (["weak","partial","link_only"].includes(x.match_type)) meta.append(node("span",t(x.match_type),"tag skipped"));
+    if (x.website_for?.length) meta.append(node("span",t("websiteNote"),"tag"));
     if (x.time_match!=="any") meta.append(node("span",t(x.time_match),"tag"));
     if (x.same_title_as) meta.append(node("span",t("mirror")+" "+x.same_title_as,"tag"));
     const h=node("h3"); h.append(link(x.url,x.title)); el.append(meta,h);
-    if (x.snippet) el.append(node("p",x.snippet));
+    if (x.snippet) el.append(node("p",(x.kind==="website_candidate" ? (en ? "Entity description · " : "条目说明 · ") : "")+x.snippet));
     if (x.via) {
       const via=node("p",t("via")+" "); via.append(link(x.via,x.via));el.append(via);
     }
+    for (const [target,found] of Object.entries(x.detail_dates||{})) {
+      const needsReview=x.date_review?.[target]?.length;
+      el.append(node("p",[target,t(needsReview?"relatedYear":"dateForms"),found.map(printedDate).join(", ")].join(" · "),needsReview?"warn":"meta"));
+    }
     const tags=node("div",undefined,"meta");
     for (const name of x.sources) tags.append(node("span",name,"tag"));
+    for (const key of x.detail_matches||[]) tags.append(node("span",key,"tag ok"));
     tags.append(node("span",x.id,"mono")); el.append(tags);
     const details=node("details");
     details.append(node("summary",t("from")+" ("+x.hits.length+")"));
@@ -162,6 +209,7 @@
     if (a.capped_jobs.includes(x.key)) meta.append(node("span",t("limited"),"tag"));
     const info=[t("page")+" "+x.page,x.count+" "+t("retrieved"),t("request")+" "+x.attempts,x.lang,x.angle,x.fetched_at];
     el.append(meta,node("h3",x.text),node("p",info.filter(Boolean).join(" · "),"meta"));
+    if (x.entity) el.append(link(x.origin,x.entity.qid+" · "+x.entity.label));
     const reason=[x.reason,...(x.warnings || [])].filter(Boolean).join(" · ");
     if (reason) el.append(node("p",reason,"mono warn"));
     return el;
@@ -173,19 +221,21 @@
       if (facet==="cached" && !x.cached) return false;
       if (facet==="limited" && !a.capped_jobs.includes(x.key)) return false;
       if (["error","empty","skipped","ok"].includes(facet) && x.status!==facet) return false;
-      return !query || [x.text,x.source,x.reason,x.lang,x.angle].join(" ").toLowerCase().includes(query);
+      return !query || [x.text,x.source,x.reason,x.lang,x.angle,x.entity?.qid,x.entity?.label].join(" ").toLowerCase().includes(query);
     }
     if (source && !x.sources.includes(source)) return false;
+    if (detail && !x.detail_matches?.includes(detail) && !Object.hasOwn(x.date_review||{},detail)) return false;
     if (["weak","partial"].includes(facet) && x.match_type!==facet) return false;
     if (facet==="multiple" && x.sources.filter(s=>s!=="page").length<2) return false;
     if (facet==="duplicate" && !x.same_title_as) return false;
+    if (facet==="websites" && !x.website_for?.length) return false;
     if (facet==="linked" && !x.hits.some(id=>hits[id-1].via)) return false;
     if (facet==="excerpt" && !x.hits.some(id=>hits[id-1].quote)) return false;
     if (["inside","outside","uncertain","unknown","conflict"].includes(facet) && x.time_match!==facet) return false;
     if (!query || [x.url,x.id,x.sources.join(" ")].join(" ").toLowerCase().includes(query)) return true;
     return x.hits.some(id=>{
       const h=hits[id-1];
-      return [h.title,h.snippet,h.publisher,h.query,h.quote,h.locator,h.url].join(" ").toLowerCase().includes(query);
+      return [h.title,h.snippet,h.publisher,h.query,h.quote,h.locator,h.url,h.via].join(" ").toLowerCase().includes(query);
     });
   }
   function show() {
@@ -196,18 +246,18 @@
     page=Math.max(1,Math.min(pages,page));
     $("page").textContent=page+" / "+pages;
     $("prev").disabled=page===1; $("next").disabled=page===pages;
-    $("current").textContent=[source||t("all"),visible.length+" / "+rows.length,t(tab==="jobs"?"plan":"urls")].join(" · ");
+    $("current").textContent=[source||t("all"),detail,visible.length+" / "+rows.length,t(tab==="jobs"?"plan":"urls")].filter(Boolean).join(" · ");
     $("cards").replaceChildren();
     for (const x of visible.slice((page-1)*limit,page*limit)) $("cards").append(tab==="jobs"?jobCard(x):resultCard(x));
     if (!visible.length) $("cards").append(node("p",t("none")));
   }
-  function draw(){ headline();sources();tabs();show(); }
+  function draw(){ headline();checklist();sources();tabs();show(); }
   $("sourcePanel").open=!matchMedia("(max-width:850px)").matches;
   $("lang").onclick=()=>{en=1-en;draw();};
   $("filter").oninput=()=>{page=1;show();};
   $("facet").onchange=()=>{page=1;facet=$("facet").value;show();};
-  $("reset").onclick=()=>{page=1;source="";facet="";$("filter").value="";draw();};
-  for (const key of ["results","jobs"]) $(key).onclick=()=>{tab=key;page=1;facet="";tabs();show();};
+  $("reset").onclick=()=>{page=1;source="";facet="";detail="";$("filter").value="";draw();};
+  for (const key of ["results","jobs"]) $(key).onclick=()=>{tab=key;page=1;facet="";detail="";checklist();tabs();show();};
   for (const key of ["prev","next"]) $(key).onclick=()=>{page+=key==="next"?1:-1;show();$("collection").scrollIntoView();};
   draw();
 })();
