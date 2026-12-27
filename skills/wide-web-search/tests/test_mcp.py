@@ -33,7 +33,10 @@ class MCP(unittest.TestCase):
         )
         self.assertEqual(self.session.request(message("ping"))["result"], {})
         info = self.session.request(message("tools/list"))["result"]["tools"]
-        self.assertEqual(len(info), 5)
+        self.assertEqual(len(info), 6)
+        self.assertIn("search_mentions", {item["name"] for item in info})
+        local = next(item for item in info if item["name"] == "search_mentions")
+        self.assertFalse(local["annotations"]["openWorldHint"])
         self.assertTrue(all(item["annotations"]["readOnlyHint"] for item in info))
 
     def test_validation_and_unknown_methods(self):

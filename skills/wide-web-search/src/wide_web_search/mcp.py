@@ -11,6 +11,7 @@ from . import __version__
 from .analysis import analyze
 from .catalog import PUBLIC, SOURCES, configured, settings
 from .engine import search
+from .mentions import SCOPES, mentions
 from .model import LANGUAGES
 from .planner import preview
 from .storage import encoded
@@ -85,6 +86,20 @@ def tools(allowed):
                 "offset": number(0, 10000),
             },
             ["run_id"],
+        ),
+        tool(
+            "search_mentions",
+            "Find any phrase or date in saved text and quotes. Optional co-terms must occur in the same observation. No network access.",
+            {
+                **run,
+                "term": string(120),
+                "also": array(string(120), 6),
+                "scope": {"type": "string", "enum": list(SCOPES)},
+                "dates": {"type": "string", "enum": ["all", "exact"]},
+                "limit": number(1, 20),
+                "offset": number(0, 20000),
+            },
+            ["run_id", "term"],
         ),
         tool(
             "search_evidence",
@@ -172,6 +187,8 @@ class Session:
                 "run unavailable. Only the three most recent runs in this process are kept"
             )
         doc = self.runs[run_id]
+        if name == "search_mentions":
+            return {"run_id": run_id, **mentions(doc, limit=limit, **args)}
         if name == "search_page":
             return {"run_id": run_id, **page(doc, limit, **args)}
         if name == "search_audit":

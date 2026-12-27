@@ -13,6 +13,7 @@ from .catalog import settings, source_list
 from .demo import demo
 from .engine import search
 from .exchange import compare, load, merge
+from .mentions import SCOPES, mentions
 from .model import MODES
 from .planner import preview
 from .render import export
@@ -57,6 +58,7 @@ def parser():
         ("read", "Read public HTML on explicitly trusted result hosts and save short excerpts"),
         ("merge", "Add native-search results or excerpts from JSONL offline"),
         ("inspect", "Filter saved results or inspect the complete provenance for one ID offline"),
+        ("mentions", "Find a detail in saved observations, including new words or dates"),
         ("diff", "Compare two runs offline"),
         ("demo", "Generate a small synthetic offline report"),
         ("mcp", "Serve read-only MCP tools over stdio"),
@@ -153,6 +155,14 @@ def parser():
                 type=Path,
                 help="JSON Lines files with url, title and optional metadata",
             )
+        if operation == "mentions":
+            cmd.add_argument("run", type=Path)
+            cmd.add_argument("term", help="A name, value, phrase or calendar date")
+            cmd.add_argument("--also", action="append", default=[], help="Require another term in the same observation")
+            cmd.add_argument("--scope", choices=SCOPES, default="all")
+            cmd.add_argument("--dates", choices=("all", "exact"), default="all")
+            cmd.add_argument("--top", type=int, default=10)
+            cmd.add_argument("--offset", type=int, default=0)
         if operation == "inspect":
             cmd.add_argument("run", type=Path)
             cmd.add_argument(
@@ -248,6 +258,26 @@ def execute(args):
             )
             print("\n".join(plan["web_queries"]))
         return 0
+    if command == "mentions":
+        result = mentions(
+            load(args.run), args.term, also=args.also, scope=args.scope, dates=args.dates,
+            limit=args.top, offset=args.offset,
+        )
+        if args.json:
+            print(encoded(result))
+        else:
+            print(
+                f"{result['total']} observations · {result['matched_urls']} matching URLs · "
+                f"{result['review_urls']} URLs with dates to review"
+            )
+            for row in result["observations"]:
+                print(f"[{row['result_id']} / {row['hit_id']}] {row['source']} · {row['url']}")
+                for field in row["fields"]:
+                    location = " · " + field["locator"] if field.get("locator") else ""
+                    print(f"  {field['field']} · {field['status']}{location}\n  {field['text']}")
+            if result["next_offset"] is not None:
+                print(f"Continue with --offset {result['next_offset']}")
+        return 0
     if command == "inspect":
         if not 1 <= args.top <= 100 or args.offset < 0:
             raise UsageError("use a nonnegative offset and --top in 1..100")
@@ -267,6 +297,9 @@ def execute(args):
                 print(f"{result['total']} matching URLs")
                 for item in result["results"]:
                     print(f"[{item['id']}] {item['title']}\n  {item['url']}")
+                    if item.get("evidence"):
+                        e = item["evidence"]
+                        print(f"  {e['source']} · {e['field']} · {e['status']} · {e['text']}")
         return 0
     if command == "diff":
         compared = compare(load(args.old), load(args.new))

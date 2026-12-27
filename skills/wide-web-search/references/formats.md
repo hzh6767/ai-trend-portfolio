@@ -89,3 +89,13 @@ python scripts/search.py diff research/demo research/combined --json
 - `status` 为 `unchecked` 时没有完成的查询，`empty` 表示完成过查询但未得到网址，`results` 表示有候选网址。同一网址可来自不同名称，因此不可直接相加。
 
 `plan` 的 `opening_tasks` 指第一阶段计划考察的任务数。规划顺序优先轮换名称和来源，实际发送顺序还取决于可用的并发位置和服务冷却时间。检索额度属于本次执行，继续时可以调整。
+
+## 逐条查词
+
+`mentions RUN TERM` 的 `total` 是匹配记录条数。同一网址可有多条记录。`urls` 统计去重后的网址，`matched_urls` 为准确命中网址，`quoted_urls` 为有摘录命中的网址，`review_urls` 是包含年份待复核线索的网址。这些集合可能重叠。
+
+`observations[].fields` 返回命中字段名和原始文字。摘录还附带 `locator`。日期的 `dates` 会分别标记 `match`、`missing_year`、`other_year`。一个字段同时提到多个年份时，`--dates exact` 仍保留含目标日期的完整字段。查询词、发布时间元数据、网址和未打开的目录链接不参加正文匹配。
+
+- `--also` 可重复六次，所有词必须在同一条观察记录中出现。指定 `--scope` 后也只在该范围内检查附加词。
+- `inspect RUN --detail TERM --json` 仍按网址分页。返回的 `evidence` 指向命中该细节的具体记录，优先选准确日期，再优先选摘录。代表网址的默认摘要可能来自另一条记录。
+- `hits.jsonl` 中的 `detail_evidence` 是命中字段索引。重新载入报告会从文字重算索引。记录编号 `hit_id` 只在同一份报告中使用，跨报告请核对 `result_id` 和原始链接。

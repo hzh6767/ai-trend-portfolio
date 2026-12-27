@@ -77,6 +77,9 @@ article h3 a:hover{color:var(--sea);text-decoration:underline}
 article p{margin:6px 0;font-size:14px}
 article details{margin-top:10px;border-top:1px solid #e6eae8;padding-top:8px}
 article summary{color:var(--sea);font-weight:550;font-size:13px}
+.evidence{margin:14px 0 16px;background:var(--paper);border-left:3px solid var(--sea);padding:12px 15px;overflow-wrap:anywhere}
+.evidence p{margin:5px 0 8px;white-space:pre-wrap;tab-size:4}
+.evidence a{font-size:13px}
 .hit{margin:12px 0;border-left:2px solid var(--rule);padding-left:14px}
 .hit p,.hit a{font-size:13px}
 .hit a{word-break:break-all}

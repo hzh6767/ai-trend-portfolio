@@ -3,14 +3,28 @@
 from __future__ import annotations
 
 from .analysis import Research
+from .mentions import preview_evidence
 from .model import term_key
 
 
 def page(doc: Research, limit=10, offset=0, match="", detail="") -> dict:
-    needle = match.strip().casefold()
+    needle = term_key(match)
     selected = term_key(detail)
     if selected and not any(term_key(d["text"]) == selected for d in doc.audit["details"]):
         raise ValueError("detail is not in the checklist for this run")
+
+    def matching_hit(hit):
+        if selected and not any(
+            term_key(key) == selected for key in hit.get("detail_evidence", {})
+        ):
+            return False
+        return not needle or any(
+            needle in term_key(hit.get(key, ""))
+            for key in (
+                "query", "title", "url", "snippet", "publisher",
+                "source", "via", "quote", "locator",
+            )
+        )
 
     def matches(row):
         if selected and not any(
@@ -20,24 +34,7 @@ def page(doc: Research, limit=10, offset=0, match="", detail="") -> dict:
             return False
         if not needle:
             return True
-        for index in row["hits"]:
-            hit = doc.hits[index - 1]
-            if any(
-                needle in hit.get(k, "").casefold()
-                for k in (
-                    "query",
-                    "title",
-                    "url",
-                    "snippet",
-                    "publisher",
-                    "source",
-                    "via",
-                    "quote",
-                    "locator",
-                )
-            ):
-                return True
-        return False
+        return any(matching_hit(doc.hits[index - 1]) for index in row["hits"])
 
     rows = [row for row in doc.results if matches(row)]
     fields = (
@@ -65,6 +62,10 @@ def page(doc: Research, limit=10, offset=0, match="", detail="") -> dict:
         for key in ("detail_dates", "date_review"):
             if row.get(key):
                 item[key] = row[key]
+        if selected:
+            evidence = preview_evidence(doc, row, selected, matching_hit)
+            if evidence:
+                item["evidence"] = evidence
         page_rows.append(item)
     return {
         "total": len(rows),

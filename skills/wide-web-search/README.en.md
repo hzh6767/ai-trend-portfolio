@@ -66,6 +66,15 @@ The reader considers short headings, lists and table rows. Look at `unquoted_ter
 
 Pass an exact host from the raw URL. The reader checks publisher rules and limits requests to qualifying HTTPS HTML pages. It stores up to three short matching passages per page. Verify dates, claims and context against the original publication. See the [format guide](references/formats.md) for restrictions and examples.
 
+### Find a detail after the search
+
+~~~sh
+python scripts/search.py mentions research/demo "2025-07-03" --also "采样点" --json
+python scripts/search.py mentions research/demo "2025-07-03" --dates exact --top 5
+~~~
+
+This offline lookup works for terms outside the original checklist. Use `--scope` to limit it to a title, snippet or quote. All additional terms must occur in the same observation. Dates with an unknown or different year are labeled for review. Selected checklist details now include their matching field in `inspect` and in the HTML report, even when another summary was ranked first.
+
 ## Configure an agent
 
 Copy the complete skill directory into the host's skills directory, or start `python scripts/search.py mcp` from a compatible MCP client. [Setup and example configurations](references/integration.md) cover the standalone file, wheel and source tree.

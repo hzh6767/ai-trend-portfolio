@@ -190,17 +190,62 @@
     }
     $("facet").value=facet;
   }
-  function resultCard(x) {
+  const fold = text => String(text || "").normalize("NFKC").toLowerCase();
+
+  function selectedFields(hit) {
+    const map=hit.detail_evidence || {};
+    if (!detail || !Object.hasOwn(map,detail)) return [];
+    return facet==="excerpt" ? map[detail].filter(field=>field.field==="quote") : map[detail];
+  }
+
+  function accepts(hit,row,query) {
+    if (source && source!==hit.source) return false;
+    if (detail && !selectedFields(hit).length) return false;
+    if (facet==="linked" && !hit.via) return false;
+    if (facet==="websites" && hit.kind!=="website_candidate") return false;
+    if (facet==="excerpt" && !hit.quote) return false;
+    return !query || [row.id,row.url,hit.source,hit.title,hit.snippet,hit.publisher,
+      hit.query,hit.quote,hit.locator,hit.url,hit.via].some(value=>fold(value).includes(query));
+  }
+
+  function bestEvidence(entries) {
+    const candidates=[];
+    for (const hit of entries) {
+      for (const item of selectedFields(hit)) {
+        const quality=(item.status==="match" ? 0 : 3) + ["quote","snippet","title"].indexOf(item.field);
+        candidates.push({hit,item,quality});
+      }
+    }
+    return candidates.sort((a,b)=>a.quality-b.quality)[0];
+  }
+  function detailBlock(best) {
+    const {hit,item}=best;
+    const names={quote:en?"Passage":"摘录",snippet:en?"Snippet":"摘要",title:en?"Title":"标题"};
+    const box=node("div",undefined,"evidence");
+    const status=item.status==="match" ? (en?"Match":"命中") : t("relatedYear");
+    box.append(node("div",[status,names[item.field],hit.source,"#"+hit.id].join(" · "),"meta"));
+    box.append(node("p",hit[item.field]));
+    if (item.field==="quote" && hit.locator) box.append(node("div",hit.locator,"meta"));
+    box.append(link(hit.url,en?"Open this source":"打开这条记录的原始链接"));
+    return box;
+  }
+
+  function resultCard(x,query) {
     const el=node("article"), meta=node("div",undefined,"meta");
-    meta.append(node("span","#"+x.position,"position"),node("span",x.host),node("span",day(x)));
+    const entries=x.hits.map(id=>hits[id-1]).filter(hit=>accepts(hit,x,query));
+    const best=detail ? bestEvidence(entries) : null;
+    const filtered=source || query || ["websites","linked","excerpt"].includes(facet);
+    const lead=best?.hit || (filtered ? entries[0] : x);
+    meta.append(node("span","#"+x.position,"position"),node("span",x.host),node("span",day(lead)));
     if (["weak","partial","link_only"].includes(x.match_type)) meta.append(node("span",t(x.match_type),"tag skipped"));
     if (x.website_for?.length) meta.append(node("span",t("websiteNote"),"tag"));
     if (x.time_match!=="any") meta.append(node("span",t(x.time_match),"tag"));
     if (x.same_title_as) meta.append(node("span",t("mirror")+" "+x.same_title_as,"tag"));
-    const h=node("h3"); h.append(link(x.url,x.title)); el.append(meta,h);
-    if (x.snippet) el.append(node("p",(x.kind==="website_candidate" ? (en ? "Entity description · " : "条目说明 · ") : "")+x.snippet));
-    if (x.via) {
-      const via=node("p",t("via")+" "); via.append(link(x.via,x.via));el.append(via);
+    const h=node("h3"); h.append(link(lead.url,lead.title)); el.append(meta,h);
+    if (best) el.append(detailBlock(best));
+    else if (lead.snippet) el.append(node("p",(lead.kind==="website_candidate" ? (en ? "Entity description · " : "条目说明 · ") : "")+lead.snippet));
+    if (lead.via) {
+      const via=node("p",t("via")+" "); via.append(link(lead.via,lead.via));el.append(via);
     }
     for (const [target,found] of Object.entries(x.detail_dates||{})) {
       const needsReview=x.date_review?.[target]?.length;
@@ -215,6 +260,10 @@
     for (const index of x.hits) {
       const v=hits[index-1], hit=node("div",undefined,"hit");
       hit.append(node("div",[v.source,v.query,"#"+v.rank,v.publisher,day(v)].filter(Boolean).join(" · "),"meta"));
+      if (detail && selectedFields(v).length) {
+        const exact=selectedFields(v).some(item=>item.status==="match");
+        hit.append(node("span",detail+" · #"+v.id,exact?"tag ok":"tag skipped"));
+      }
       hit.append(node("p",v.title));
       if (v.snippet && v.snippet!==v.quote) hit.append(node("p",v.snippet));
       if (v.quote) hit.append(node("blockquote",v.quote),node("p",v.locator));
@@ -244,26 +293,19 @@
       if (facet==="cached" && !x.cached) return false;
       if (facet==="limited" && !a.capped_jobs.includes(x.key)) return false;
       if (["error","empty","skipped","ok"].includes(facet) && x.status!==facet) return false;
-      return !query || [x.text,x.source,x.reason,x.lang,x.angle,x.entity?.qid,x.entity?.label].join(" ").toLowerCase().includes(query);
+      return !query || [x.text,x.source,x.reason,x.lang,x.angle,x.entity?.qid,x.entity?.label].some(v=>fold(v).includes(query));
     }
     if (source && !x.sources.includes(source)) return false;
     if (detail && !x.detail_matches?.includes(detail) && !Object.hasOwn(x.date_review||{},detail)) return false;
     if (["weak","partial"].includes(facet) && x.match_type!==facet) return false;
     if (facet==="multiple" && x.sources.filter(s=>s!=="page").length<2) return false;
     if (facet==="duplicate" && !x.same_title_as) return false;
-    if (facet==="websites" && !x.website_for?.length) return false;
-    if (facet==="linked" && !x.hits.some(id=>hits[id-1].via)) return false;
-    if (facet==="excerpt" && !x.hits.some(id=>hits[id-1].quote)) return false;
     if (["inside","outside","uncertain","unknown","conflict"].includes(facet) && x.time_match!==facet) return false;
-    if (!query || [x.url,x.id,x.sources.join(" ")].join(" ").toLowerCase().includes(query)) return true;
-    return x.hits.some(id=>{
-      const h=hits[id-1];
-      return [h.title,h.snippet,h.publisher,h.query,h.quote,h.locator,h.url,h.via].join(" ").toLowerCase().includes(query);
-    });
+    return x.hits.some(id=>accepts(hits[id-1],x,query));
   }
   function show() {
     const rows=tab==="jobs" ? a.jobs : results;
-    const query=$("filter").value.trim().toLowerCase();
+    const query=fold($("filter").value.trim());
     const visible=rows.filter(x=>match(x,query));
     const pages=Math.max(1,Math.ceil(visible.length/limit));
     page=Math.max(1,Math.min(pages,page));
@@ -271,7 +313,7 @@
     $("prev").disabled=page===1; $("next").disabled=page===pages;
     $("current").textContent=[source||t("all"),detail,visible.length+" / "+rows.length,t(tab==="jobs"?"plan":"urls")].filter(Boolean).join(" · ");
     $("cards").replaceChildren();
-    for (const x of visible.slice((page-1)*limit,page*limit)) $("cards").append(tab==="jobs"?jobCard(x):resultCard(x));
+    for (const x of visible.slice((page-1)*limit,page*limit)) $("cards").append(tab==="jobs"?jobCard(x):resultCard(x,query));
     if (!visible.length) $("cards").append(node("p",t("none")));
   }
   function draw(){ headline();checklist();sources();tabs();show(); }

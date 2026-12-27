@@ -112,16 +112,43 @@ def targets(cfg: Settings) -> tuple[list[Target], int]:
     return list(values.values()), skipped
 
 
-def content(hit: dict) -> list[str]:
+def content_fields(hit: dict, scope="all") -> dict[str, str]:
+    """Normalized searchable text, excluding metadata and unopened directory links."""
     if hit.get("via"):
-        return []
-    # Query text, URLs and publisher / date fields are deliberately excluded.
-    return [
-        term_key(hit[field])
-        for field in ("title", "snippet", "quote")
-        if hit.get(field)
-        and not (field == "title" and hit["title"].startswith(("http://", "https://")))
-    ]
+        return {}
+    parts = {}
+    for field in ("quote", "snippet", "title"):
+        value = hit.get(field)
+        if not value or scope not in ("all", field):
+            continue
+        if field == "title" and value.lower().startswith(("http://", "https://")):
+            continue
+        if scope == "all" and field == "snippet" and value == hit.get("quote"):
+            continue
+        parts[field] = term_key(value)
+    return parts
+
+
+def content(hit: dict) -> list[str]:
+    return list(content_fields(hit).values())
+
+
+def locate(pattern, parts: dict[str, str]) -> list[dict]:
+    """Map a detail to the fields that contain it, retaining date ambiguities."""
+    found = []
+    for field, value in parts.items():
+        if isinstance(pattern, Day):
+            dates = {}
+            for day, _ in occurrences(value):
+                relation = pattern.relation(day)
+                if relation:
+                    dates[day.label] = relation
+            if dates:
+                status = "match" if "match" in dates.values() else "date_review"
+                found.append({"field": field, "status": status, "dates": dates})
+        elif pattern.search(value):
+            found.append({"field": field, "status": "match"})
+    return found
 
 
 def missing_queries(cfg: Settings, rows: list[dict]) -> set[str]:
@@ -136,6 +163,8 @@ def missing_queries(cfg: Settings, rows: list[dict]) -> set[str]:
 def trace(
     cfg: Settings, terms: list[dict], rows: list[dict], hits: list[dict], results: list[dict]
 ):
+    for hit in hits:
+        hit.pop("detail_evidence", None)
     checklist, skipped = targets(cfg)
     if not checklist:
         return [], skipped
@@ -148,10 +177,10 @@ def trace(
     subjects = [phrase(q) for q in unique(labels)]
     observations = []
     for h in hits:
-        parts = content(h)
+        parts = content_fields(h)
         if not parts:
             continue
-        has_subject = any(pattern.search(field) for pattern in subjects for field in parts)
+        has_subject = any(pattern.search(value) for pattern in subjects for value in parts.values())
         observations.append((h, parts, has_subject))
     details = []
     for target in checklist:
@@ -162,27 +191,23 @@ def trace(
         ids, quoted, context, sources = set(), set(), set(), set()
         for hit, parts, has_subject in observations:
             value = hit["result_id"]
-            if isinstance(pattern, Day):
-                matched = False
-                for part in parts:
-                    for found, _ in occurrences(part):
-                        relation = pattern.relation(found)
-                        if relation:
-                            dates[found.label].add(value)
-                            mentions[value].add(found.label)
-                            if relation == "match":
-                                matched = True
-                            else:
-                                review[value].add(found.label)
-                if not matched:
-                    continue
-            elif not any(map(pattern.search, parts)):
+            fields = locate(pattern, parts)
+            if not fields:
+                continue
+            hit.setdefault("detail_evidence", {})[target.text] = fields
+            for field in fields:
+                for label, relation in field.get("dates", {}).items():
+                    dates[label].add(value)
+                    mentions[value].add(label)
+                    if relation != "match":
+                        review[value].add(label)
+            if not any(item["status"] == "match" for item in fields):
                 continue
             ids.add(value)
             sources.add(hit["source"])
             if has_subject:
                 context.add(value)
-            if hit.get("quote") and pattern.search(term_key(hit["quote"])):
+            if any(item["field"] == "quote" and item["status"] == "match" for item in fields):
                 quoted.add(value)
         sample, hosts = [], set()
         for result in results:

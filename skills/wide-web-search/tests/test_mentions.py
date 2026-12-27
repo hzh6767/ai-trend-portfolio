@@ -1,0 +1,200 @@
+"""Field-level evidence, offline follow-up questions and real report controls."""
+
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from tests.test_export import execute
+from wide_web_search import render
+from wide_web_search.demo import demo
+from wide_web_search.exchange import load, merge
+from wide_web_search.mcp import Session
+from wide_web_search.mentions import mentions
+from wide_web_search.storage import write_lines
+from wide_web_search.summary import page
+
+EXTRA = {
+    "url": "https://example.org/wind?utm_campaign=manual",
+    "title": "复查说明",
+    "quote": "海风观测站更正，2024年7月3日的样本质量为1935.3克。",
+    "locator": "Appendix B",
+    "query": "unseen metadata",
+    "publisher": "Extra publisher",
+    "source": "manual",
+}
+CHROME = os.environ.get("CHROME_BIN") or (
+    "google-chrome" if os.getenv("GITHUB_ACTIONS") and sys.platform == "linux" else None
+)
+
+
+class Mentions(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.run = self.root / "result"
+        render.export(demo(), self.root / "start")
+        write_lines(self.root / "extra.jsonl", [EXTRA])
+        self.doc = merge(self.root / "start", [self.root / "extra.jsonl"])
+        render.export(self.doc, self.run)
+
+    def test_a_preferred_quote_does_not_hide_an_older_observation(self):
+        doc = load(self.run)
+        info = page(doc, detail="2025-07-03")
+        self.assertEqual(info["total"], 2)
+        wind = next(row for row in info["results"] if "example.org" in row["url"])
+        self.assertEqual(wind["title"], "复查说明")
+        proof = wind["evidence"]
+        self.assertEqual(proof["source"], "duckduckgo")
+        self.assertEqual(proof["field"], "snippet")
+        self.assertEqual(proof["status"], "match")
+        self.assertIn("2025年7月3日", proof["text"])
+        self.assertEqual(doc.hits[proof["hit_id"] - 1]["snippet"], proof["text"])
+        review = page(doc, match="manual", detail="2025-07-03")["results"][0]["evidence"]
+        self.assertEqual(review["status"], "date_review")
+        self.assertEqual(review["dates"], {"2024-07-03": "other_year"})
+        self.assertEqual(review["locator"], "Appendix B")
+
+    def test_post_hoc_query_and_field_scope_need_no_network(self):
+        with patch("urllib.request.OpenerDirector.open", side_effect=AssertionError("network")):
+            result = mentions(self.doc, "１９３５．３", scope="quote", also=["更正"])
+        self.assertEqual(result["matched_urls"], 1)
+        self.assertEqual(result["quoted_urls"], 1)
+        row = result["observations"][0]
+        self.assertEqual(row["also_in"], {"更正": ["quote"]})
+        self.assertEqual(row["fields"][0]["text"], EXTRA["quote"])
+        self.assertEqual(row["fields"][0]["locator"], EXTRA["locator"])
+        self.assertEqual(mentions(self.doc, "1935.3", scope="title")["total"], 0)
+        self.assertEqual(mentions(self.doc, "复查说明", scope="title")["total"], 1)
+        self.assertEqual(mentions(self.doc, "1935.30")["total"], 0)
+
+    def test_co_terms_cannot_come_from_a_different_observation_of_the_same_url(self):
+        self.assertEqual(mentions(self.doc, "1935.3", also=["原始数据"])["total"], 0)
+        self.assertEqual(mentions(self.doc, "1935.3", also=["复查说明"])["total"], 1)
+        self.assertEqual(mentions(self.doc, "1935.3", scope="quote", also=["复查说明"])["total"], 0)
+        self.assertEqual(page(self.doc, detail="更正", match="原始数据")["total"], 0)
+
+    def test_metadata_and_unopened_links_are_not_evidence(self):
+        for text in ["unseen metadata", "extra publisher", "Appendix B", "utm_campaign"]:
+            self.assertEqual(mentions(self.doc, text)["total"], 0)
+        self.doc.hits[-1]["via"] = "https://example.net/directory"
+        self.assertEqual(mentions(self.doc, "1935.3")["total"], 0)
+
+    def test_actual_occurrences_and_ambiguous_dates_paginate_without_loss(self):
+        first = mentions(self.doc, "2025-07-03", limit=1)
+        self.assertEqual((first["total"], first["urls"], first["matched_urls"]), (3, 2, 1))
+        self.assertEqual(first["review_urls"], 2)
+        self.assertEqual(first["observations"][0]["status"], "match")
+        self.assertEqual(first["next_offset"], 1)
+        tail = mentions(self.doc, "2025-07-03", limit=2, offset=first["next_offset"])
+        self.assertIsNone(tail["next_offset"])
+        rows = first["observations"] + tail["observations"]
+        self.assertEqual(len({row["hit_id"] for row in rows}), 3)
+        self.assertTrue(all(row["status"] == "date_review" for row in tail["observations"]))
+        self.assertEqual(mentions(self.doc, "2025-07-03", dates="exact")["total"], 1)
+        self.assertEqual(mentions(self.doc, "2025-07-03", offset=100)["observations"], [])
+
+    def test_both_a_matching_and_a_different_year_in_the_same_passage(self):
+        self.doc.hits[-1]["quote"] += "2025年7月3日又有更新。"
+        info = mentions(self.doc, "2025-07-03", scope="quote")
+        self.assertEqual((info["matched_urls"], info["review_urls"]), (1, 1))
+        self.assertEqual(info["observations"][0]["fields"][0]["dates"], {
+            "2025-07-03": "match", "2024-07-03": "other_year"
+        })
+
+    def test_cli_and_mcp_have_the_same_evidence(self):
+        status, out, err = execute(
+            "mentions", self.run, "1935.3", "--scope", "quote", "--also", "更正", "--json"
+        )
+        self.assertEqual((status, err), (0, ""))
+        session = Session()
+        session.runs["sample"] = self.doc
+        args = {"run_id": "sample", "term": "1935.3", "scope": "quote", "also": ["更正"]}
+        result = session.invoke("search_mentions", args)
+        self.assertEqual(result.pop("run_id"), "sample")
+        self.assertEqual(result, json.loads(out))
+        status, out, _ = execute("mentions", self.run, "2025-07-03", "--top", "1")
+        self.assertEqual(status, 0)
+        self.assertIn("Continue with --offset 1", out)
+        self.assertIn("2025年7月3日", out)
+        with self.assertRaises(ValueError):
+            session.invoke("search_mentions", {**args, "scope": "publisher"})
+
+    def test_limits_reject_bad_inputs_before_scanning(self):
+        for args in [
+            {"scope": "url"}, {"limit": 0}, {"offset": -1}, {"dates": "guess"},
+            {"also": ["term"] * 7}, {"also": ["  "]}, {"also": "text"},
+        ]:
+            with self.assertRaises(ValueError):
+                mentions(self.doc, "wind", **args)
+        for text in [" ", "x" * 121]:
+            with self.assertRaises(ValueError):
+                mentions(self.doc, text)
+        self.assertEqual(execute("mentions", self.run, "wind", "--top", "101", "--json")[0], 2)
+
+    @unittest.skipUnless(CHROME, "set CHROME_BIN to run the report checks")
+    def test_report_in_chrome(self):
+        # Exercise a fixture on the rendered page using the normal script hash.
+        # Only this temporary report includes the checks below.
+        exercise = r"""
+(() => {
+  try {
+    const el = id => document.getElementById(id);
+    const cards = () => [...el("cards").querySelectorAll("article")];
+    const check = (value, name) => { if (!value) throw new Error(name); };
+    const select = (id, text) => [...el(id).querySelectorAll("button")]
+      .find(b => b.textContent.includes(text)).click();
+    check(cards().length === 2, "initial results");
+    check(el("unserved").textContent.includes("名称检索记录"), "per-term coverage");
+    select("detailList", "2025-07-03");
+    check(cards().length === 2, "review entries still available");
+    const exact = cards().find(c => c.querySelector(".evidence")?.textContent.includes("2025年7月3日"));
+    check(exact && exact.querySelector("h3").textContent.includes("年度记录"), "actual headline");
+    select("sourceList", "external/manual");
+    check(cards().length === 1, "source within detail");
+    check(cards()[0].querySelector(".evidence").textContent.includes("Appendix B"), "locator");
+    el("filter").value="原始数据";
+    el("filter").dispatchEvent(new Event("input"));
+    check(cards().length === 0, "avoid cross-record matches");
+    el("reset").click();
+    el("lang").click();
+    select("detailList", "更正");
+    check(cards().length === 1, "one correction");
+    const proof = cards()[0].querySelector(".evidence");
+    check(proof.textContent.includes("1935.3") && proof.textContent.includes("Passage"), "English passage");
+    check(proof.querySelector("a").hostname === "example.org", "raw source link");
+    el("jobs").click();
+    check(cards().length > 0, "query log");
+    el("results").click();
+    check(cards().length === 2, "return from query log");
+    document.body.textContent = "Checks complete";
+  } catch (error) {
+    document.body.textContent = "Report error " + error.message;
+  }
+})();
+"""
+        original = render.asset
+
+        def fixture(name):
+            return original(name) + (exercise if name == "report.js" else "")
+
+        browser_file = self.root / "browser.html"
+        with patch.object(render, "asset", side_effect=fixture):
+            browser_file.write_text(render.web_report(self.doc), encoding="utf-8")
+        process = subprocess.run(
+            [
+                CHROME, "--headless", "--no-first-run", "--disable-sync",
+                "--disable-background-networking", "--user-data-dir=" + str(self.root / "profile"),
+                "--dump-dom", browser_file.as_uri(),
+            ],
+            capture_output=True, encoding="utf-8", timeout=45, check=True,
+        )
+        result = re.search(r"<body[^>]*>([^<]*)</body>", process.stdout)
+        self.assertIsNotNone(result, "Chrome did not complete the report script")
+        self.assertEqual(result[1].strip(), "Checks complete")

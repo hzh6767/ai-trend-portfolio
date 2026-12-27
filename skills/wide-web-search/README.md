@@ -49,6 +49,19 @@ python scripts/search.py inspect research/sample --detail "2024-06-25" --json
 - **日期复核**　可识别常见中、日、英、德、法、西文日期格式。指定完整日期时，月日相同但年份不同或不明的记录单独列出，不算准确命中。`inspect --detail` 会一并返回这些记录，便于复核。
 - **候选官网**　从 Wikidata 的网站属性 P856 提取线索。查看对应的实体和说明，留意重名、过期或错误链接。不会自动请求这些站点。[24 个对象的测试方法与结果](references/website-test.md)
 
+## 搜完才想起一个细节
+
+用 `mentions` 在已有记录中离线查找新词，不必重跑搜索。下例使用上面的虚构演示资料。
+
+~~~sh
+python scripts/search.py mentions research/demo "采样点" --also "海风观测站" --json
+python scripts/search.py mentions research/demo "2025-07-03" --dates exact --top 5
+~~~
+
+每条结果都指出命中的标题、摘要或摘录。指定 `--also` 时，词语必须出现在同一条记录中。可以只查 `--scope quote` 保存的摘录。默认保留同月同日但年份不明或不同的线索，标为 `date_review`。用 `--dates exact` 限制到有准确命中的字段。需要翻页时，把 `next_offset` 的值传给 `--offset`。
+
+在网页报告中点选细节，卡片会显示包含该词的记录及原始链接。再选来源时，两个条件须在同一条记录里成立。一个网址可能对应多条不同的摘要，可以展开逐条核对。
+
 ## 搜索深度
 
 | 模式 | 默认来源数 | 本次请求上限 | 每个核心词的页数上限 | 软时间上限 |
