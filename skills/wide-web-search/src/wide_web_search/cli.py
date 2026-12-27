@@ -9,6 +9,7 @@ from pathlib import Path
 
 from . import __version__
 from .analysis import analyze
+from .batches import CONTRIBUTIONS, selection
 from .catalog import settings, source_list
 from .demo import demo, discovery_demo
 from .engine import search
@@ -176,6 +177,10 @@ def parser():
             cmd.add_argument("--status", choices=("all", *STATES), default="all")
             cmd.add_argument("--top", type=int, default=10)
             cmd.add_argument("--offset", type=int, default=0)
+        if operation in ("mentions", "inspect"):
+            cmd.add_argument("--batch", default="", help="Select a combined input such as R2")
+            cmd.add_argument("--change", default="", choices=CONTRIBUTIONS,
+                             help="New URL, additional evidence on an earlier URL or repeated evidence")
         if operation == "mentions":
             cmd.add_argument("run", type=Path)
             cmd.add_argument("term", help="A name, value, phrase or calendar date")
@@ -302,7 +307,7 @@ def execute(args):
     if command == "mentions":
         result = mentions(
             load(args.run), args.term, also=args.also, scope=args.scope, dates=args.dates,
-            limit=args.top, offset=args.offset,
+            limit=args.top, offset=args.offset, batch=args.batch, change=args.change,
         )
         if args.json:
             print(encoded(result))
@@ -312,7 +317,8 @@ def execute(args):
                 f"{result['review_urls']} URLs with dates to review"
             )
             for row in result["observations"]:
-                print(f"[{row['result_id']} / {row['hit_id']}] {row['source']} · {row['url']}")
+                origin = f" · {row['batch']} #{row['original_hit']}" if row.get("batch") else ""
+                print(f"[{row['result_id']} / {row['hit_id']}{origin}] {row['source']} · {row['url']}")
                 for field in row["fields"]:
                     location = " · " + field["locator"] if field.get("locator") else ""
                     print(f"  {field['field']} · {field['status']}{location}\n  {field['text']}")
@@ -326,18 +332,27 @@ def execute(args):
         if args.result_id and (args.detail or args.match):
             raise UsageError("use either --id or the filtering options")
         if args.result_id:
-            items = [h for h in doc.hits if h["result_id"] == args.result_id]
-            if not items:
+            accepts = selection(doc, batch=args.batch, change=args.change)
+            found = [h for h in doc.hits if h["result_id"] == args.result_id]
+            if not found:
                 raise UsageError("unknown result ID")
+            items = [h for h in found if accepts(h)]
             print(encoded({"observations": items}, pretty=not args.json))
         else:
-            result = page(doc, args.top, args.offset, args.match, args.detail)
+            result = page(
+                doc, args.top, args.offset, args.match, args.detail,
+                batch=args.batch, change=args.change,
+            )
             if args.json:
                 print(encoded(result))
             else:
                 print(f"{result['total']} matching URLs")
                 for item in result["results"]:
                     print(f"[{item['id']}] {item['title']}\n  {item['url']}")
+                    if item.get("matching_hit"):
+                        h = item["matching_hit"]
+                        print(f"  {h['batch']} #{h['original_hit']} · {h['source']} · {h['title']}")
+                        print("  " + (h["quote"] or h["snippet"] or h["url"]))
                     if item.get("evidence"):
                         e = item["evidence"]
                         print(f"  {e['source']} · {e['field']} · {e['status']} · {e['text']}")

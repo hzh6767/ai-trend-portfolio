@@ -166,3 +166,21 @@ def provenance(hit):
     if "batch" not in hit:
         return {}
     return {key: hit[key] for key in ("batch", "original_hit", "contribution")}
+
+
+def selection(doc, *, batch="", change=""):
+    """Every active filter applies to one observation, never to an entire URL."""
+    labels = {b["id"] for b in doc.audit.get("batches", [])}
+    if (batch or change) and not labels:
+        raise ValueError("batch or change filters require a combined report")
+    if batch and batch not in labels:
+        raise ValueError("unknown batch. Choose one of " + ", ".join(sorted(labels)))
+    if change and change not in CONTRIBUTIONS:
+        raise ValueError("unknown change type")
+
+    def accepts(hit):
+        return (not batch or hit.get("batch") == batch) and (
+            not change or hit.get("contribution") == change
+        )
+
+    return accepts

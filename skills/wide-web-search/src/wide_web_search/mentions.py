@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from .analysis import Research
-from .batches import provenance
+from .batches import provenance, selection
 from .details import content_fields, locate, phrase
 from .model import clean, term_key, unique
 
@@ -51,7 +51,8 @@ def _term(text):
 
 
 def mentions(
-    doc: Research, term: str, *, also=(), scope="all", dates="all", limit=10, offset=0
+    doc: Research, term: str, *, also=(), scope="all", dates="all", limit=10, offset=0,
+    batch="", change="",
 ) -> dict:
     """One row per observation. Co-terms cannot come from other versions of a URL."""
     term = _term(term)
@@ -61,12 +62,15 @@ def mentions(
         raise ValueError("unsupported field or date selection")
     if type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or offset < 0:
         raise ValueError("use a nonnegative offset and a limit of 1–100")
+    accepts = selection(doc, batch=batch, change=change)
     pattern = phrase(term)
     required = {t: phrase(t) for t in unique(_term(item) for item in also)}
     positions = {row["id"]: row["position"] for row in doc.results}
     exact_urls, review_urls, quoted_urls = set(), set(), set()
     matches = []
     for hit in doc.hits:
+        if not accepts(hit):
+            continue
         parts = content_fields(hit, scope)
         fields = locate(pattern, parts)
         if dates == "exact":
@@ -121,6 +125,8 @@ def mentions(
         })
     return {
         "term": term,
+        **({"batch": batch} if batch else {}),
+        **({"change": change} if change else {}),
         "scope": scope,
         "dates": dates,
         "also": list(required),

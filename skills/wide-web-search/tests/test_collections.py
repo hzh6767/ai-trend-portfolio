@@ -231,3 +231,32 @@ class Collections(unittest.TestCase):
         seal(self.out)
         with self.assertRaisesRegex(ValueError, "lineage"):
             load(self.out)
+
+    def test_filters_never_mix_observations_of_a_single_url(self):
+        export(combine([self.a, self.b]), self.out)
+
+        def query(*options):
+            code, raw, _ = execute("inspect", self.out, *options, "--json")
+            self.assertEqual(code, 0, raw)
+            return json.loads(raw)
+
+        matched = query("--change", "new_evidence", "--batch", "R2")
+        self.assertEqual(matched["total"], 1)
+        row = matched["results"][0]
+        self.assertEqual(row["matching_observations"], 1)
+        self.assertEqual(row["observations"], 2)
+        self.assertEqual(row["matching_hit"]["hit_id"], 5)
+        self.assertIn("Corrected", row["matching_hit"]["snippet"])
+        self.assertEqual(query("--batch", "R1", "--match", "Corrected")["total"], 0)
+        self.assertEqual(query("--batch", "R2", "--detail", "First reading")["total"], 0)
+        self.assertEqual(query("--batch", "R2", "--change", "new_url")["total"], 1)
+        self.assertEqual(query("--batch", "R2", "--change", "repeat")["total"], 1)
+        self.assertEqual(query("--id", row["id"], "--batch", "R2")["observations"][0]["id"], 5)
+        self.assertEqual(query("--id", row["id"], "--change", "repeat")["observations"], [])
+        code, raw, _ = execute(
+            "mentions", self.out, "HF-27", "--batch", "R2", "--change", "new_evidence", "--json"
+        )
+        self.assertEqual(code, 0, raw)
+        self.assertEqual(json.loads(raw)["total"], 1)
+        self.assertEqual(execute("inspect", self.out, "--batch", "R9")[0], 2)
+        self.assertEqual(execute("mentions", self.a, "HF-27", "--change", "repeat")[0], 2)

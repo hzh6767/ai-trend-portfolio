@@ -33,7 +33,9 @@ class MCP(unittest.TestCase):
         )
         self.assertEqual(self.session.request(message("ping"))["result"], {})
         info = self.session.request(message("tools/list"))["result"]["tools"]
-        self.assertEqual(len(info), 7)
+        self.assertEqual(len(info), 8)
+        combine = next(item for item in info if item["name"] == "search_combine")
+        self.assertFalse(combine["annotations"]["openWorldHint"])
         self.assertIn("search_leads", {item["name"] for item in info})
         self.assertIn("search_mentions", {item["name"] for item in info})
         local = next(item for item in info if item["name"] == "search_mentions")
@@ -81,6 +83,62 @@ class MCP(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             self.session.invoke("search_evidence", {"run_id": rid, "result_id": "unknown"})
+
+    def test_combine_in_memory_and_page_through_provenance(self):
+        ids = [
+            self.session.invoke("web_search", {"topic": q, "sources": ["wiby"]})["run_id"]
+            for q in ("Moon", "Moon mission")
+        ]
+        with patch.object(self.session, "runner", side_effect=AssertionError("network")):
+            response = self.session.invoke("search_combine", {"run_ids": ids})
+        self.assertEqual(response["counts"]["hits"], 2)
+        self.assertEqual(response["collection"]["shared_urls"], 1)
+        rid = response["run_id"]
+        self.assertEqual(len(self.session.runs), 3)
+        item = {"run_id": rid, "result_id": response["results"][0]["id"]}
+        first = self.session.invoke("search_evidence", {**item, "limit": 1})
+        self.assertEqual((first["total"], first["next_offset"]), (2, 1))
+        self.assertEqual(first["observations"][0]["batch"], "R1")
+        last = self.session.invoke("search_evidence", {**item, "offset": 1})
+        self.assertIsNone(last["next_offset"])
+        self.assertEqual(last["observations"][0]["batch"], "R2")
+        self.assertEqual(
+            self.session.invoke("search_evidence", {**item, "change": "new_evidence"})["total"],
+            0,
+        )
+        args = {"run_id": rid, "batch": "R2", "change": "repeat"}
+        rows = self.session.invoke("search_page", args)
+        self.assertEqual(rows["results"][0]["matching_hit"]["query"], "Moon mission")
+        found = self.session.invoke("search_mentions", {**args, "term": "satellite"})
+        self.assertEqual(found["total"], 1)
+        self.assertEqual(found["observations"][0]["original_hit"], 1)
+        audit = self.session.invoke("search_audit", {"run_id": rid})
+        self.assertEqual(audit["collection"], response["collection"])
+
+    def test_bad_collections_do_not_evict_existing_runs(self):
+        item = self.session.invoke("web_search", {"topic": "Moon", "sources": ["wiby"]})
+        rid = item["run_id"]
+        for ids in ([], [rid], [rid, rid], [rid, "unknown"], [rid] * 4):
+            with self.assertRaises(ValueError):
+                self.session.invoke("search_combine", {"run_ids": ids})
+        with self.assertRaises(ValueError):
+            self.session.invoke("search_page", {"run_id": rid, "batch": "R1"})
+        self.assertEqual(list(self.session.runs), [rid])
+
+    def test_search_collection_size_is_bounded_before_eviction(self):
+        previous = self.session.invoke("web_search", {"topic": "Seed", "sources": ["wiby"]})
+        for k in range(1, 12):
+            current = self.session.invoke("web_search", {"topic": str(k), "sources": ["wiby"]})
+            previous = self.session.invoke(
+                "search_combine", {"run_ids": [previous["run_id"], current["run_id"]]},
+            )
+        self.assertEqual(len(previous["collection"]["runs"]), 12)
+        extra = self.session.invoke("web_search", {"topic": "extra", "sources": ["wiby"]})
+        with self.assertRaisesRegex(ValueError, "12 original"):
+            self.session.invoke(
+                "search_combine", {"run_ids": [previous["run_id"], extra["run_id"]]},
+            )
+        self.assertIn(previous["run_id"], self.session.runs)
 
     def test_history_is_bounded(self):
         ids = [

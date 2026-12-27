@@ -3,17 +3,21 @@
 from __future__ import annotations
 
 from .analysis import Research
+from .batches import provenance, selection
 from .mentions import preview_evidence
 from .model import term_key
 
 
-def page(doc: Research, limit=10, offset=0, match="", detail="") -> dict:
+def page(doc: Research, limit=10, offset=0, match="", detail="", *, batch="", change="") -> dict:
+    accepts = selection(doc, batch=batch, change=change)
     needle = term_key(match)
     selected = term_key(detail)
     if selected and not any(term_key(d["text"]) == selected for d in doc.audit["details"]):
         raise ValueError("detail is not in the checklist for this run")
 
     def matching_hit(hit):
+        if not accepts(hit):
+            return False
         if selected and not any(
             term_key(key) == selected for key in hit.get("detail_evidence", {})
         ):
@@ -32,7 +36,7 @@ def page(doc: Research, limit=10, offset=0, match="", detail="") -> dict:
             for v in [*row.get("detail_matches", []), *row.get("date_review", {})]
         ):
             return False
-        if not needle:
+        if not needle and not batch and not change:
             return True
         return any(matching_hit(doc.hits[index - 1]) for index in row["hits"])
 
@@ -60,6 +64,17 @@ def page(doc: Research, limit=10, offset=0, match="", detail="") -> dict:
         if "batches" in row:
             for key in ("batches", "updated_in", "variants"):
                 item[key] = row[key]
+        if batch or change:
+            matched = [doc.hits[i - 1] for i in row["hits"] if matching_hit(doc.hits[i - 1])]
+            item["matching_observations"] = len(matched)
+            # The highest-ranked representative may have come from a different batch.
+            first = matched[0]
+            item["matching_hit"] = {
+                **provenance(first), "hit_id": first["id"],
+                **{key: first.get(key, "") for key in (
+                    "title", "url", "source", "snippet", "query", "quote", "locator",
+                )},
+            }
         if row.get("detail_matches"):
             item["detail_matches"] = row["detail_matches"]
         for key in ("detail_dates", "date_review"):

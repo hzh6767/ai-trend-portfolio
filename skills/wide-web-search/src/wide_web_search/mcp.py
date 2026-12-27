@@ -9,7 +9,9 @@ from uuid import uuid4
 
 from . import __version__
 from .analysis import analyze
+from .batches import CONTRIBUTIONS, selection
 from .catalog import PUBLIC, SOURCES, configured, settings
+from .combine import combine_documents
 from .engine import search
 from .leads import KINDS, STATES, lead_page
 from .mentions import SCOPES, mentions
@@ -63,6 +65,7 @@ def tools(allowed):
         "expand": {"type": "boolean"},
     }
     run = {"run_id": string(32)}
+    filters = {"batch": string(12), "change": {"type": "string", "enum": list(CONTRIBUTIONS)}}
     return [
         tool(
             "search_plan",
@@ -78,14 +81,22 @@ def tools(allowed):
             True,
         ),
         tool(
+            "search_combine",
+            "Combine 2–3 distinct session runs in input order without a network request. "
+            "Keeps original observations and reports additional URLs and evidence. "
+            "The combined run uses one of three session slots. Maximum 12 original searches.",
+            {"run_ids": {**array(string(32), 3), "minItems": 2}, "limit": number(1, 20)},
+            ["run_ids"],
+        ),
+        tool(
             "search_page",
             "Read or filter a previous result set in this session without new requests.",
             {
-                **run,
+                **run, **filters,
                 "detail": string(120),
                 "match": string(180),
                 "limit": number(1, 20),
-                "offset": number(0, 10000),
+                "offset": number(0, 1000000),
             },
             ["run_id"],
         ),
@@ -105,26 +116,30 @@ def tools(allowed):
             "search_mentions",
             "Find any phrase or date in saved text and quotes. Optional co-terms must occur in the same observation. No network access.",
             {
-                **run,
+                **run, **filters,
                 "term": string(120),
                 "also": array(string(120), 6),
                 "scope": {"type": "string", "enum": list(SCOPES)},
                 "dates": {"type": "string", "enum": ["all", "exact"]},
                 "limit": number(1, 20),
-                "offset": number(0, 20000),
+                "offset": number(0, 1000000),
             },
             ["run_id", "term"],
         ),
         tool(
             "search_evidence",
-            "Get every recorded occurrence for a result ID, including different excerpts and query provenance. No page fetch.",
-            {**run, "result_id": string(32)},
+            "Page through original observations, including different excerpts and provenance. "
+            "Continue with next_offset until null. No page fetch.",
+            {
+                **run, **filters, "result_id": string(32),
+                "limit": number(1, 20), "offset": number(0, 1000000),
+            },
             ["run_id", "result_id"],
         ),
         tool(
             "search_audit",
             "Read per-source status and failed, skipped or capped query details.",
-            {**run, "offset": number(0, 10000)},
+            {**run, "offset": number(0, 1000000)},
             ["run_id"],
         ),
     ]
@@ -142,7 +157,7 @@ def validate(value, rule):
         for name, part in value.items():
             validate(part, rule["properties"][name])
     elif kind == "array":
-        if not isinstance(value, list) or len(value) > rule["maxItems"]:
+        if not isinstance(value, list) or not rule.get("minItems", 0) <= len(value) <= rule["maxItems"]:
             raise ValueError("invalid list")
         for item in value:
             validate(item, rule["items"])
@@ -171,6 +186,14 @@ class Session:
         self.runner = partial(search, pacing={}) if runner is search else runner
         self.protocol = PROTOCOLS[0]
 
+    def remember(self, doc, limit):
+        run_id = uuid4().hex
+        response = {"run_id": run_id, **summary(doc, limit)}
+        if len(self.runs) >= 3:
+            self.runs.pop(next(iter(self.runs)))
+        self.runs[run_id] = doc
+        return response
+
     def invoke(self, name, arguments):
         if not isinstance(name, str) or name not in self.tools:
             raise ValueError("unknown tool")
@@ -192,12 +215,16 @@ class Session:
                 plan = preview(cfg)
                 del plan["tasks"]
                 return plan
-            doc = analyze(self.runner(cfg))
-            run_id = uuid4().hex
-            if len(self.runs) >= 3:
-                self.runs.pop(next(iter(self.runs)))
-            self.runs[run_id] = doc
-            return {"run_id": run_id, **summary(doc, limit)}
+            return self.remember(analyze(self.runner(cfg)), limit)
+        if name == "search_combine":
+            ids = args["run_ids"]
+            if len(set(ids)) != len(ids) or any(k not in self.runs for k in ids):
+                raise ValueError("select distinct run IDs still available in this session")
+            inputs = [self.runs[k] for k in ids]
+            if sum(len(d.audit.get("batches", [])) or 1 for d in inputs) > 12:
+                raise ValueError("a session collection may include up to 12 original searches")
+            doc = combine_documents((d, None) for d in inputs)
+            return self.remember(doc, limit)
         run_id = args.pop("run_id")
         if run_id not in self.runs:
             raise ValueError(
@@ -218,6 +245,7 @@ class Session:
             return {
                 "run_id": run_id,
                 "source_stats": a["source_stats"],
+                **({"collection": a["collection"]} if a.get("collection") else {}),
                 "term_coverage": a["term_coverage"],
                 "details": a["details"],
                 "gaps": a["gaps"],
@@ -227,7 +255,15 @@ class Session:
         evidence = [x for x in doc.hits if x["result_id"] == args["result_id"]]
         if not evidence:
             raise ValueError("result ID is not present in this run")
-        return {"run_id": run_id, "observations": evidence, "boundary": doc.audit["boundary"]}
+        start = args.get("offset", 0)
+        accepts = selection(doc, batch=args.get("batch", ""), change=args.get("change", ""))
+        rows = [item for item in evidence if accepts(item)]
+        return {
+            "run_id": run_id, "observations": rows[start : start + limit],
+            "total": len(rows), "offset": start,
+            "next_offset": start + limit if start + limit < len(rows) else None,
+            "boundary": doc.audit["boundary"],
+        }
 
     def request(self, msg):
         if (

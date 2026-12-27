@@ -12,6 +12,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from itertools import zip_longest
 
+from .batches import provenance
 from .calendar_dates import calendar_day, occurrences
 from .details import code_spelling, content_fields, marked, phrase, related_subject, targets
 from .model import Question, Settings, language, term_key, unique
@@ -310,7 +311,7 @@ def lead_page(doc, *, kind="all", status="all", limit=10, offset=0):
         rows.append({
             **item,
             "example": {
-                **example, "text": hit[key], "source": hit["source"], "url": hit["url"],
+                **example, **provenance(hit), "text": hit[key], "source": hit["source"], "url": hit["url"],
                 "result_id": hit["result_id"],
                 **({"locator": hit.get("locator", "")} if key == "quote" else {}),
             },

@@ -98,4 +98,4 @@ class Distribution(unittest.TestCase):
         tools = {item["name"] for item in info["result"]["tools"]}
         self.assertIn("search_mentions", tools)
         self.assertIn("search_leads", tools)
-        self.assertEqual(len(tools), 7)
+        self.assertEqual(len(tools), 8)
