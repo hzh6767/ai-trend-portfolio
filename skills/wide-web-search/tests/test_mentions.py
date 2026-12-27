@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 from tests.test_export import execute
 from wide_web_search import render
-from wide_web_search.demo import demo
+from wide_web_search.demo import demo, discovery_demo
 from wide_web_search.exchange import load, merge
 from wide_web_search.mcp import Session
 from wide_web_search.mentions import mentions
@@ -173,12 +173,71 @@ class Mentions(unittest.TestCase):
     check(cards().length > 0, "query log");
     el("results").click();
     check(cards().length === 2, "return from query log");
+    el("leads").click();
+    select("sourceList", "external/manual");
+    el("facet").value="leadQuantity";
+    el("facet").dispatchEvent(new Event("change"));
+    check(cards().length === 1, "one imported amount");
+    check(cards()[0].querySelector(".evidence").textContent.includes("Appendix B"), "lead provenance");
+    cards()[0].querySelector(".leadActions button").click();
+    check(cards().length === 1 && el("current").textContent.includes("1935.3克"), "filtered source hit");
+    check(cards()[0].querySelector("h3").textContent.includes("复查说明"), "original title");
     document.body.textContent = "Checks complete";
   } catch (error) {
     document.body.textContent = "Report error " + error.message;
   }
 })();
 """
+        self.exercise_report(self.doc, exercise)
+
+    @unittest.skipUnless(CHROME, "set CHROME_BIN to run the report checks")
+    def test_followup_journey_in_chrome(self):
+        exercise = r"""
+(() => {
+  try {
+    const el = id => document.getElementById(id);
+    const cards = () => Array.from(el("cards").querySelectorAll("article"));
+    const check = (ok, name) => { if (!ok) throw new Error(name); };
+    const select = value => {
+      el("facet").value=value;
+      el("facet").dispatchEvent(new Event("change"));
+    };
+    el("leads").click();
+    check(!el("leadHelp").hidden && cards().length===4, "lead inventory");
+    select("leadNew");
+    check(cards().length===2, "not scheduled");
+    select("leadChecked");
+    check(cards().length===2, "both lookups complete");
+    el("lang").click();
+    check(cards().length===2 && el("leads").textContent.includes("Discovered"), "language and state");
+    const code=cards().find(x=>x.querySelector("h3").textContent==="HF-27");
+    check(code.textContent.includes("4 URLs returned") && code.textContent.includes("1 new match"), "marginal yield");
+    code.querySelectorAll(".leadActions button")[1].click();
+    check(cards().length===1 && el("jobs").getAttribute("aria-pressed")==="true", "specific lookup");
+    check(cards()[0].querySelector("h3").textContent.includes("HF-27"), "selected query");
+    el("leads").click();
+    select("leadQuantity");
+    check(cards().length===1, "one normalized measurement");
+    el("filter").value="6,5";
+    el("filter").dispatchEvent(new Event("input"));
+    check(cards()[0].querySelector(".evidence").textContent.includes("6,5 m/s"), "exact variant");
+    el("filter").value="";
+    el("filter").dispatchEvent(new Event("input"));
+    cards()[0].querySelector(".leadActions button").click();
+    check(cards().length===2 && el("current").textContent.includes("6.5m/s"), "both measurements");
+    const proofs=cards().map(c=>c.querySelector(".evidence").textContent);
+    check(proofs.some(t=>t.includes("6,5 m/s")) && proofs.some(t=>t.includes("6.5 m/s")), "source spellings");
+    el("reset").click();
+    check(cards().length===5 && el("leadHelp").hidden, "reset restores complete list");
+    document.body.textContent="Checks complete";
+  } catch (error) {
+    document.body.textContent="Report error "+error.message;
+  }
+})();
+"""
+        self.exercise_report(discovery_demo(), exercise)
+
+    def exercise_report(self, doc, exercise):
         original = render.asset
 
         def fixture(name):
@@ -186,7 +245,7 @@ class Mentions(unittest.TestCase):
 
         browser_file = self.root / "browser.html"
         with patch.object(render, "asset", side_effect=fixture):
-            browser_file.write_text(render.web_report(self.doc), encoding="utf-8")
+            browser_file.write_text(render.web_report(doc), encoding="utf-8")
         process = subprocess.run(
             [
                 CHROME, "--headless", "--no-first-run", "--disable-sync",

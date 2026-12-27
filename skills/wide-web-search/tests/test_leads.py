@@ -17,7 +17,7 @@ from wide_web_search.leads import automatic_limit, collect, lead_page, tokens
 from wide_web_search.mcp import Session
 from wide_web_search.mentions import mentions
 from wide_web_search.planner import preview
-from wide_web_search.render import export
+from wide_web_search.render import export, markdown
 from wide_web_search.storage import write_lines
 from wide_web_search.summary import summary
 from wide_web_search.transport import FetchError
@@ -212,6 +212,27 @@ class Followup(unittest.TestCase):
         self.assertEqual(execute("leads", folder, "--top", 101)[0], 2)
         self.assertTrue(session.tools["search_leads"]["annotations"]["readOnlyHint"])
         self.assertFalse(session.tools["search_leads"]["annotations"]["openWorldHint"])
+
+    def test_cli_discovery_demo_and_annotations_are_reproducible(self):
+        folder = self.root / "walkthrough"
+        with patch("urllib.request.OpenerDirector.open", side_effect=AssertionError("network")):
+            status, out, errors = execute("demo", "--discovery", "--json", "--out", folder)
+        self.assertEqual((status, errors), (0, ""))
+        data = json.loads(out)
+        self.assertEqual(data["attempts"], 3)
+        self.assertEqual(data["leads"]["total"], 4)
+        self.assertTrue(data["demo"])
+        doc = load(folder)
+        self.assertIn("发现的线索", markdown(doc))
+        leads = lead_page(doc, status="checked")["leads"]
+        self.assertEqual([x["new_matching_urls"] for x in leads], [1, 1])
+        self.assertEqual([x["term"] for x in leads], ["HF-27", "6.5m/s"])
+        self.assertEqual(lead_page(doc, status="new")["total"], 2)
+        for item in lead_page(doc)["leads"]:
+            hit = doc.hits[item["example"]["hit_id"] - 1]
+            self.assertEqual(hit["lead_evidence"][item["term"]], item["example"]["field"])
+        self.assertNotIn("lead_evidence", doc.hits[3])
+        self.assertNotIn("lead_evidence", doc.hits[4])
 
     def test_client_control_and_validation(self):
         session = Session(runner=lambda cfg: search(cfg, fetcher=self.fetch))

@@ -81,7 +81,7 @@ class Lead:
         )
 
 
-def collect(cfg: Settings, hits):
+def collect(cfg: Settings, hits, *, annotate=False):
     """Round-robin by type so a long chronology cannot hide a single measurement."""
     names = [cfg.topic, *cfg.aliases]
     supplied = [*names, *(t.text for t in targets(cfg)[0])]
@@ -94,6 +94,8 @@ def collect(cfg: Settings, hits):
     candidates = {}
     truncated = overflow = 0
     for number, hit in enumerate(hits, 1):
+        if annotate:
+            hit.pop("lead_evidence", None)
         parts = content_fields(hit)
         if not any(re.search("[0-9]", text) for text in parts.values()):
             continue
@@ -130,6 +132,8 @@ def collect(cfg: Settings, hits):
                 entry = candidates[index]
                 if preference < entry.preference:
                     entry.preference, entry.proof = preference, proof
+                if annotate:
+                    hit.setdefault("lead_evidence", {})[entry.token] = key
                 entry.links.add(link)
                 entry.hosts.add(host)
                 entry.sources.add(hit.get("source", ""))
@@ -177,7 +181,7 @@ def discover(cfg, primary):
 
 def summarize(cfg, jobs, hits):
     """Also index later pages and local additions. No new requests here."""
-    leads, limits = collect(cfg, hits)
+    leads, limits = collect(cfg, hits, annotate=True)
     by_request = {}
     for job in jobs:
         if job.get("angle") == "lead":

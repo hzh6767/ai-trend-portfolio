@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from urllib.parse import parse_qs, urlsplit
 
 from .analysis import analyze
 from .catalog import settings
@@ -44,6 +45,37 @@ def demo():
         if ".wikipedia.org/" in spec.url:
             return b'{"batchcomplete":true}'
         raise FetchError("demo_rate_limit", stop=True)
+
+    doc = analyze(search(cfg, fetcher=fixture))
+    doc.audit["demo"] = True
+    return doc
+
+
+def discovery_demo():
+    """Exercise the same scheduler, parser, follow-up and ranking path without a network."""
+    cfg = settings("海风观测站", budget=3, pages=1, sources=["hn"], retries=0)
+    examples = {
+        cfg.topic: [
+            ("observation", "海风观测站 HF-27", "2025年7月3日，读数为 6.5 m/s。"),
+        ],
+        '海风观测站 "HF-27"': [
+            ("observation?utm_source=copy", "海风观测站 HF-27", "同一原始记录。"),
+            ("appendix", "海风观测站附录", "记录 HF-27 和 HF-29 使用不同仪器。"),
+            ("different", "其他项目 HF-27", "同一编号，另一项目。"),
+            ("directory", "海风观测站目录", "未写出该编号。"),
+        ],
+        '海风观测站 "6.5m/s"': [
+            ("appendix2", "海风观测站读数", "附表中的写法为 6,5 m/s。"),
+        ],
+    }
+
+    def fixture(spec, timeout):
+        term = parse_qs(urlsplit(spec.url).query)["query"][0]
+        items = [
+            {"title": title, "story_text": text, "url": "https://example.org/" + path}
+            for path, title, text in examples.get(term, [])
+        ]
+        return json.dumps({"hits": items, "nbPages": 1}).encode()
 
     doc = analyze(search(cfg, fetcher=fixture))
     doc.audit["demo"] = True

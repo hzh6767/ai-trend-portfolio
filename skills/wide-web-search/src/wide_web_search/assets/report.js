@@ -7,6 +7,14 @@
     boundary:["数字只描述本轮检索。摘要、外部链接和重复出现的报道都需要核对原文，无法据此推算全网召回率。",
       "Counts describe this run. Verify excerpts, outgoing links and syndicated stories at the original source. Total web recall is unknown."],
     checklist:["细节核对","Detail checklist"],
+    leads:["发现的线索","Discovered leads"],
+    leadHelp:["从提到主题的同一条记录中提取。追查完成只表示收到了响应，仍需核对原文。下方的网址数按整份报告统计。","These terms occur alongside the subject. A completed lookup can return unrelated results. URL counts cover the full report."],
+    leadIdentifier:["编号","Identifier"],leadDate:["日期","Date"],leadQuantity:["量值","Measurement"],
+    leadNew:["尚未计划","No lookup planned"],leadPending:["尚未完成","Pending"],
+    leadPartial:["部分完成","Partially checked"],leadChecked:["追查完成","Lookup complete"],
+    leadFilter:["筛选线索、原文或检索词","Filter leads, original text or queries"],
+    leadShow:["查看命中网址","Show matching URLs"],leadLog:["查看追查记录","Show lookups"],
+    lead_limit:["线索索引达到上限。可用 mentions 直接查询原始记录。"],
     checkHelp:["点击一项查看标题、摘要或摘录含该词的网址。共同出现指同一条记录也提到了主题或别名。命中不代表说法成立。","Select a detail to see URLs where it appears in a title, snippet or passage. The topic count requires a topic or alias in the same observation. A match does not establish a claim."],
     yearUnknown:["年份不明","year unknown"],weakQueries:["网页仅有弱匹配","Only indirect web matches"],
     web_queries_weak:[(a.weak_web_queries?.length||0)+" 个网页查询只有间接匹配，建议换词复查。"],
@@ -56,7 +64,16 @@
     date_review:["含有日期不明、不精确、冲突或在指定时间以外的线索，已全部保留。"],
     no_hits:["本轮没有可用结果，仍需补搜。"],
   };
-  let en = 0, tab = "results", source = "", facet = "", detail = "", page = 1;
+  let en = 0, tab = "results", source = "", facet = "", detail = "", leadTerm = "", page = 1;
+  const leads = a.leads?.items || [];
+  const byLead = new Map();
+  for (const hit of hits) {
+    for (const [term,field] of Object.entries(hit.lead_evidence || {})) {
+      if (!byLead.has(term)) byLead.set(term,[]);
+      byLead.get(term).push({hit,field});
+    }
+  }
+  const leadKey = key => "lead" + key[0].toUpperCase() + key.slice(1);
   const limit = 15;
   const t = key => words[key]?.[en] ?? key;
   const node = (tag, text, cls) => {
@@ -147,6 +164,7 @@
       if (row.dates && Object.keys(row.dates).length) b.append(node("span",Object.entries(row.dates).map(([k,n])=>printedDate(k)+" × "+n).join(" · ")));
       if (row.review_urls) b.append(node("span",t("relatedYear")+" · "+row.review_urls,"warn"));
       b.addEventListener("click",()=>{
+        leadTerm="";
         detail=detail===row.text ? "" : row.text;
         tab="results";page=1;source="";facet="";$("filter").value="";
         draw();
@@ -180,8 +198,15 @@
     }
   }
   function tabs() {
-    for (const key of ["results","jobs"]) $(key).setAttribute("aria-pressed",String(tab===key));
-    const options=tab==="jobs" ? ["unresolvedOnly","error","empty","skipped","ok","cached","limited"] :
+    for (const key of ["results","leads","jobs"]) $(key).setAttribute("aria-pressed",String(tab===key));
+    $("leads").textContent=t("leads")+" ("+leads.length+")";
+    $("leadHelp").hidden=tab!=="leads";
+    const searchLabel=t(tab==="leads" ? "leadFilter" : "filter");
+    $("filter").placeholder=searchLabel;
+    $("filter").setAttribute("aria-label",searchLabel);
+    const options=tab==="leads"
+      ? ["leadIdentifier","leadQuantity","leadDate","leadNew","leadPending","leadPartial","leadChecked"]
+      : tab==="jobs" ? ["unresolvedOnly","error","empty","skipped","ok","cached","limited"] :
       ["multiple","duplicate","linked","websites","excerpt","weak","partial",...(cfg.since||cfg.until ? ["inside","outside","uncertain","unknown","conflict"] : [])];
     $("facet").replaceChildren();
     for (const key of ["",...options]) {
@@ -193,6 +218,10 @@
   const fold = text => String(text || "").normalize("NFKC").toLowerCase();
 
   function selectedFields(hit) {
+    if (leadTerm) {
+      const field=hit.lead_evidence?.[leadTerm];
+      return field && (facet!=="excerpt" || field==="quote") ? [{field,status:"match"}] : [];
+    }
     const map=hit.detail_evidence || {};
     if (!detail || !Object.hasOwn(map,detail)) return [];
     return facet==="excerpt" ? map[detail].filter(field=>field.field==="quote") : map[detail];
@@ -200,7 +229,7 @@
 
   function accepts(hit,row,query) {
     if (source && source!==hit.source) return false;
-    if (detail && !selectedFields(hit).length) return false;
+    if ((detail || leadTerm) && !selectedFields(hit).length) return false;
     if (facet==="linked" && !hit.via) return false;
     if (facet==="websites" && hit.kind!=="website_candidate") return false;
     if (facet==="excerpt" && !hit.quote) return false;
@@ -233,7 +262,7 @@
   function resultCard(x,query) {
     const el=node("article"), meta=node("div",undefined,"meta");
     const entries=x.hits.map(id=>hits[id-1]).filter(hit=>accepts(hit,x,query));
-    const best=detail ? bestEvidence(entries) : null;
+    const best=(leadTerm || detail) ? bestEvidence(entries) : null;
     const filtered=source || query || ["websites","linked","excerpt"].includes(facet);
     const lead=best?.hit || (filtered ? entries[0] : x);
     meta.append(node("span","#"+x.position,"position"),node("span",x.host),node("span",day(lead)));
@@ -260,9 +289,9 @@
     for (const index of x.hits) {
       const v=hits[index-1], hit=node("div",undefined,"hit");
       hit.append(node("div",[v.source,v.query,"#"+v.rank,v.publisher,day(v)].filter(Boolean).join(" · "),"meta"));
-      if (detail && selectedFields(v).length) {
+      if ((leadTerm || detail) && selectedFields(v).length) {
         const exact=selectedFields(v).some(item=>item.status==="match");
-        hit.append(node("span",detail+" · #"+v.id,exact?"tag ok":"tag skipped"));
+        hit.append(node("span",(leadTerm || detail)+" · #"+v.id,exact?"tag ok":"tag skipped"));
       }
       hit.append(node("p",v.title));
       if (v.snippet && v.snippet!==v.quote) hit.append(node("p",v.snippet));
@@ -272,6 +301,46 @@
       details.append(hit);
     }
     el.append(details);
+    return el;
+  }
+  function leadHits(x,query) {
+    const matches=!query || [x.term,x.query].some(value=>fold(value).includes(query));
+    return (byLead.get(x.term)||[]).filter(({hit,field})=>
+      (!source || source===hit.source) && (matches || [hit[field],hit.url,hit.source,hit.locator]
+        .some(value=>fold(value).includes(query))));
+  }
+  function leadCard(x,query) {
+    const el=node("article"), meta=node("div",undefined,"meta");
+    meta.append(node("span",t(leadKey(x.kind)),"position"),
+      node("span",t(leadKey(x.status)),x.status==="checked" ? "tag ok" : "tag skipped"),
+      node("span",x.urls+" "+t("urls")+" · "+x.hosts+" "+t("hosts")));
+    el.append(meta,node("h3",x.term));
+    const entries=leadHits(x,query);
+    const {hit,field}=entries.find(v=>v.hit.id===x.example.hit_id) || entries[0];
+    el.append(detailBlock({hit,item:{field,status:"match"}}));
+    el.append(node("p",(en?"Follow-up query · ":"追查词 · ")+x.query,"mono"));
+    if (x.planned_tasks) {
+      el.append(node("p",en
+        ? x.completed_tasks+"/"+x.planned_tasks+" tasks completed · "+x.returned_urls+" URLs returned · "+x.new_matching_urls+(x.new_matching_urls===1?" new match":" new matches")
+        : "完成 "+x.completed_tasks+"/"+x.planned_tasks+" 项 · 返回 "+x.returned_urls+" 个网址 · 新增 "+x.new_matching_urls+" 个匹配网址","meta"));
+    }
+    const actions=node("div",undefined,"leadActions");
+    for (const key of (x.planned_tasks ? ["leadShow","leadLog"] : ["leadShow"])) {
+      const button=node("button",t(key));
+      button.type="button";
+      button.onclick=()=>{
+        const log=key==="leadLog";
+        tab=log?"jobs":"results";page=1;facet="";detail="";
+        leadTerm=log?"":x.term;
+        if (log) source="";
+        $("filter").value=log?x.query:"";
+        draw();
+        $(tab).focus({preventScroll:true});
+        $("collection").scrollIntoView();
+      };
+      actions.append(button);
+    }
+    el.append(actions);
     return el;
   }
   function jobCard(x) {
@@ -287,6 +356,10 @@
     return el;
   }
   function match(x,query) {
+    if (tab==="leads") {
+      if (facet && facet!==leadKey(x.status) && facet!==leadKey(x.kind)) return false;
+      return leadHits(x,query).length>0;
+    }
     if (tab==="jobs") {
       if (source && source!==x.source) return false;
       if (facet==="unresolvedOnly" && !a.unresolved_jobs.includes(x.key)) return false;
@@ -304,16 +377,18 @@
     return x.hits.some(id=>accepts(hits[id-1],x,query));
   }
   function show() {
-    const rows=tab==="jobs" ? a.jobs : results;
+    const rows=tab==="jobs" ? a.jobs : tab==="leads" ? leads : results;
     const query=fold($("filter").value.trim());
     const visible=rows.filter(x=>match(x,query));
     const pages=Math.max(1,Math.ceil(visible.length/limit));
     page=Math.max(1,Math.min(pages,page));
     $("page").textContent=page+" / "+pages;
     $("prev").disabled=page===1; $("next").disabled=page===pages;
-    $("current").textContent=[source||t("all"),detail,visible.length+" / "+rows.length,t(tab==="jobs"?"plan":"urls")].filter(Boolean).join(" · ");
+    const label=tab==="jobs"?"plan":tab==="leads"?"leads":"urls";
+    $("current").textContent=[source||t("all"),leadTerm||detail,visible.length+" / "+rows.length,t(label)].filter(Boolean).join(" · ");
     $("cards").replaceChildren();
-    for (const x of visible.slice((page-1)*limit,page*limit)) $("cards").append(tab==="jobs"?jobCard(x):resultCard(x,query));
+    const render=tab==="jobs"?jobCard:tab==="leads"?leadCard:resultCard;
+    for (const x of visible.slice((page-1)*limit,page*limit)) $("cards").append(render(x,query));
     if (!visible.length) $("cards").append(node("p",t("none")));
   }
   function draw(){ headline();checklist();sources();tabs();show(); }
@@ -321,8 +396,11 @@
   $("lang").onclick=()=>{en=1-en;draw();};
   $("filter").oninput=()=>{page=1;show();};
   $("facet").onchange=()=>{page=1;facet=$("facet").value;show();};
-  $("reset").onclick=()=>{page=1;source="";facet="";detail="";$("filter").value="";draw();};
-  for (const key of ["results","jobs"]) $(key).onclick=()=>{tab=key;page=1;facet="";detail="";checklist();tabs();show();};
+  $("reset").onclick=()=>{page=1;source="";facet="";detail="";leadTerm="";$("filter").value="";draw();};
+  for (const key of ["results","leads","jobs"]) $(key).onclick=()=>{
+    if (tab!==key) $("filter").value="";
+    tab=key;page=1;facet="";detail="";leadTerm="";checklist();tabs();show();
+  };
   for (const key of ["prev","next"]) $(key).onclick=()=>{page+=key==="next"?1:-1;show();$("collection").scrollIntoView();};
   draw();
 })();

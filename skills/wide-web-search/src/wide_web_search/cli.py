@@ -10,7 +10,7 @@ from pathlib import Path
 from . import __version__
 from .analysis import analyze
 from .catalog import settings, source_list
-from .demo import demo
+from .demo import demo, discovery_demo
 from .engine import search
 from .exchange import compare, load, merge
 from .integrity import verify
@@ -150,6 +150,11 @@ def parser():
                 help="Override passage matching terms, repeatable",
             )
             cmd.add_argument("--timeout", type=float, default=10)
+        if operation == "demo":
+            cmd.add_argument(
+                "--discovery", action="store_true",
+                help="Simulate a first pass and two factual follow-ups offline",
+            )
         if operation in ("verify", "rebuild"):
             cmd.add_argument("run", type=Path)
         if operation in ("search", "demo", "merge", "read", "rebuild"):
@@ -381,8 +386,10 @@ def execute(args):
             doc = read_pages(
                 args.run, args.host, limit=args.limit, terms=args.term, timeout=args.timeout
             )
+        elif command == "demo":
+            doc = discovery_demo() if args.discovery else demo()
         else:
-            doc = demo() if command == "demo" else merge(args.run, args.files)
+            doc = merge(args.run, args.files)
         fresh(folder)
     export(doc, folder)
     info = summary(doc, args.top)

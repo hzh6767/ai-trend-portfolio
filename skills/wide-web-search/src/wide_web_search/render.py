@@ -88,6 +88,24 @@ def markdown(doc: Research) -> str:
             if row.get("dates"):
                 values = ", ".join(f"{k} × {v}" for k, v in row["dates"].items())
                 lines += ["", f"文中日期 · {escape(row['text'])} · {values}。???? 表示未写明年份。"]
+    leads = a.get("leads", {}).get("items", [])
+    if leads:
+        state = {"new": "未计划", "pending": "尚未完成", "partial": "部分完成", "checked": "追查完成"}
+        lines += [
+            "", "## 发现的线索", "",
+            f"整理出 {len(leads)} 个新词。这里展示前 30 项，完整清单见离线报告或 leads 命令。"
+            "完成指收到响应。核实事实还需查看原文。",
+            "",
+            "| 线索 | 提及网址 | 查询进度 | 新增匹配网址 | 例证 |",
+            "| --- | ---: | --- | ---: | --- |",
+        ]
+        for item in leads[:30]:
+            sample = doc.hits[item["example"]["hit_id"] - 1]
+            link = f"[{escape(sample['source'])} #{sample['id']}](<{md_url(sample['url'])}>)"
+            lines.append(
+                f"| {escape(item['term'])} | {item['urls']} | {state[item['status']]} | "
+                f"{item['new_matching_urls']} | {link} |"
+            )
     lines += ["", "## 网页检索待补充", ""]
     lines += ["- " + escape(q) for q in a["pending_web_queries"]] or [
         "- 已有网页线索，仍需核实原文。"
