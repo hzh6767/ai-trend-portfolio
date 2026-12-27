@@ -6,7 +6,7 @@ Schema-first validation for JSON returned by LLMs. It extracts fenced JSON, reje
 python -m structured_output_guard --schema schema.json --response response.txt
 ```
 
-Supported keywords are `type`, `required`, `properties`, `items`, `enum`, and `additionalProperties`. The validator is deliberately deterministic so it can sit between an LLM and an automation pipeline.
+Supported keywords are `type`, `required`, `properties`, `items`, `enum`, and `additionalProperties`. `additionalProperties` takes a boolean. Object keywords and `items` imply the matching container when `type` is absent. Unsupported constraints and malformed subschemas are rejected even for absent fields or empty arrays. Both files are checked for duplicate keys and non-finite numbers. A failed check returns JSON and exit code 2.
 
 ## Development
 

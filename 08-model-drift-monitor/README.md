@@ -7,4 +7,14 @@ python -m model_drift_monitor --demo
 python -m unittest discover -s tests -v
 ```
 
-This is intentionally a small monitoring primitive: it does not load a model, call a service, or infer labels. Feed it already-collected feature values and choose thresholds appropriate to the application.
+To check a local report, save the following as `windows.json`.
+
+```json
+{
+  "baseline": {"latency_ms": [80, 95, 100], "region": ["east", "west"]},
+  "current": {"latency_ms": [180, 195, 200], "region": ["west", "west"]},
+  "thresholds": {"latency_ms": 0.2, "region": 0.05}
+}
+```
+
+Run `python -m model_drift_monitor --input windows.json --json --fail-on-drift`. Invalid data returns exit code 2. With the optional gate enabled, detected drift returns 3. Use `--bins` to adjust histogram resolution from the default of 10.

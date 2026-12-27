@@ -36,11 +36,40 @@ class ObserverTests(unittest.TestCase):
             summarize([[]])
 
     def test_null_token_fields_fall_back_to_estimate(self):
-        result = summarize([
-            {"model": "gpt-4o-mini", "prompt": "abcd", "completion": "abcd", "input_tokens": None, "output_tokens": None}
-        ])
+        result = summarize(
+            [
+                {
+                    "model": "gpt-4o-mini",
+                    "prompt": "abcd",
+                    "completion": "abcd",
+                    "input_tokens": None,
+                    "output_tokens": None,
+                }
+            ]
+        )
         self.assertEqual(result["calls"], 1)
         self.assertGreater(result["by_model"]["gpt-4o-mini"]["tokens"], 0)
+
+    def test_decimal_budget_boundary_and_first_excess(self):
+        records = [{"model": "test", "input_tokens": 1_000_000}] * 4
+        prices = {"test": (0.1, 0.0)}
+        result = summarize(iter(records[:3]), budget=0.3, prices=prices)
+        self.assertTrue(result["within_budget"])
+        self.assertIsNone(result["first_over_budget_call"])
+        self.assertEqual(result["by_model"]["test"]["cost"], 0.3)
+        excess = summarize(records, budget=0.3, prices=prices)
+        self.assertFalse(excess["within_budget"])
+        self.assertEqual(excess["first_over_budget_call"], 4)
+        self.assertEqual(excess["remaining"], -0.1)
+
+    def test_invalid_prices_and_budgets_fail_even_on_zero_usage(self):
+        for value in (-1, True, float("nan"), float("inf"), "0.1"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                summarize([], budget=value)
+            with self.subTest(price=value), self.assertRaises(ValueError):
+                summarize([{"model": "test"}], prices={"test": (0, value)})
+        with self.assertRaises(ValueError):
+            summarize([{"model": "test", "input_tokens": 10**400}], prices={"test": (1, 0)})
 
 
 if __name__ == "__main__":

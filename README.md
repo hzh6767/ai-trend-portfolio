@@ -21,23 +21,25 @@ Every project is self-contained, uses the Python standard library at runtime, ha
 
 ## Run Everything
 
-From this repository root:
+Use Python 3.10 or newer on Linux, macOS or Windows. The runner uses the selected interpreter and the local source for each project. No installation step is needed.
 
-```powershell
-./run_all_checks.ps1 -Python python
+```sh
+python run_all_checks.py
 ```
 
-On this workstation the verified interpreter is `E:\anaconda3\python.exe`:
+PowerShell users can select an interpreter with `./run_all_checks.ps1 -Python python`. The runner executes each unit suite, compiles the source and tests, then checks all ten CLIs with disposable offline examples. It verifies both the output and expected exit code, including the scanner's blocked demo.
 
-```powershell
-.\run_all_checks.ps1 -Python E:\anaconda3\python.exe
-```
+## Working with your own data
 
-The script runs each project's tests, bytecode compilation, and deterministic demo where available. A non-zero result stops the run.
+* [Model drift](08-model-drift-monitor) compares two local data windows with optional thresholds and a CI exit gate.
+* [Tool contracts](09-tool-contract-checker) checks JSON arguments and a user-supplied contract without running a tool.
+* [Cost](ai-cost-observer) and [trace](agent-trace-analyzer) analysis read JSONL incrementally. Budget comparisons use decimal arithmetic.
+* [Structured output](structured-output-guard) rejects ambiguous JSON, unsupported constraints and non-finite numbers.
+* [Prompt scanning](prompt-injection-firewall) can omit source text and matched spans from reports.
 
 ## Audit Boundary
 
-The projects are intentionally offline and deterministic. Inputs are treated as untrusted data, malformed records fail closed, and the demos do not contact model providers. This portfolio is a set of focused engineering references, not a hosted service or a claim of model quality.
+The projects are intentionally offline and deterministic. Inputs are treated as untrusted data, malformed records fail closed, and the demos do not contact model providers. Use these examples as engineering references. Validate thresholds and prices against the data and providers you actually use.
 
 ## License
 

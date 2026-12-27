@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import argparse
 import json
-from typing import Sequence
+from collections.abc import Sequence
 
-from .router import Endpoint, RouteRequest, Router
+from .router import Endpoint, NoRouteAvailable, Router, RouteRequest
 
 
 def demo_router() -> Router:
@@ -36,16 +36,23 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     router = demo_router()
-    request = RouteRequest(
-        args.input_tokens,
-        args.max_output_tokens,
-        frozenset(args.capability),
-        args.max_cost,
-        args.max_latency_ms,
-        args.min_quality,
-        args.strategy,
-    )
-    decision = router.route(request)
+    try:
+        request = RouteRequest(
+            args.input_tokens,
+            args.max_output_tokens,
+            frozenset(args.capability),
+            args.max_cost,
+            args.max_latency_ms,
+            args.min_quality,
+            args.strategy,
+        )
+        decision = router.route(request)
+    except (ValueError, NoRouteAvailable) as exc:
+        result = {"error": str(exc)}
+        if isinstance(exc, NoRouteAvailable):
+            result["rejected"] = [item.as_dict() for item in exc.rejected]
+        print(json.dumps(result, sort_keys=True) if args.json else str(exc))
+        return 3 if isinstance(exc, NoRouteAvailable) else 2
     if args.json:
         print(json.dumps(decision.as_dict(), indent=2, sort_keys=True))
     else:
@@ -55,4 +62,3 @@ def main(argv: Sequence[str] | None = None) -> int:
         for rejection in decision.rejected:
             print(f"rejected: {rejection.model_id} ({', '.join(rejection.reasons)})")
     return 0
-

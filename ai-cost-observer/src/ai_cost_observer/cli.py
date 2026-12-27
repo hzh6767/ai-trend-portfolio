@@ -8,14 +8,23 @@ from pathlib import Path
 from .observer import summarize
 
 
+def _records(stream):
+    for number, line in enumerate(stream, 1):
+        if line.strip():
+            try:
+                yield json.loads(line)
+            except (ValueError, RecursionError) as exc:
+                raise ValueError(f"invalid JSON on line {number}") from exc
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Analyze JSONL LLM logs without contacting a provider")
     parser.add_argument("--input", required=True, type=Path)
     parser.add_argument("--budget", type=float)
     args = parser.parse_args(argv)
     try:
-        records = [json.loads(line) for line in args.input.read_text(encoding="utf-8").splitlines() if line.strip()]
-        result = summarize(records, budget=args.budget)
+        with args.input.open(encoding="utf-8") as stream:
+            result = summarize(_records(stream), budget=args.budget)
     except (OSError, json.JSONDecodeError, ValueError, TypeError) as exc:
         print(json.dumps({"error": str(exc)}))
         return 2

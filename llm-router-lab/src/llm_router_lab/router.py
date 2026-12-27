@@ -2,8 +2,21 @@
 
 from __future__ import annotations
 
+import math
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from typing import Iterable, Mapping
+from decimal import Decimal
+
+
+def _finite(value: object) -> bool:
+    try:
+        return type(value) in (int, float) and math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def _positive_int(value: object) -> bool:
+    return type(value) is int and value > 0
 
 
 _WEIGHTS: Mapping[str, tuple[float, float, float, float]] = {
@@ -29,13 +42,15 @@ class Endpoint:
     healthy: bool = True
 
     def __post_init__(self) -> None:
-        if not self.model_id.strip():
+        if not isinstance(self.model_id, str) or not self.model_id.strip():
             raise ValueError("model_id must not be empty")
-        if self.cost_per_1k_tokens < 0:
+        if not _finite(self.cost_per_1k_tokens) or self.cost_per_1k_tokens < 0:
             raise ValueError("cost_per_1k_tokens must be non-negative")
-        if self.p95_latency_ms <= 0 or self.context_window <= 0:
+        if not _positive_int(self.p95_latency_ms) or not _positive_int(self.context_window):
             raise ValueError("latency and context_window must be positive")
-        if not 0 <= self.quality <= 1:
+        if not isinstance(self.healthy, bool):
+            raise TypeError("healthy must be a boolean")
+        if not _finite(self.quality) or not 0 <= self.quality <= 1:
             raise ValueError("quality must be in [0, 1]")
 
 
@@ -52,13 +67,13 @@ class RouteRequest:
     strategy: str = "balanced"
 
     def __post_init__(self) -> None:
-        if self.input_tokens < 0 or self.max_output_tokens < 0:
+        if any(type(n) is not int or n < 0 for n in (self.input_tokens, self.max_output_tokens)):
             raise ValueError("token counts must be non-negative")
-        if self.max_cost is not None and self.max_cost < 0:
+        if self.max_cost is not None and (not _finite(self.max_cost) or self.max_cost < 0):
             raise ValueError("max_cost must be non-negative")
-        if self.max_latency_ms is not None and self.max_latency_ms <= 0:
+        if self.max_latency_ms is not None and not _positive_int(self.max_latency_ms):
             raise ValueError("max_latency_ms must be positive")
-        if not 0 <= self.min_quality <= 1:
+        if not _finite(self.min_quality) or not 0 <= self.min_quality <= 1:
             raise ValueError("min_quality must be in [0, 1]")
         if self.strategy not in _WEIGHTS:
             raise ValueError(f"strategy must be one of {', '.join(_WEIGHTS)}")
@@ -142,7 +157,7 @@ class Router:
         ids = [endpoint.model_id for endpoint in self._endpoints]
         if len(ids) != len(set(ids)):
             raise ValueError("endpoint model_id values must be unique")
-        if failure_threshold < 1:
+        if not _positive_int(failure_threshold):
             raise ValueError("failure_threshold must be positive")
         self._failure_threshold = failure_threshold
         self._health = {endpoint.model_id: _Health(endpoint.healthy) for endpoint in self._endpoints}
@@ -152,7 +167,9 @@ class Router:
         return self._endpoints
 
     def set_health(self, model_id: str, healthy: bool) -> None:
-        self._health_for(model_id).healthy = bool(healthy)
+        if not isinstance(healthy, bool):
+            raise TypeError("healthy must be a boolean")
+        self._health_for(model_id).healthy = healthy
         if healthy:
             self._health_for(model_id).consecutive_failures = 0
 
@@ -196,9 +213,10 @@ class Router:
             missing = request.required_capabilities - endpoint.capabilities
             if missing:
                 reasons.append("missing_capability:" + ",".join(sorted(missing)))
-            estimated_cost = endpoint.cost_per_1k_tokens * request.required_context / 1000
-            if request.max_cost is not None and estimated_cost > request.max_cost:
-                reasons.append("cost_budget")
+            if request.max_cost is not None:
+                estimated_cost = Decimal(str(endpoint.cost_per_1k_tokens)) * request.required_context / 1000
+                if estimated_cost > Decimal(str(request.max_cost)):
+                    reasons.append("cost_budget")
             if request.max_latency_ms is not None and endpoint.p95_latency_ms > request.max_latency_ms:
                 reasons.append("latency_budget")
             if endpoint.quality < request.min_quality:
@@ -224,4 +242,3 @@ class Router:
             scores.append(CandidateScore(endpoint.model_id, score, quality, cost, latency, context))
         scores.sort(key=lambda item: (-item.score, item.model_id))
         return RouteDecision(scores[0].model_id, tuple(scores), tuple(rejected))
-

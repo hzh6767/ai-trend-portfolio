@@ -47,6 +47,33 @@ class EvaluatorTests(unittest.TestCase):
         self.assertEqual(result.metrics["grounding"], 0.0)
         self.assertTrue(result.findings)
 
+    def test_recall_requires_supported_citations(self):
+        case = EvaluationCase.from_values(
+            "q",
+            "claim",
+            [EvidenceDocument("a", "unrelated")],
+            citations=["a", "missing"],
+            reference_citations=["a", "missing"],
+        )
+        self.assertEqual(evaluate_case(case).metrics["citation_recall"], 0.0)
+
+    def test_grounding_keeps_unpunctuated_lines_and_chinese_sentences(self):
+        for text, evidence in (("order\nmissing", "order"), ("退款政策。运输费用！", "退款政策")):
+            case = EvaluationCase.from_values("q", text, [EvidenceDocument("doc", evidence)])
+            self.assertEqual(evaluate_case(case).metrics["grounding"], 0.5)
+        self.assertGreater(token_f1("退款", "退款政策"), 0.0)
+
+    def test_duplicate_id_uses_only_the_first_document(self):
+        case = EvaluationCase.from_values(
+            "claim",
+            "claim",
+            [EvidenceDocument("doc", "unrelated"), EvidenceDocument("doc", "claim")],
+            citations=["doc"],
+        )
+        result = evaluate_case(case)
+        for key in ("context_precision", "citation_precision", "grounding"):
+            self.assertEqual(result.metrics[key], 0.0)
+
     def test_cli_demo_emits_json(self):
         result = subprocess.run(
             [sys.executable, "-m", "rag_eval_kit", "--demo", "--json"],
@@ -62,4 +89,3 @@ class EvaluatorTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-

@@ -24,6 +24,8 @@ The CLI exits with status `2` when the configured policy blocks the input and
 `0` when it is allowed. Use `--file PATH` for local text; `--text` and `--file`
 are mutually exclusive.
 
+Use `--json --omit-text` for logs that must omit the input and matched text. Rule IDs, offsets, scores and remediation hints remain available. The score ranges from 0 to 100, and the blocking threshold must be an integer from 1 to 100. File and policy errors return 1.
+
 ## Detection model
 
 Text is normalized with Unicode NFKC and invisible format characters are

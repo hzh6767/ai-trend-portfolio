@@ -6,17 +6,19 @@ useful as a fast lower-bound signal in tests and local evaluation pipelines.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import re
-from typing import Iterable, Mapping, Sequence
+import unicodedata
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, replace
 
-
-_TOKEN_RE = re.compile(r"\w+", re.UNICODE)
-_SENTENCE_RE = re.compile(r"[^.!?\n]+(?:[.!?]+|$)")
+_HAN = r"\u3400-\u4dbf\u4e00-\u9fff"
+_TOKEN_RE = re.compile(rf"[{_HAN}]|[^\W{_HAN}]+")
+_SENTENCE_RE = re.compile(r"[!?。！？\r\n]+|(?<!\d)\.|\.(?!\d)")
 
 
 def _tokens(text: str) -> frozenset[str]:
-    return frozenset(token.casefold() for token in _TOKEN_RE.findall(text or ""))
+    normalized = unicodedata.normalize("NFKC", text or "").casefold()
+    return frozenset(_TOKEN_RE.findall(normalized))
 
 
 def token_f1(left: str, right: str) -> float:
@@ -68,7 +70,7 @@ class EvaluationCase:
         citations: Iterable[str] = (),
         relevant_document_ids: Iterable[str] = (),
         reference_citations: Iterable[str] = (),
-    ) -> "EvaluationCase":
+    ) -> EvaluationCase:
         return cls(
             query=query,
             answer=answer,
@@ -101,9 +103,7 @@ def _context_metrics(case: EvaluationCase) -> tuple[float, float]:
     else:
         query_tokens = _tokens(case.query)
         relevant = {
-            document.document_id
-            for document in case.retrieved
-            if query_tokens & _tokens(document.text)
+            document.document_id for document in case.retrieved if query_tokens & _tokens(document.text)
         }
     precision = len(relevant) / len(retrieved_ids) if retrieved_ids else 0.0
     if case.relevant_document_ids:
@@ -122,18 +122,20 @@ def _citation_metrics(case: EvaluationCase) -> tuple[float, float]:
         document_id
         for document_id in cited
         if document_id in documents
-        and any(token_f1(sentence, documents[document_id].text) >= 0.15 for sentence in _sentences(case.answer))
+        and any(
+            token_f1(sentence, documents[document_id].text) >= 0.15 for sentence in _sentences(case.answer)
+        )
     }
     precision = len(valid_citations) / len(cited) if cited else 0.0
     if case.reference_citations:
-        recall = len(cited & set(case.reference_citations)) / len(case.reference_citations)
+        recall = len(valid_citations & case.reference_citations) / len(case.reference_citations)
     else:
         recall = 0.0
     return precision, recall
 
 
 def _sentences(answer: str) -> tuple[str, ...]:
-    return tuple(match.group(0).strip() for match in _SENTENCE_RE.finditer(answer or "") if match.group(0).strip())
+    return tuple(part.strip() for part in _SENTENCE_RE.split(answer or "") if _tokens(part))
 
 
 def _grounding(case: EvaluationCase) -> float:
@@ -141,8 +143,7 @@ def _grounding(case: EvaluationCase) -> float:
     if not sentences or not case.retrieved:
         return 0.0
     return sum(
-        max(token_f1(sentence, document.text) for document in case.retrieved)
-        for sentence in sentences
+        max(token_f1(sentence, document.text) for document in case.retrieved) for sentence in sentences
     ) / len(sentences)
 
 
@@ -154,6 +155,10 @@ def evaluate_case(case: EvaluationCase) -> EvaluationResult:
     repeating the same citation.
     """
 
+    evidence: dict[str, EvidenceDocument] = {}
+    for document in case.retrieved:
+        evidence.setdefault(document.document_id, document)
+    case = replace(case, retrieved=tuple(evidence.values()))
     context_precision, context_recall = _context_metrics(case)
     citation_precision, citation_recall = _citation_metrics(case)
     metrics = {
@@ -170,6 +175,8 @@ def evaluate_case(case: EvaluationCase) -> EvaluationResult:
         findings.append("one or more known relevant documents were not retrieved")
     if metrics["citation_precision"] < 1.0:
         findings.append("at least one citation is missing, unknown, or weakly supported")
+    if case.reference_citations and metrics["citation_recall"] < 1.0:
+        findings.append("one or more reference citations lack supporting evidence")
     if metrics["grounding"] < 0.5:
         findings.append("answer claims have weak lexical support in retrieved context")
     if not findings:

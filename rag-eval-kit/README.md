@@ -26,7 +26,7 @@ Evaluate a custom case with repeated context arguments:
 ```text
 python -m rag_eval_kit --query "refund window" \
   --answer "Customers can request a refund within 30 days." \
-  --context policy::Refunds are available within 30 days of purchase. \
+  --context "policy::Refunds are available within 30 days of purchase." \
   --citation policy
 ```
 
@@ -38,9 +38,11 @@ python -m rag_eval_kit --query "refund window" \
 * **Context recall**: gold relevant document IDs found in the retrieved set.
 * **Citation precision**: cited documents that exist and support at least one
   answer claim divided by unique cited documents.
-* **Citation recall**: gold citation IDs found in the cited set.
+* **Citation recall** counts reference IDs with a citation supported by retrieved evidence.
 * **Grounding**: mean best token-F1 between each non-empty answer sentence and
   an evidence document.
+
+The evaluator keeps the first document for each ID. It recognizes unpunctuated lines and Chinese sentence boundaries and splits Han text into characters for lexical comparison.
 
 All scores are in the inclusive range `[0, 1]`. Empty inputs are handled
 explicitly rather than producing NaN values. This is a lightweight signal for

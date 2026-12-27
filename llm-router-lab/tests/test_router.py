@@ -8,7 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from llm_router_lab import Endpoint, NoRouteAvailable, RouteRequest, Router
+from llm_router_lab import Endpoint, NoRouteAvailable, Router, RouteRequest
 
 
 def make_router() -> Router:
@@ -42,7 +42,9 @@ class RouterTests(unittest.TestCase):
         router.set_health("fast", False)
         decision = router.route(RouteRequest(100, 100, strategy="latency"))
         self.assertNotEqual(decision.selected_model, "fast")
-        self.assertIn("unhealthy", next(item for item in decision.rejected if item.model_id == "fast").reasons)
+        self.assertIn(
+            "unhealthy", next(item for item in decision.rejected if item.model_id == "fast").reasons
+        )
 
     def test_failure_threshold_and_success_recovery(self):
         router = Router([Endpoint("x", "test", 1, 100, 1000)], failure_threshold=2)
@@ -58,7 +60,33 @@ class RouterTests(unittest.TestCase):
         with self.assertRaises(NoRouteAvailable) as caught:
             router.route(RouteRequest(100, 100, frozenset({"vision"})))
         self.assertTrue(caught.exception.rejected)
-        self.assertTrue(any("missing_capability:vision" in item.reasons for item in caught.exception.rejected))
+        self.assertTrue(
+            any("missing_capability:vision" in item.reasons for item in caught.exception.rejected)
+        )
+
+    def test_input_constraints_reject_nonfinite_and_boolean_limits(self):
+        for field in ({"max_cost": float("nan")}, {"max_cost": True}, {"max_latency_ms": 1.5}):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                RouteRequest(1, 1, **field)
+        with self.assertRaises(ValueError):
+            Endpoint("x", "test", float("inf"), 100, 200)
+        with self.assertRaises(ValueError):
+            RouteRequest(True, 1)
+        with self.assertRaises(TypeError):
+            make_router().set_health("fast", "false")
+
+    def test_cli_reports_each_rejection_without_a_traceback(self):
+        response = subprocess.run(
+            [sys.executable, "-m", "llm_router_lab", "--capability", "absent", "--json"],
+            cwd=ROOT,
+            env={**os.environ, "PYTHONPATH": str(ROOT / "src")},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(response.returncode, 3)
+        self.assertEqual(len(json.loads(response.stdout)["rejected"]), 3)
+        self.assertEqual(response.stderr, "")
 
     def test_cli_demo_emits_json(self):
         completed = subprocess.run(
@@ -75,4 +103,3 @@ class RouterTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-

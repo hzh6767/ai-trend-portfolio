@@ -14,12 +14,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--response", required=True, type=Path)
     args = parser.parse_args(argv)
     try:
-        schema = json.loads(args.schema.read_text(encoding="utf-8"))
+        schema = extract_json(args.schema.read_text(encoding="utf-8"))
         value = validate(extract_json(args.response.read_text(encoding="utf-8")), schema)
-    except (OSError, json.JSONDecodeError, ValidationError) as exc:
-        print(json.dumps({"valid": False, "error": str(exc)}, ensure_ascii=False))
+    except (OSError, UnicodeError, ValidationError) as exc:
+        print(json.dumps({"valid": False, "error": str(exc)}))
         return 2
-    print(json.dumps({"valid": True, "value": value}, ensure_ascii=False, sort_keys=True))
+    print(json.dumps({"valid": True, "value": value}, sort_keys=True))
     return 0
 
 

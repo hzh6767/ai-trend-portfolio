@@ -17,10 +17,16 @@ def main(argv: list[str] | None = None) -> int:
     try:
         text = args.text if args.text is not None else args.file.read_text(encoding="utf-8")
         redacted, findings = redact(text)
-    except OSError as exc:
+    except (OSError, UnicodeError) as exc:
         print(json.dumps({"error": str(exc)}))
         return 2
-    print(json.dumps({"redacted": redacted, "findings": findings_as_dicts(findings), "count": len(findings)}, ensure_ascii=False, sort_keys=True))
+    print(
+        json.dumps(
+            {"redacted": redacted, "findings": findings_as_dicts(findings), "count": len(findings)},
+            ensure_ascii=False,
+            sort_keys=True,
+        )
+    )
     return 0
 
 

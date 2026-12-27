@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import math
+from bisect import bisect_right
+from collections import Counter
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 _EPSILON = 1e-12
@@ -42,17 +44,24 @@ class DriftReport:
         return {"drifted": list(self.drifted), "metrics": [metric.as_dict() for metric in self.metrics]}
 
 
+def _finite(value: Any) -> bool:
+    try:
+        return type(value) in (int, float) and math.isfinite(value)
+    except OverflowError:
+        return False
+
+
 def _is_numeric(values: Sequence[Any]) -> bool:
-    return bool(values) and all(isinstance(value, (int, float)) and not isinstance(value, bool) for value in values)
+    return bool(values) and all(
+        isinstance(value, (int, float)) and not isinstance(value, bool) for value in values
+    )
 
 
 def _histogram(values: Sequence[float], edges: Sequence[float]) -> list[int]:
     counts = [0] * (len(edges) - 1)
+    cuts = edges[1:-1]
     for value in values:
-        index = 0
-        while index < len(edges) - 2 and value >= edges[index + 1]:
-            index += 1
-        counts[index] += 1
+        counts[bisect_right(cuts, value)] += 1
     return counts
 
 
@@ -66,7 +75,9 @@ def _psi(baseline: Sequence[int], current: Sequence[int]) -> float:
     return score
 
 
-def _numeric_metric(feature: str, baseline: Sequence[float], current: Sequence[float], threshold: float, bins: int) -> DriftMetric:
+def _numeric_metric(
+    feature: str, baseline: Sequence[float], current: Sequence[float], threshold: float, bins: int
+) -> DriftMetric:
     low, high = min(baseline), max(baseline)
     if low == high:
         # A constant baseline collapses to one bin; widen the range with the
@@ -77,28 +88,45 @@ def _numeric_metric(feature: str, baseline: Sequence[float], current: Sequence[f
         edges = [low - 0.5, high + 0.5]
     else:
         width = (high - low) / bins
+        if not math.isfinite(width):
+            raise ValueError(f"feature {feature!r} range exceeds histogram limits")
         edges = [low + width * index for index in range(bins)] + [high]
     base_counts = _histogram(baseline, edges)
     current_counts = _histogram(current, edges)
     score = _psi(base_counts, current_counts)
-    return DriftMetric(feature, "numeric", score, threshold, "drift" if score >= threshold else "ok", {"baseline_counts": base_counts, "current_counts": current_counts})
+    return DriftMetric(
+        feature,
+        "numeric",
+        score,
+        threshold,
+        "drift" if score >= threshold else "ok",
+        {"baseline_counts": base_counts, "current_counts": current_counts},
+    )
 
 
-def _categorical_metric(feature: str, baseline: Sequence[Any], current: Sequence[Any], threshold: float) -> DriftMetric:
-    categories = sorted(set(baseline) | set(current), key=lambda value: (type(value).__name__, repr(value)))
-    base_total, current_total = len(baseline), len(current)
-    base_probs = {category: baseline.count(category) / base_total for category in categories}
-    current_probs = {category: current.count(category) / current_total for category in categories}
+def _categorical_metric(
+    feature: str, baseline: Sequence[Any], current: Sequence[Any], threshold: float
+) -> DriftMetric:
+    # Include the type so a True category cannot silently absorb a numeric 1.
+    base = Counter((type(v).__name__, v) for v in baseline)
+    recent = Counter((type(v).__name__, v) for v in current)
+    categories = sorted(base.keys() | recent.keys(), key=lambda item: (item[0], repr(item[1])))
     score = 0.0
     for category in categories:
-        midpoint = (base_probs[category] + current_probs[category]) / 2
-        if midpoint:
-            if base_probs[category]:
-                score += 0.5 * base_probs[category] * math.log(base_probs[category] / midpoint)
-            if current_probs[category]:
-                score += 0.5 * current_probs[category] * math.log(current_probs[category] / midpoint)
-    details = {"categories": [repr(category) for category in categories], "baseline_counts": [baseline.count(category) for category in categories], "current_counts": [current.count(category) for category in categories]}
-    return DriftMetric(feature, "categorical", score, threshold, "drift" if score >= threshold else "ok", details)
+        p, q = base[category] / len(baseline), recent[category] / len(current)
+        midpoint = (p + q) / 2
+        if p:
+            score += 0.5 * p * math.log(p / midpoint)
+        if q:
+            score += 0.5 * q * math.log(q / midpoint)
+    details = {
+        "categories": [repr(value) for _, value in categories],
+        "baseline_counts": [base[category] for category in categories],
+        "current_counts": [recent[category] for category in categories],
+    }
+    return DriftMetric(
+        feature, "categorical", score, threshold, "drift" if score >= threshold else "ok", details
+    )
 
 
 def monitor(
@@ -109,13 +137,27 @@ def monitor(
     bins: int = 10,
 ) -> DriftReport:
     """Compare same-named feature collections and return deterministic metrics."""
-    if bins < 2:
-        raise ValueError("bins must be at least 2")
+    if type(bins) is not int or not 2 <= bins <= 100_000:
+        raise ValueError("bins must be an integer between 2 and 100000")
+    for window in (baseline, current):
+        if not isinstance(window, Mapping) or not window or any(not isinstance(k, str) for k in window):
+            raise ValueError("windows must be non-empty mappings of named features")
+        for key, values in window.items():
+            if not isinstance(values, Sequence) or isinstance(values, (str, bytes)):
+                raise ValueError(f"feature {key!r} must contain an array of values")  # noqa: TRY004 - input schema
+            for value in values:
+                if value is not None and type(value) not in (int, float, bool, str):
+                    raise ValueError(f"feature {key!r} must contain scalar values")
+                if type(value) in (int, float) and not _finite(value):
+                    raise ValueError(f"feature {key!r} must contain finite numbers")
     if set(baseline) != set(current):
         missing = sorted(set(baseline) - set(current))
         extra = sorted(set(current) - set(baseline))
         raise ValueError(f"feature keys differ (missing={missing}, extra={extra})")
-    thresholds = thresholds or {}
+    if thresholds is None:
+        thresholds = {}
+    if not isinstance(thresholds, Mapping) or set(thresholds) - set(baseline):
+        raise ValueError("thresholds must be a mapping of known features")
     metrics: list[DriftMetric] = []
     for feature in sorted(baseline):
         base_values, current_values = list(baseline[feature]), list(current[feature])
@@ -124,8 +166,8 @@ def monitor(
         if _is_numeric(base_values) != _is_numeric(current_values):
             raise ValueError(f"feature {feature!r} changes type between windows")
         threshold = thresholds.get(feature, 0.2)
-        if threshold < 0:
-            raise ValueError("thresholds must be non-negative")
+        if not _finite(threshold) or threshold < 0:
+            raise ValueError("thresholds must be finite and non-negative")
         if _is_numeric(base_values):
             metrics.append(_numeric_metric(feature, base_values, current_values, threshold, bins))
         else:

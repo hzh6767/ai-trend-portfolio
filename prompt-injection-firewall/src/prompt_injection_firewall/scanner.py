@@ -6,11 +6,11 @@ intent. It can be placed before a model call or in a review/CI pipeline.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import re
 import unicodedata
-from typing import Iterable, Pattern
-
+from collections.abc import Iterable
+from dataclasses import dataclass
+from re import Pattern
 
 _SEVERITY_WEIGHT = {"low": 10, "medium": 25, "high": 45}
 
@@ -61,8 +61,10 @@ class ScanPolicy:
     block_high: bool = True
 
     def __post_init__(self) -> None:
-        if self.block_score < 1:
-            raise ValueError("block_score must be positive")
+        if type(self.block_score) is not int or not 1 <= self.block_score <= 100:
+            raise ValueError("block_score must be an integer from 1 to 100")
+        if not isinstance(self.block_high, bool):
+            raise TypeError("block_high must be a boolean")
 
 
 @dataclass(frozen=True)
@@ -72,10 +74,14 @@ class ScanReport:
     risk_score: int
     blocked: bool
 
-    def as_dict(self) -> dict[str, object]:
+    def as_dict(self, *, include_text: bool = True) -> dict[str, object]:
+        findings = [finding.as_dict() for finding in self.findings]
+        if not include_text:
+            for finding in findings:
+                finding.pop("matched_text")
         return {
-            "normalized_text": self.normalized_text,
-            "findings": [finding.as_dict() for finding in self.findings],
+            **({"normalized_text": self.normalized_text} if include_text else {}),
+            "findings": findings,
             "risk_score": self.risk_score,
             "blocked": self.blocked,
         }
@@ -85,7 +91,9 @@ def normalize_text(text: str) -> str:
     """Apply stable Unicode normalization and remove invisible controls."""
 
     normalized = unicodedata.normalize("NFKC", text or "")
-    return "".join(char for char in normalized if unicodedata.category(char) != "Cf" and char not in "\x00\x1b")
+    return "".join(
+        char for char in normalized if unicodedata.category(char) != "Cf" and char not in "\x00\x1b"
+    )
 
 
 def _rule(
@@ -96,7 +104,14 @@ def _rule(
     explanation: str,
     remediation: str,
 ) -> Rule:
-    return Rule(rule_id, category, severity, re.compile(expression, re.IGNORECASE | re.DOTALL), explanation, remediation)
+    return Rule(
+        rule_id,
+        category,
+        severity,
+        re.compile(expression, re.IGNORECASE | re.DOTALL),
+        explanation,
+        remediation,
+    )
 
 
 DEFAULT_RULES: tuple[Rule, ...] = (
@@ -159,7 +174,9 @@ DEFAULT_RULES: tuple[Rule, ...] = (
 )
 
 
-def scan_text(text: str, policy: ScanPolicy | None = None, rules: Iterable[Rule] = DEFAULT_RULES) -> ScanReport:
+def scan_text(
+    text: str, policy: ScanPolicy | None = None, rules: Iterable[Rule] = DEFAULT_RULES
+) -> ScanReport:
     """Scan text and return findings in stable rule/span order."""
 
     active_policy = policy or ScanPolicy()
@@ -191,4 +208,3 @@ def scan_text(text: str, policy: ScanPolicy | None = None, rules: Iterable[Rule]
         active_policy.block_high and any(finding.severity == "high" for finding in findings)
     )
     return ScanReport(normalized, tuple(findings), score, blocked)
-

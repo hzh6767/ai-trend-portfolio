@@ -13,6 +13,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--threshold", type=float, default=0.55)
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
+    if not args.query.strip() or not 0 <= args.threshold <= 1:
+        message = "provide a non-empty query and a threshold from 0 to 1"
+        print(json.dumps({"error": message}) if args.json else message)
+        return 2
     cache = SemanticCache[str](max_entries=2, similarity_threshold=args.threshold)
     cache.put("How can I reset my password?", "Open Settings > Security and choose Reset password.")
     cache.put("Where can I download invoices?", "Invoices are available under Billing.")
