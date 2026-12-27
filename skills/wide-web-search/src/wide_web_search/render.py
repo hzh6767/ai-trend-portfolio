@@ -11,6 +11,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from .analysis import Research
+from .integrity import SCHEMA, seal
 from .model import unique
 from .storage import encoded, write, write_json, write_lines
 from .urls import safe_url
@@ -158,10 +159,11 @@ def export(doc: Research, folder: Path):
     a = doc.audit
     write_lines(folder / "hits.jsonl", doc.hits)
     write_lines(folder / "results.jsonl", doc.results)
-    write_json(folder / "audit.json", a)
+    write_json(folder / "audit.json", {**a, "manifest_version": SCHEMA})
     queries = unique([*a["pending_web_queries"], *(q["text"] for q in a["terms"] + a["followups"])])
     write(folder / "queries.txt", "\n".join(queries) + "\n")
     write(folder / "pending.txt", "".join(q + "\n" for q in a["pending_web_queries"]))
     write(folder / "weak.txt", "".join(q + "\n" for q in a["weak_web_queries"]))
     write(folder / "report.md", markdown(doc))
     write(folder / "report.html", web_report(doc))
+    seal(folder)

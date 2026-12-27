@@ -22,7 +22,7 @@ from urllib.robotparser import RobotFileParser
 from .analysis import assemble
 from .catalog import settings
 from .details import phrase
-from .exchange import MAX_LINES, load
+from .exchange import MAX_LINES, load, supplementary_count
 from .model import RequestSpec, clean, short_id, term_key, unique, utc
 from .transport import AGENT, FetchError, fetch, publisher_restricts_excerpts
 from .urls import domain, safe_url
@@ -410,8 +410,8 @@ def read_pages(folder: Path, hosts: list[str], *, limit=5, terms=(), timeout=10)
         raise ValueError(
             "no unread eligible HTTPS result URLs for these terms and exact hosts. Check the reading log, www prefixes, query strings and file types"
         )
-    if len(doc.hits) + min(len(queue), limit) * 3 > MAX_LINES:
-        raise ValueError("too many combined records")
+    if supplementary_count(doc.hits) + min(len(queue), limit) * 3 > MAX_LINES:
+        raise ValueError("too many supplementary records")
     hits = list(doc.hits)
     reads = list(prior)
     access = {}

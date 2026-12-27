@@ -91,6 +91,7 @@ class Evidence(unittest.TestCase):
             set(x.name for x in self.run.iterdir()),
             {
                 "audit.json",
+                "manifest.json",
                 "hits.jsonl",
                 "results.jsonl",
                 "report.md",

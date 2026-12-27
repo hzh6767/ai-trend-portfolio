@@ -43,7 +43,7 @@ python scripts/search.py merge research/demo examples/extra.jsonl --out research
 python scripts/search.py diff research/demo research/combined --json
 ~~~
 
-合并只读本地文件，保留旧目录并重算新目录里的排序和统计。每行最大 256 KiB，合并后最多 20,000 条命中。错误会指出出错文件和行号。导入的摘录来自输入文件，程序不会替它背书。
+合并只读本地文件，保留旧目录并重算新目录里的排序和统计。每行最大 256 KiB。每个外部文件最多 20,000 行。外部导入和阅读保存的摘录累计最多 20,000 条，检索来源自身返回的记录不占这个额度。错误会指出出错文件和行号。导入的摘录来自输入文件，程序不会替它背书。
 
 `diff` 将新网址、未再出现的网址和内容有变化的记录分开。搜索排名和网络状态都可能令某网址暂时不再出现。请勿仅凭 `not_seen` 判定页面已被删除。
 
@@ -61,6 +61,12 @@ python scripts/search.py diff research/demo research/combined --json
 
 已有结果中看不见页面正文时，既不能从摘要推断全文，也不能将读取失败视作消息不存在。需要时请使用有权限的浏览器或文档阅读工具核对原文。仅对自己信任的公开站点使用本地阅读命令。主机名检查不构成网络隔离，不要将此命令封装为面向不可信调用方的任意 URL 服务。
 
+## 文件校验与重建
+
+导出结束时写入 `manifest.json`。清单记录八个输出文件的字节数和 SHA-256。清单不覆盖联网继续检索使用的 `run.json` 和 `.checkpoint/`。运行 `verify RUN --json` 后，`files` 按文件名列出 `ok`、`changed`、`missing`、`missing_entry` 或 `unreadable`。没有清单和清单格式不正确会分别返回 `missing_manifest` 和 `invalid_manifest`。
+
+`inspect`、`mentions`、`merge`、`read`、`rebuild` 和 `diff` 会先核对 `audit.json` 和 `hits.jsonl`。新版导出缺少清单或这两个文件不匹配时，程序停止重新分析。派生文件有变化时可用 `rebuild RUN --out NEW` 生成新的离线目录。旧版无清单的报告仍会检查命中行数，新清单只从重建的时间开始记录。需要联网续查时请继续使用原检索目录。
+
 ## 覆盖记录与退出码
 
 `audit.json` 的 `jobs` 按计划记录来源、页码、状态和原因。`empty` 指合法响应中没有结果。`error` 指请求或解析失败。`skipped` 可能因为上一页已结束、额度不足、截止时间、限流、缺少配置或来源不支持短词。`no_more` 表示该服务没有下一页，不算未完成任务。`capped_jobs` 标记仍可能有更多结果的查询。没有显示“下一页”的搜索引擎也不能证明覆盖完整。
@@ -75,6 +81,7 @@ python scripts/search.py diff research/demo research/combined --json
 | 2 | 参数、文件或数据无效 |
 | 3 | 未取得可用网址，搜索记录仍写入输出目录 |
 | 4 | 启用 `--strict` 时检测到待核查项，保留报告 |
+| 5 | `verify` 未能确认全部输出文件与清单一致 |
 | 130 | 用户中断。可用原输出目录继续搜索 |
 
 `--json` 在标准输出上返回一个对象。`--verbose` 的进度写到标准错误。命令行的 `--top` 只影响预览。筛选和恢复时不要手动改写 `run.json`、`.checkpoint/` 或 `hits.jsonl`。

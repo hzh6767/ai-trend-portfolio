@@ -8,6 +8,7 @@ from pathlib import Path
 
 from .analysis import Research, assemble
 from .catalog import settings
+from .integrity import SCHEMA, check_core
 from .model import VERSION, clean, language, short_id, utc
 from .storage import read_json
 from .urls import canonical, safe_url
@@ -16,7 +17,7 @@ MAX_LINES = 20000
 MAX_LINE = 256 * 1024
 
 
-def read_lines(path: Path):
+def read_lines(path: Path, *, limit=MAX_LINES):
     with path.open("rb") as stream:
         number = 0
         while True:
@@ -24,7 +25,7 @@ def read_lines(path: Path):
             if not raw:
                 return
             number += 1
-            if number > MAX_LINES or len(raw) > MAX_LINE:
+            if number > limit or len(raw) > MAX_LINE:
                 raise ValueError(f"{path.name}:{number} exceeds the import limit")
             if not raw.strip():
                 continue
@@ -83,13 +84,25 @@ def external_hit(row: dict, topic: str, number: int) -> dict:
     }
 
 
+def supplementary_count(hits: list[dict]) -> int:
+    return sum(h.get("category") in ("page", "external") for h in hits)
+
+
 def load(folder: Path) -> Research:
+    checked = check_core(folder)
     audit = read_json(folder / "audit.json")
     if not isinstance(audit, dict) or audit.get("version") != VERSION:
         raise ValueError("unsupported report version")
+    if "manifest_version" in audit and (not checked or audit.pop("manifest_version") != SCHEMA):
+        raise ValueError("incomplete report · missing or incompatible manifest.json")
     cfg = settings(**audit["settings"])
-    hits = [row for _, row in read_lines(folder / "hits.jsonl")]
-    if len(hits) != audit["counts"]["hits"]:
+    expected = audit["counts"]["hits"]
+    if type(expected) is not int or expected < 0:
+        raise ValueError("invalid saved hit count")
+    # The external import cap does not apply to a search's own provider rows.
+    # Read at most the number promised by the saved report, plus one to catch surplus.
+    hits = [row for _, row in read_lines(folder / "hits.jsonl", limit=expected + 1)]
+    if len(hits) != expected:
         raise ValueError("incomplete hits file")
     for h in hits:
         if not safe_url(h.get("url")) or (h.get("via") and not safe_url(h["via"])):
@@ -102,6 +115,7 @@ def merge(folder: Path, files: list[Path]) -> Research:
     base = load(folder)
     cfg = settings(**base.audit["settings"])
     hits = list(base.hits)
+    previous = supplementary_count(hits)
     total = 0
     for path in files:
         for n, row in read_lines(path):
@@ -111,8 +125,8 @@ def merge(folder: Path, files: list[Path]) -> Research:
                 raise ValueError(f"{path.name}:{n} {exc}") from exc
             hits.append(hit)
             total += 1
-            if len(hits) > MAX_LINES:
-                raise ValueError("too many combined records")
+            if previous + total > MAX_LINES:
+                raise ValueError("too many supplementary records")
     if not total:
         raise ValueError("no external records to merge")
     audit = {**base.audit, "merged_at": utc()}

@@ -13,6 +13,7 @@ from .catalog import settings, source_list
 from .demo import demo
 from .engine import search
 from .exchange import compare, load, merge
+from .integrity import verify
 from .mentions import SCOPES, mentions
 from .model import MODES
 from .planner import preview
@@ -59,6 +60,8 @@ def parser():
         ("merge", "Add native-search results or excerpts from JSONL offline"),
         ("inspect", "Filter saved results or inspect the complete provenance for one ID offline"),
         ("mentions", "Find a detail in saved observations, including new words or dates"),
+        ("verify", "Verify the eight local report files against the export manifest"),
+        ("rebuild", "Rebuild derived files from a saved search into a new folder offline"),
         ("diff", "Compare two runs offline"),
         ("demo", "Generate a small synthetic offline report"),
         ("mcp", "Serve read-only MCP tools over stdio"),
@@ -145,7 +148,9 @@ def parser():
                 help="Override passage matching terms, repeatable",
             )
             cmd.add_argument("--timeout", type=float, default=10)
-        if operation in ("search", "demo", "merge", "read"):
+        if operation in ("verify", "rebuild"):
+            cmd.add_argument("run", type=Path)
+        if operation in ("search", "demo", "merge", "read", "rebuild"):
             output_options(cmd)
         if operation == "merge":
             cmd.add_argument("run", type=Path)
@@ -301,6 +306,16 @@ def execute(args):
                         e = item["evidence"]
                         print(f"  {e['source']} · {e['field']} · {e['status']} · {e['text']}")
         return 0
+    if command == "verify":
+        result = verify(args.run)
+        if args.json:
+            print(encoded(result))
+        else:
+            print(result["status"])
+            for name, state in result["files"].items():
+                print(f"  {state} · {name}")
+            print(result["note"])
+        return 0 if result["ok"] else 5
     if command == "diff":
         compared = compare(load(args.old), load(args.new))
         if args.json:
@@ -329,7 +344,9 @@ def execute(args):
         )
         doc = analyze(run)
     else:
-        if command == "read":
+        if command == "rebuild":
+            doc = load(args.run)
+        elif command == "read":
             from .reader import read_pages
 
             if folder.exists() and (not folder.is_dir() or any(folder.iterdir())):

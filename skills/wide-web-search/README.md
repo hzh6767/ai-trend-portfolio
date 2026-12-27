@@ -137,7 +137,17 @@ python scripts/search.py search "solar eclipse" --sources wikipedia,wiki-links,c
 | `hits.jsonl` | 每次命中的网址、检索词、排名、摘要和日期类型 |
 | `audit.json` | 实际请求、缓存命中、失败、跳过、分页上限和原文检查 |
 | `queries.txt`、`pending.txt` 和 `weak.txt` | 全部检索词、未取得通用网页或导入线索的词、仅有间接匹配的词 |
+| `manifest.json` | 上述八个文件的字节数和 SHA-256 校验值 |
 | `run.json` 和 `.checkpoint/` | 联网检索的恢复状态 |
+
+### 离线检查与重建
+
+~~~sh
+python scripts/search.py verify research/demo --json
+python scripts/search.py rebuild research/demo --out research/restored
+~~~
+
+`verify` 检查保存的文件有没有缺失或变化。若报告页面损坏，但 `audit.json` 和 `hits.jsonl` 仍与清单一致，`rebuild` 可以离线生成一套新报告。它不会改动原目录。旧版报告没有清单，仍可读入，无法核对导出时的字节。校验通过只说明文件与本地清单一致，来源和事实仍需另查。
 
 **无法保证全网零遗漏。** 搜索引擎没有一个可验证的全网总数。私有页面、未收录内容、动态页面、本地语言差异、付费墙、删除记录和服务上限都会产生缺口。不同网站也可能转载同一消息。请结合原始文件、独立来源和反例判断。
 

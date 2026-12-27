@@ -31,6 +31,7 @@ Use `deep` for normal research and `exhaustive` for explicit requests to minimiz
 ## 3. Close specific gaps
 
 - Pass important names, identifiers, dates or figures with repeatable `--detail` arguments, or `details` in MCP. Review each row of `details`, including zero matches. Use `inspect RUN --detail TERM --json` or `search_page` with `detail`. Check `date_review` for missing or different years. Do not assume a shared month and day indicates the same event.
+- For saved work, use `python scripts/search.py verify RUN --json` before relying on the report. If the audit and hits still verify but a derived view is missing, rebuild into a new directory with `rebuild RUN --out NEW`. A legacy run without a manifest has no byte-level baseline.
 - For an overlooked fact, run `python scripts/search.py mentions RUN "TERM" --json` and follow `next_offset`. Use `--also` for terms that must appear in the same observation and `--scope quote` to check only saved passages. Check the actual field, locator, year and source link. A different observation at the same URL may tell a different story.
 - Follow candidate website links only after checking the associated Wikidata entity. Verify the publisher independently. An encyclopedia property alone does not establish ownership.
 - Check `term_coverage` for every name and alias. An `unchecked` name has no completed search. An `empty` name has completed searches with no URLs. Use a focused query or resume to revisit the gaps.

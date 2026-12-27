@@ -85,6 +85,10 @@ Copy the complete skill directory into the host's skills directory, or start `py
 
 Search terms go to selected providers, and results remain in the local output folder. Keep private information out of the query. Use authorized services, follow provider terms and respect publisher rights.
 
+## Verify saved evidence
+
+Run `python scripts/search.py verify research/demo --json` to compare all eight exported files with the local byte counts and SHA-256 checksums. If a derived view was lost, run `python scripts/search.py rebuild research/demo --out research/restored`. This reads the saved audit and observations offline. Keep the original search folder for resuming network requests. Older reports remain readable, though their original bytes cannot be verified. A local manifest cannot certify the publisher or the claims.
+
 ## Development
 
 ~~~sh
