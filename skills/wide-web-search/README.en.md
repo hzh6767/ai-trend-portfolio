@@ -33,6 +33,8 @@ For the standalone archive replace `python scripts/search.py` with `python wide-
 | deep | 15 | 42 | 2 | 90 s |
 | exhaustive | 18 | 110 | 3 | 210 s |
 
+The planner rotates names across providers so a small budget can cover more aliases. When repeated lookups would consume the budget, up to a third of the initial request opportunities can go to missing details, sites and date windows. Retries and service limits affect execution. Check `term_coverage` for the actual completed tasks, cache reuse and distinct URLs per name.
+
 Fixed-size feeds and indexes can return more than the requested page size. Up to 100 usable records are kept per such response. Retries count toward the budget. The deadline stops new work. Socket operations in progress can finish later. Pass `--no-expand` to disable automatic follow-ups. Use `--sources` to replace the default source set.
 
 The first pass uses the topic and explicit aliases. The second can add translated labels from matching entity records, terms for official statements, recent coverage, criticism, documents, other perspectives and time windows. Use `--languages en,zh`, with the primary language first. Available languages are Chinese, English, Japanese, French, German and Spanish. Supply your own translations for complex questions. A domain preference adds targeted queries. Date options mark uncertain and out-of-range leads while preserving them for inspection.

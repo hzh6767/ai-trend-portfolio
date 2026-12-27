@@ -182,6 +182,7 @@ class Session:
             return {
                 "run_id": run_id,
                 "source_stats": a["source_stats"],
+                "term_coverage": a["term_coverage"],
                 "details": a["details"],
                 "gaps": a["gaps"],
                 "jobs": rows[start : start + 30],

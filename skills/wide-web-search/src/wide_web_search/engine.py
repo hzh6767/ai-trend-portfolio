@@ -13,7 +13,7 @@ from .details import missing_queries
 from .endpoints import request_for
 from .model import Question, Settings, Task, utc
 from .parsers import parse
-from .planner import angles, expansion, seeds, tasks, websites
+from .planner import angles, expansion, opening_size, seeds, tasks, websites
 from .storage import Checkpoints
 from .transport import FetchError, fetch
 
@@ -250,6 +250,42 @@ class Scheduler:
                 raise RuntimeError("invalid pagination order")
 
 
+def early_queries(cfg, initial, opening, scheduler):
+    """Try one task per outstanding detail, site or date window before repeats."""
+    if len(opening) == len(initial) or scheduler.used >= cfg.budget:
+        return []
+    questions = seeds(cfg)
+    missing = missing_queries(cfg, [scheduler.rows[j.key] for j in opening])
+    plan = tasks(cfg, questions, angles(cfg, questions), missing)
+    by_angle = {"detail": {}, "site": {}, "time": {}}
+    for job in plan:
+        q = job.question
+        if q.angle not in by_angle or (q.angle == "detail" and q.text not in missing):
+            continue
+        if (
+            scheduler.blocker(job)
+            or scheduler.available.get(service(job.source), 0) >= scheduler.deadline
+        ):
+            continue
+        by_angle[q.angle].setdefault((q.text, q.lang), []).append(job)
+    # Alternate the user's requested angles. If an engine has already
+    # stopped, keep other eligible providers in play without changing scope.
+    groups = [list(options.values()) for options in by_angle.values()]
+    limit = cfg.budget - len(opening)
+    chosen = []
+    used = Counter()
+    for index in range(max(map(len, groups))):
+        for group in groups:
+            if index >= len(group):
+                continue
+            job = min(group[index], key=lambda t: used[service(t.source)])
+            chosen.append(job)
+            used[service(job.source)] += 1
+            if len(chosen) == limit:
+                return chosen
+    return chosen
+
+
 def search(
     cfg: Settings,
     *,
@@ -267,18 +303,26 @@ def search(
     scheduler = Scheduler(cfg, cache, fetcher, progress, pacing)
     initial = tasks(replace(cfg, pages=1), seeds(cfg), [])
     with ThreadPoolExecutor(max_workers=cfg.workers) as pool:
-        scheduler.phase(initial, pool)
+        opening = initial[:opening_size(cfg)]
+        scheduler.phase(opening, pool)
+        early = early_queries(cfg, initial, opening, scheduler)
+        if early:
+            scheduler.phase(early, pool)
+        if len(opening) < len(initial):
+            scheduler.phase(initial[len(opening):], pool)
         primary = [scheduler.rows[j.key] for j in initial]
         terms, dominant = expansion(cfg, primary)
         extra = angles(cfg, terms, dominant)
         if cache:
             cache.retain(terms, extra)
         priority = missing_queries(cfg, primary)
-        remaining = [j for j in tasks(cfg, terms, extra, priority) if j.key not in scheduler.rows]
+        base_keys = {j.key for j in initial}
+        later = [j for j in tasks(cfg, terms, extra, priority) if j.key not in base_keys]
         completed = cache.completed if cache and resume else None
-        followup = websites(cfg, primary, completed=completed) + remaining
-        scheduler.phase(followup, pool)
-        plan = initial + followup
+        directory = websites(cfg, primary, completed=completed)
+        scheduler.phase(directory + [j for j in later if j.key not in scheduler.rows], pool)
+        # Keep the report independent of which tasks ran early on this pass.
+        plan = initial + directory + later
     return Run(
         cfg, terms, extra, [scheduler.rows[j.key] for j in plan], started, utc(), scheduler.used
     )

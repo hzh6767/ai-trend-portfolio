@@ -54,6 +54,20 @@ def markdown(doc: Research) -> str:
         lines.append(
             f"| {escape(source)} | {s['ok']} | {s['empty']} | {s['errors']} | {s['skipped']} | {s['urls']} |"
         )
+    if a.get("term_coverage"):
+        lines += [
+            "",
+            "## 名称检索记录",
+            "",
+            "| 名称 | 语言 | 已完成 / 计划 | 本次请求 | 缓存 | 网址 |",
+            "| --- | --- | ---: | ---: | ---: | ---: |",
+        ]
+        for item in a["term_coverage"]:
+            lines.append(
+                f"| {escape(item['text'])} | {escape(item['lang'])} | "
+                f"{item['completed']} / {item['planned']} | {item['attempts']} | "
+                f"{item['cached']} | {item['urls']} |"
+            )
     if a.get("details"):
         lines += [
             "",

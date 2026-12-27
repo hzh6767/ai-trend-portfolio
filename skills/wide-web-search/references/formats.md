@@ -78,3 +78,14 @@ python scripts/search.py diff research/demo research/combined --json
 | 130 | 用户中断。可用原输出目录继续搜索 |
 
 `--json` 在标准输出上返回一个对象。`--verbose` 的进度写到标准错误。命令行的 `--top` 只影响预览。筛选和恢复时不要手动改写 `run.json`、`.checkpoint/` 或 `hits.jsonl`。
+
+
+## 名称检索记录
+
+`audit.json`、命令行摘要和 MCP 的 `search_audit` 都包含 `term_coverage`。它按原词和别名分别统计成功、空结果和没有完成查询的情况，包含语言标签和实际完成查询的来源。
+
+- `planned` 为该名称的计划任务数，`completed` 包含成功和空响应。`cached` 是其中复用的任务数。`attempts` 是本次请求次数，包含重试。
+- `urls` 是相应查询实际收到的不同网址数。候选官网查询、后续人工导入和网页摘录不虚增原词查询次数。
+- `status` 为 `unchecked` 时没有完成的查询，`empty` 表示完成过查询但未得到网址，`results` 表示有候选网址。同一网址可来自不同名称，因此不可直接相加。
+
+`plan` 的 `opening_tasks` 指第一阶段计划考察的任务数。规划顺序优先轮换名称和来源，实际发送顺序还取决于可用的并发位置和服务冷却时间。检索额度属于本次执行，继续时可以调整。

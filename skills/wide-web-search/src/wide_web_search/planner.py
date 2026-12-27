@@ -191,9 +191,15 @@ def tasks(cfg: Settings, terms: list[Question], extra: list[Question], priority=
         plan.setdefault(task.key, task)
 
     def base(questions):
-        for term in questions:
-            for name in cfg.sources:
-                add(name, term)
+        if not questions:
+            return
+        # Rotate both axes. The first requests cover distinct names and
+        # providers wherever possible. Every pair still occurs exactly once.
+        width, count = len(questions), len(cfg.sources)
+        for start in range(min(width, count)):
+            for shift in range(start, count, width):
+                for index, term in enumerate(questions):
+                    add(cfg.sources[(shift + index) % count], term)
 
     # Give uncovered details a chance before spending the remaining budget on
     # translated aliases. The user's base terms always remain first.
@@ -239,6 +245,18 @@ def tasks(cfg: Settings, terms: list[Question], extra: list[Question], priority=
     return list(plan.values())
 
 
+def opening_size(cfg: Settings) -> int:
+    """Leave room for distinct user priorities when aliases fill the budget."""
+    count = len(targets(cfg)[0]) + len(cfg.sites) + int(bool(cfg.since or cfg.until))
+    names, providers = len(seeds(cfg)), len(cfg.sources)
+    keep = max(names, providers)
+    total = names * providers
+    reserve = min(count, cfg.budget // 3, max(0, cfg.budget - keep))
+    if not reserve:
+        return total
+    return min(total, cfg.budget - reserve)
+
+
 def preview(cfg: Settings) -> dict:
     queries = seeds(cfg)
     followups = angles(cfg, queries)
@@ -250,6 +268,7 @@ def preview(cfg: Settings) -> dict:
         "budget": cfg.budget,
         "languages": cfg.languages,
         "jobs_before_live_expansion": len(jobs),
+        "opening_tasks": opening_size(cfg),
         "details": [
             dict(text=t.text, origin=t.origin, query=t.query, lang=t.lang) for t in targets(cfg)[0]
         ],

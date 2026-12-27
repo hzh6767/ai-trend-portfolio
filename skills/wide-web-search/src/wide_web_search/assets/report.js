@@ -49,6 +49,8 @@
     source_warnings:["有来源返回不完整的数据或超过单页上限。"],
     deferred_pages:["部分站点已暂停读取。请先检查访问规则和冷却时间。"],
     excerpt_limit:["有匹配内容超出摘录上限，请在原文读取记录中核对剩余段落和关键词。"],
+    terms_unchecked:[c.terms_unchecked+" 个名称还没有完成查询。请查看名称检索记录。"],
+    terms_empty:[c.terms_empty+" 个名称已查过，但未返回网址。请检查拼写或补充别名。"],
     language_gap:["部分语言未能匹配实体名，可补充别名或翻译。"],
     host_concentration:["超过半数网址来自同一主机，请追溯原始发布方。"],
     date_review:["含有日期不明、不精确、冲突或在指定时间以外的线索，已全部保留。"],
@@ -101,6 +103,17 @@
     if (a.weak_web_queries?.length) {
       $("unserved").append(node("h2",t("weakQueries")));
       for (const q of a.weak_web_queries) $("unserved").append(node("code",q));
+    }
+    if (a.term_coverage?.length) {
+      $("unserved").append(node("h2",en ? "Searches by name" : "名称检索记录"));
+      for (const row of a.term_coverage) {
+        const counts = en
+          ? row.completed + "/" + row.planned + " tasks completed · " + row.attempts +
+            " requests · " + row.cached + " cached · " + row.urls + " URLs"
+          : "完成 " + row.completed + "/" + row.planned + " 项 · 本次请求 " + row.attempts +
+            " 次 · 缓存 " + row.cached + " 项 · " + row.urls + " 个网址";
+        $("unserved").append(node("code", [row.text, row.lang, counts].join(" · ")));
+      }
     }
     if (a.reads?.length) {
       $("unserved").append(node("h2",en ? "Page readings" : "原文读取记录"));

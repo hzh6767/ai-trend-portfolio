@@ -81,6 +81,7 @@ def summary(doc: Research, limit=10) -> dict:
         "finished": a["finished"],
         "counts": a["counts"],
         "terms": a["terms"],
+        "term_coverage": a["term_coverage"],
         "details": a["details"],
         "attempts": a["attempts"],
         "gaps": a["gaps"],

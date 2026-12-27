@@ -254,6 +254,35 @@ def _source_stats(cfg, rows, hits):
     return stats
 
 
+def coverage_by_term(terms, rows, hits):
+    """Separate actual searches for a name from its mere presence in a plan."""
+    jobs = defaultdict(list)
+    urls = defaultdict(set)
+    for row in rows:
+        if not row.get("entity"):
+            jobs[(row["text"], row["lang"])].append(row)
+    for hit in hits:
+        if hit.get("task"):
+            urls[hit["task"]].add(hit["result_id"])
+    coverage = []
+    for term in terms:
+        checks = jobs[(term["text"], term["lang"])]
+        completed = [j for j in checks if j["status"] in ("ok", "empty")]
+        found = {key for j in completed for key in urls[j["key"]]}
+        coverage.append({
+            "text": term["text"],
+            "lang": term["lang"],
+            "planned": len(checks),
+            "attempts": sum(j.get("attempts", 0) for j in checks),
+            "completed": len(completed),
+            "cached": sum(bool(j.get("cached")) for j in completed),
+            "sources": sorted({j["source"] for j in completed}),
+            "urls": len(found),
+            "status": "results" if found else "empty" if completed else "unchecked",
+        })
+    return coverage
+
+
 def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
     """Rebuild all metrics from hits, including after an offline merge."""
     rows = metadata["jobs"]
@@ -261,6 +290,7 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
     results = rank(cfg, [q["text"] for q in terms], hits)
     details, detail_overflow = trace(cfg, terms, rows, hits, results)
     stats = _source_stats(cfg, rows, hits)
+    coverage = coverage_by_term(terms, rows, hits)
     hosts = Counter(r["host"] for r in results)
     categories = Counter(h["category"] for h in hits)
     statuses = Counter(x["status"] for x in rows)
@@ -300,6 +330,12 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
     def gap(code, detail):
         gaps.append({"code": code, "detail": detail})
 
+    unchecked = [item["text"] for item in coverage if item["status"] == "unchecked"]
+    empty_terms = [item["text"] for item in coverage if item["status"] == "empty"]
+    if unchecked:
+        gap("terms_unchecked", "No completed search for these names · " + ", ".join(unchecked))
+    if empty_terms:
+        gap("terms_empty", "Completed searches returned no URLs for · " + ", ".join(empty_terms))
     missing = [x["text"] for x in details if not x["urls"]]
     isolated = [x["text"] for x in details if x["urls"] and not x["with_topic"]]
     if missing:
@@ -409,6 +445,8 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
         "urls": len(results),
         "website_candidates": sum(bool(r["website_for"]) for r in results),
         "details": len(details),
+        "terms_unchecked": len(unchecked),
+        "terms_empty": len(empty_terms),
         "details_missing": len(missing),
         "details_isolated": len(isolated),
         "hosts": len(hosts),
@@ -435,6 +473,7 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
         **metadata,
         "counts": counts,
         "details": details,
+        "term_coverage": coverage,
         "detail_overflow": detail_overflow,
         "source_stats": stats,
         "category_hits": dict(categories),
