@@ -126,3 +126,81 @@ class Execution(unittest.TestCase):
         self.assertTrue(all(x["cached"] == 4 for x in done.audit["term_coverage"]))
         self.assertEqual(later.results, done.results)
         self.assertEqual(later.audit["counts"]["urls"], 4)
+
+
+    def test_three_leads_fit_without_sacrificing_distinct_names_or_providers(self):
+        cfg = replace(self.cfg, expand=True, mode="deep", budget=9)
+        self.assertEqual(opening_size(cfg), 6)
+
+        def fixture(job, *_):
+            data = reply(job)
+            data["items"][0]["title"] = "Alpha AX-27 12.5kg 2024-06-25"
+            return data
+
+        self.calls.side_effect = fixture
+        run = search(cfg)
+        completed = [r for r in run.rows if r["status"] == "ok"]
+        base = [r for r in completed if r["angle"] in ("base", "alias")]
+        leads = [r for r in completed if r["angle"] == "lead"]
+        self.assertEqual(len(base), 6)
+        self.assertEqual({r["text"] for r in base}, {"Alpha", *cfg.aliases})
+        self.assertEqual({r["source"] for r in base}, set(cfg.sources))
+        self.assertEqual({r["text"] for r in leads}, {
+            'Alpha "AX-27"', 'Alpha "12.5kg"', 'Alpha "2024-06-25"',
+        })
+        self.assertEqual(sum(r["attempts"] for r in run.rows), run.attempts)
+        self.assertEqual(self.calls.call_count, 9)
+
+    def test_unused_followup_slots_return_to_the_base_plan(self):
+        cfg = replace(self.cfg, expand=True, mode="deep", budget=9)
+        run = search(cfg)
+        completed = [r for r in run.rows if r["status"] == "ok"]
+        self.assertEqual(len(completed), 9)
+        self.assertTrue(all(r["angle"] in ("base", "alias") for r in completed))
+        self.assertEqual(len({r["key"] for r in completed}), 9)
+
+    def test_reserved_slots_put_user_priorities_before_automatic_leads(self):
+        cfg = replace(
+            self.cfg, expand=True, mode="deep", budget=9,
+            details=("unseen",), sites=("example.org",), since="2024-06-01",
+        )
+
+        def fixture(job, *_):
+            data = reply(job)
+            data["items"][0]["title"] = "Alpha AX-27 12.5kg 2024-06-25"
+            return data
+
+        self.calls.side_effect = fixture
+        run = search(cfg)
+        checked = [r["angle"] for r in run.rows if r["status"] == "ok"]
+        self.assertEqual([checked.count(k) for k in ("detail", "site", "time", "lead")], [1, 1, 1, 0])
+
+    def test_late_reordering_and_resume_never_lose_a_completed_lookup(self):
+        cfg = replace(self.cfg, expand=True, mode="deep", budget=9, workers=1)
+
+        def fixture(job, *_):
+            data = reply(job)
+            if job.question.angle in ("base", "alias"):
+                if self.calls.call_count <= 6:
+                    data["items"][0]["title"] = "Alpha AX-27"
+                else:
+                    data["items"][0].update(
+                        title="Alpha AA-1 AA-2 AA-3",
+                        url="https://host" + str(self.calls.call_count) + ".example.org/report",
+                    )
+            return data
+
+        self.calls.side_effect = fixture
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "example"
+            first = search(cfg, folder=folder)
+            original = [r for r in first.rows if r["angle"] == "lead" and r["status"] == "ok"]
+            self.assertEqual(len(original), 1)
+            self.assertEqual(original[0]["text"], 'Alpha "AX-27"')
+            later = search(replace(cfg, budget=150), folder=folder, resume=True)
+        previous = next(row for row in later.rows if row["key"] == original[0]["key"])
+        self.assertTrue(previous["cached"])
+        self.assertEqual(previous["items"], original[0]["items"])
+        calls = [c.args[0].key for c in self.calls.call_args_list]
+        self.assertEqual(len(calls), len(set(calls)))
+        self.assertEqual(set(calls), {r["key"] for r in later.rows if r["status"] == "ok"})

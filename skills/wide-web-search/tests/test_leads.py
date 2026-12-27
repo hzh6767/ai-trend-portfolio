@@ -116,8 +116,8 @@ class Followup(unittest.TestCase):
 
     def test_followup_returns_new_topical_observations_without_recursion(self):
         doc = analyze(search(self.cfg, fetcher=self.fetch))
-        self.assertEqual(self.calls, ["Moon", 'Moon "AB-22"', 'Moon "1935.3g"'])
-        self.assertEqual(doc.audit["attempts"], 3)
+        self.assertEqual(self.calls, ["Moon", 'Moon "AB-22"', 'Moon "1935.3g"', 'Moon "2024-06-25"'])
+        self.assertEqual(doc.audit["attempts"], 4)
         data = {x["term"]: x for x in lead_page(doc)["leads"]}
         self.assertEqual(data["AB-22"]["status"], "checked")
         self.assertEqual(data["AB-22"]["returned_urls"], 4)
@@ -126,7 +126,7 @@ class Followup(unittest.TestCase):
         self.assertEqual(data["1935.3g"]["returned_urls"], 0)
         self.assertEqual(data["1935.3g"]["status"], "checked")
         self.assertEqual(data["ZZ-9"]["status"], "new")
-        self.assertEqual(data["2024-06-25"]["status"], "new")
+        self.assertEqual(data["2024-06-25"]["status"], "checked")
         self.assertEqual(summary(doc)["leads"]["total"], 4)
         self.assertEqual(mentions(doc, "AB-22", also=["Moon"])["total"], 3)
         self.assertNotIn("items", summary(doc)["leads"])
@@ -144,23 +144,23 @@ class Followup(unittest.TestCase):
     def test_always_prioritize_explicit_missing_details(self):
         run = search(replace(self.cfg, details=("unseen",), budget=2), fetcher=self.fetch)
         self.assertEqual(self.calls, ["Moon", "Moon unseen"])
-        self.assertEqual(lead_page(analyze(run), status="pending")["total"], 2)
+        self.assertEqual(lead_page(analyze(run), status="pending")["total"], 3)
 
     def test_budget_and_resume_keep_original_evidence(self):
         folder = self.root / "search"
         doc = analyze(search(replace(self.cfg, budget=1), folder=folder, fetcher=self.fetch))
-        self.assertEqual(doc.audit["counts"]["leads_unfinished"], 2)
-        self.assertEqual(lead_page(doc, status="pending")["total"], 2)
+        self.assertEqual(doc.audit["counts"]["leads_unfinished"], 3)
+        self.assertEqual(lead_page(doc, status="pending")["total"], 3)
         self.calls.clear()
         doc = analyze(search(self.cfg, folder=folder, resume=True, fetcher=self.fetch))
-        self.assertEqual(self.calls, ['Moon "AB-22"', 'Moon "1935.3g"'])
-        self.assertEqual(doc.audit["attempts"], 2)
+        self.assertEqual(self.calls, ['Moon "AB-22"', 'Moon "1935.3g"', 'Moon "2024-06-25"'])
+        self.assertEqual(doc.audit["attempts"], 3)
         self.assertEqual(doc.audit["counts"]["cached"], 1)
-        self.assertEqual(lead_page(doc, status="checked")["total"], 2)
+        self.assertEqual(lead_page(doc, status="checked")["total"], 3)
         self.calls.clear()
         doc = analyze(search(self.cfg, folder=folder, resume=True, fetcher=self.fetch))
         self.assertEqual(self.calls, [])
-        self.assertEqual(lead_page(doc, status="checked")["total"], 2)
+        self.assertEqual(lead_page(doc, status="checked")["total"], 3)
 
     def test_a_stopped_source_never_gets_a_further_lead(self):
         def stop(spec, timeout):
@@ -171,7 +171,7 @@ class Followup(unittest.TestCase):
 
         doc = analyze(search(self.cfg, fetcher=stop))
         self.assertEqual(self.calls, ["Moon", "stop"])
-        self.assertEqual(lead_page(doc, status="pending")["total"], 2)
+        self.assertEqual(lead_page(doc, status="pending")["total"], 3)
         self.assertIn("source_stopped", doc.audit["jobs"][-1]["reason"])
 
     def test_offline_augmentation_and_rescan_keep_provenance(self):
@@ -227,7 +227,8 @@ class Followup(unittest.TestCase):
         leads = lead_page(doc, status="checked")["leads"]
         self.assertEqual([x["new_matching_urls"] for x in leads], [1, 1])
         self.assertEqual([x["term"] for x in leads], ["HF-27", "6.5m/s"])
-        self.assertEqual(lead_page(doc, status="new")["total"], 2)
+        self.assertEqual(lead_page(doc, status="new")["total"], 1)
+        self.assertEqual(lead_page(doc, status="pending")["total"], 1)
         for item in lead_page(doc)["leads"]:
             hit = doc.hits[item["example"]["hit_id"] - 1]
             self.assertEqual(hit["lead_evidence"][item["term"]], item["example"]["field"])

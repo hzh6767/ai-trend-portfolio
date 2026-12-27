@@ -8,7 +8,7 @@ from datetime import date, timedelta
 
 from .catalog import SOURCES
 from .details import targets
-from .leads import automatic_limit
+from .leads import KINDS, automatic_limit
 from .model import Entity, Question, Settings, Task, language, term_key, unique
 from .urls import hostname
 
@@ -220,6 +220,14 @@ def tasks(cfg: Settings, terms: list[Question], extra: list[Question], priority=
     # requested sites and time window ahead of these automatic suggestions.
     leads = [q for q in extra if q.angle == "lead"]
     lead_sources = detail_sources(cfg) if leads else []
+
+    def channel(q, offset):
+        # A late hit or a resumed run can change the priority order. Keep
+        # both provider choices stable for every already-planned lead.
+        kind = q.origin.partition("/")[0]
+        index = KINDS.index(kind) if kind in KINDS else 0
+        return lead_sources[(index + offset) % len(lead_sources)]
+
     if leads:
         for q in extra:
             if q.angle in ("site", "time"):
@@ -230,8 +238,8 @@ def tasks(cfg: Settings, terms: list[Question], extra: list[Question], priority=
                 ]
                 if eligible:
                     add(eligible[0], q)
-        for index, q in enumerate(leads):
-            add(lead_sources[index % len(lead_sources)], q)
+        for q in leads:
+            add(channel(q, 0), q)
 
     base([q for q in terms if q.angle not in ("base", "alias")])
     for q in extra:
@@ -258,8 +266,8 @@ def tasks(cfg: Settings, terms: list[Question], extra: list[Question], priority=
             ):
                 add(name, q)
     if len(lead_sources) > 1:
-        for index, q in enumerate(leads):
-            add(lead_sources[(index + 1) % len(lead_sources)], q)
+        for q in leads:
+            add(channel(q, 1), q)
     for page in range(2, cfg.pages + 1):
         for term in terms:
             for name in cfg.sources:
@@ -274,7 +282,7 @@ def opening_size(cfg: Settings) -> int:
     names, providers = len(seeds(cfg)), len(cfg.sources)
     keep = max(names, providers)
     total = names * providers
-    reserve = min(count, cfg.budget // 3, max(0, cfg.budget - keep))
+    reserve = min(count + automatic_limit(cfg), cfg.budget // 3, max(0, cfg.budget - keep))
     if not reserve:
         return total
     return min(total, cfg.budget - reserve)

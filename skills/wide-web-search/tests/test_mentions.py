@@ -205,7 +205,9 @@ class Mentions(unittest.TestCase):
     el("leads").click();
     check(!el("leadHelp").hidden && cards().length===4, "lead inventory");
     select("leadNew");
-    check(cards().length===2, "not scheduled");
+    check(cards().length===1, "not scheduled");
+    select("leadPending");
+    check(cards().length===1, "budget deferred the date");
     select("leadChecked");
     check(cards().length===2, "both lookups complete");
     el("lang").click();

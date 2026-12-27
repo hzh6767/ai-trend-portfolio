@@ -161,7 +161,7 @@ def automatic_limit(cfg):
         return 0
     if not set(cfg.sources) - {"wikidata", "wiki-links", "arxiv"}:
         return 0
-    return 6 if cfg.mode == "exhaustive" else 2
+    return 6 if cfg.mode == "exhaustive" else len(KINDS)
 
 
 def discover(cfg, primary):

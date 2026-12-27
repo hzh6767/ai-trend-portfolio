@@ -11,8 +11,8 @@ from pathlib import Path
 from .catalog import SOURCES, configured
 from .details import missing_queries
 from .endpoints import request_for
-from .leads import discover
-from .model import Question, Settings, Task, utc
+from .leads import automatic_limit, discover
+from .model import Question, Settings, Task, unique, utc
 from .parsers import parse
 from .planner import angles, expansion, opening_size, seeds, tasks, websites
 from .storage import Checkpoints
@@ -256,9 +256,10 @@ def early_queries(cfg, initial, opening, scheduler):
     if len(opening) == len(initial) or scheduler.used >= cfg.budget:
         return []
     questions = seeds(cfg)
-    missing = missing_queries(cfg, [scheduler.rows[j.key] for j in opening])
-    plan = tasks(cfg, questions, angles(cfg, questions), missing)
-    by_angle = {"detail": {}, "site": {}, "time": {}}
+    rows = [scheduler.rows[j.key] for j in opening]
+    missing = missing_queries(cfg, rows)
+    plan = tasks(cfg, questions, angles(cfg, questions) + discover(cfg, rows), missing)
+    by_angle = {"detail": {}, "site": {}, "time": {}, "lead": {}}
     for job in plan:
         q = job.question
         if q.angle not in by_angle or (q.angle == "detail" and q.text not in missing):
@@ -271,6 +272,7 @@ def early_queries(cfg, initial, opening, scheduler):
         by_angle[q.angle].setdefault((q.text, q.lang), []).append(job)
     # Alternate the user's requested angles. If an engine has already
     # stopped, keep other eligible providers in play without changing scope.
+    leads = by_angle.pop("lead")
     groups = [list(options.values()) for options in by_angle.values()]
     limit = cfg.budget - len(opening)
     chosen = []
@@ -284,6 +286,14 @@ def early_queries(cfg, initial, opening, scheduler):
             used[service(job.source)] += 1
             if len(chosen) == limit:
                 return chosen
+    # Exhaust user priorities before trying one request per extracted token.
+    # Unused slots flow straight back to the remaining name/provider pairs.
+    for options in leads.values():
+        job = min(options, key=lambda t: used[service(t.source)])
+        chosen.append(job)
+        used[service(job.source)] += 1
+        if len(chosen) == limit:
+            break
     return chosen
 
 
@@ -313,7 +323,11 @@ def search(
             scheduler.phase(initial[len(opening):], pool)
         primary = [scheduler.rows[j.key] for j in initial]
         terms, dominant = expansion(cfg, primary)
-        extra = angles(cfg, terms, dominant) + discover(cfg, primary)
+        # New first-page hits can rerank the list. Every request already made
+        # must remain in the final audit, even if its lead would fall below the cap.
+        chosen = [job.question for job in early if job.question.angle == "lead"]
+        leads = unique([*chosen, *discover(cfg, primary)])[:automatic_limit(cfg)]
+        extra = angles(cfg, terms, dominant) + leads
         if cache:
             cache.retain(terms, extra)
         priority = missing_queries(cfg, primary)
@@ -324,6 +338,8 @@ def search(
         scheduler.phase(directory + [j for j in later if j.key not in scheduler.rows], pool)
         # Keep the report independent of which tasks ran early on this pass.
         plan = initial + directory + later
+        if {task.key for task in plan} != scheduler.rows.keys():
+            raise RuntimeError("inconsistent search task inventory")
     return Run(
         cfg, terms, extra, [scheduler.rows[j.key] for j in plan], started, utc(), scheduler.used
     )
