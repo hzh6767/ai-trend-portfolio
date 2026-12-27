@@ -84,6 +84,7 @@ def summary(doc: Research, limit=10) -> dict:
         "terms": a["terms"],
         "term_coverage": a["term_coverage"],
         "details": a["details"],
+        "leads": {k: v for k, v in a["leads"].items() if k != "items"},
         "attempts": a["attempts"],
         "gaps": a["gaps"],
         "pending_web_queries": a["pending_web_queries"],

@@ -14,6 +14,7 @@ from .demo import demo
 from .engine import search
 from .exchange import compare, load, merge
 from .integrity import verify
+from .leads import KINDS, STATES, lead_page
 from .mentions import SCOPES, mentions
 from .model import MODES
 from .planner import preview
@@ -59,6 +60,7 @@ def parser():
         ("read", "Read public HTML on explicitly trusted result hosts and save short excerpts"),
         ("merge", "Add native-search results or excerpts from JSONL offline"),
         ("inspect", "Filter saved results or inspect the complete provenance for one ID offline"),
+        ("leads", "Inspect dates, measurements and identifiers in saved observations offline"),
         ("mentions", "Find a detail in saved observations, including new words or dates"),
         ("verify", "Verify the eight local report files against the export manifest"),
         ("rebuild", "Rebuild derived files from a saved search into a new folder offline"),
@@ -107,7 +109,7 @@ def parser():
                 dest="expand",
                 action="store_false",
                 default=None,
-                help="Disable automatic aliases, angles and directory lookups",
+                help="Disable automatic aliases, angles, lead searches and directory lookups",
             )
             cmd.add_argument("--since", help="First day of interest, YYYY-MM-DD")
             cmd.add_argument("--until", help="Last day of interest, YYYY-MM-DD")
@@ -160,6 +162,12 @@ def parser():
                 type=Path,
                 help="JSON Lines files with url, title and optional metadata",
             )
+        if operation == "leads":
+            cmd.add_argument("run", type=Path)
+            cmd.add_argument("--kind", choices=("all", *KINDS), default="all")
+            cmd.add_argument("--status", choices=("all", *STATES), default="all")
+            cmd.add_argument("--top", type=int, default=10)
+            cmd.add_argument("--offset", type=int, default=0)
         if operation == "mentions":
             cmd.add_argument("run", type=Path)
             cmd.add_argument("term", help="A name, value, phrase or calendar date")
@@ -262,6 +270,25 @@ def execute(args):
                 f"{plan['jobs_before_live_expansion']} tasks before live expansion, request budget {plan['budget']}"
             )
             print("\n".join(plan["web_queries"]))
+        return 0
+    if command == "leads":
+        result = lead_page(
+            load(args.run), kind=args.kind, status=args.status, limit=args.top, offset=args.offset,
+        )
+        if args.json:
+            print(encoded(result))
+        else:
+            print(f"{result['total']} matching leads")
+            print(result["boundary"])
+            for row in result["leads"]:
+                example = row["example"]
+                print(f"[{row['kind']} · {row['status']}] {row['term']} · {row['hosts']} hosts")
+                print(f"  {example['field']} · {example['url']}\n  {example['text']}")
+                print(f"  Query · {row['query']}")
+            if any(result["limits"].values()):
+                print("Index limits", result["limits"])
+            if result["next_offset"] is not None:
+                print(f"Continue with --offset {result['next_offset']}")
         return 0
     if command == "mentions":
         result = mentions(

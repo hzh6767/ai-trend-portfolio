@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 from .catalog import SOURCES
 from .details import content, phrase, trace
 from .engine import Run
+from .leads import summarize as summarize_leads
 from .model import VERSION, Settings, short_id, term_key, unique
 from .urls import canonical, hostname
 
@@ -289,6 +290,7 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
     terms = metadata["terms"]
     results = rank(cfg, [q["text"] for q in terms], hits)
     details, detail_overflow = trace(cfg, terms, rows, hits, results)
+    leads = summarize_leads(cfg, rows, hits)
     stats = _source_stats(cfg, rows, hits)
     coverage = coverage_by_term(terms, rows, hits)
     hosts = Counter(r["host"] for r in results)
@@ -355,6 +357,11 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
             "details_dates",
             "The same month and day occurs with other or unspecified years. Review date context for "
             + ", ".join(ambiguous),
+        )
+    if any(leads["limits"].values()):
+        gap(
+            "lead_limit",
+            "The automatic lead index reached a limit. Check leads.limits and search the saved observations directly.",
         )
     if detail_overflow:
         gap(
@@ -445,6 +452,9 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
         "urls": len(results),
         "website_candidates": sum(bool(r["website_for"]) for r in results),
         "details": len(details),
+        "leads": leads["total"],
+        "leads_unplanned": leads["status"].get("new", 0),
+        "leads_unfinished": sum(leads["status"].get(s, 0) for s in ("pending", "partial")),
         "terms_unchecked": len(unchecked),
         "terms_empty": len(empty_terms),
         "details_missing": len(missing),
@@ -473,6 +483,7 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
         **metadata,
         "counts": counts,
         "details": details,
+        "leads": leads,
         "term_coverage": coverage,
         "detail_overflow": detail_overflow,
         "source_stats": stats,

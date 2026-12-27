@@ -86,4 +86,5 @@ class Distribution(unittest.TestCase):
         info = json.loads(self.invoke(app, "mcp", input_text=raw))
         tools = {item["name"] for item in info["result"]["tools"]}
         self.assertIn("search_mentions", tools)
-        self.assertEqual(len(tools), 6)
+        self.assertIn("search_leads", tools)
+        self.assertEqual(len(tools), 7)

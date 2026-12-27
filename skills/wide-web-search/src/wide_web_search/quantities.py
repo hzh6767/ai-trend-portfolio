@@ -27,7 +27,7 @@ SIGNED = r"(?:[+−-] ?)?"
 NUMBER = re.compile(rf"({SIGNED})({BODY})(?: ?({UNITS}))?", re.IGNORECASE)
 
 
-def _body_variants(raw: str) -> set[str]:
+def body_variants(raw: str) -> set[str]:
     simple = re.sub("[ '’]", "", raw)
     if "," in simple and "." in simple:
         decimal = max(simple.rfind("."), simple.rfind(","))
@@ -63,7 +63,7 @@ def amount_pattern(value: str) -> re.Pattern | None:
     if not sign:
         before += r"(?<![+−-])(?<![+−-] )"
     prefix = r"\+ ?" if sign.startswith("+") else r"[−-] ?" if sign else ""
-    choices = sorted(_body_variants(raw) | {raw}, key=lambda item: (-len(item), item))
+    choices = sorted(body_variants(raw) | {raw}, key=lambda item: (-len(item), item))
     # Avoid the suffix of '1 234 567.89' but keep successive years searchable.
     pieces = []
     for item in choices:

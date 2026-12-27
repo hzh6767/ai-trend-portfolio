@@ -11,6 +11,7 @@ from pathlib import Path
 from .catalog import SOURCES, configured
 from .details import missing_queries
 from .endpoints import request_for
+from .leads import discover
 from .model import Question, Settings, Task, utc
 from .parsers import parse
 from .planner import angles, expansion, opening_size, seeds, tasks, websites
@@ -312,7 +313,7 @@ def search(
             scheduler.phase(initial[len(opening):], pool)
         primary = [scheduler.rows[j.key] for j in initial]
         terms, dominant = expansion(cfg, primary)
-        extra = angles(cfg, terms, dominant)
+        extra = angles(cfg, terms, dominant) + discover(cfg, primary)
         if cache:
             cache.retain(terms, extra)
         priority = missing_queries(cfg, primary)

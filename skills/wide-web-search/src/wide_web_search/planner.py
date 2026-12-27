@@ -8,6 +8,7 @@ from datetime import date, timedelta
 
 from .catalog import SOURCES
 from .details import targets
+from .leads import automatic_limit
 from .model import Entity, Question, Settings, Task, language, term_key, unique
 from .urls import hostname
 
@@ -215,8 +216,27 @@ def tasks(cfg: Settings, terms: list[Question], extra: list[Question], priority=
         if q.text in priority:
             for name in channels[1:]:
                 add(name, q)
+    # Only the bounded first pass can propose new leads. Keep the user's
+    # requested sites and time window ahead of these automatic suggestions.
+    leads = [q for q in extra if q.angle == "lead"]
+    lead_sources = detail_sources(cfg) if leads else []
+    if leads:
+        for q in extra:
+            if q.angle in ("site", "time"):
+                eligible = [
+                    s for s in cfg.sources
+                    if (SOURCES[s].category == "web" and s != "wiby")
+                    or (q.angle == "time" and SOURCES[s].category == "news")
+                ]
+                if eligible:
+                    add(eligible[0], q)
+        for index, q in enumerate(leads):
+            add(lead_sources[index % len(lead_sources)], q)
+
     base([q for q in terms if q.angle not in ("base", "alias")])
     for q in extra:
+        if q.angle == "lead":
+            continue
         if q.angle == "detail":
             for name in channels:
                 add(name, q)
@@ -237,6 +257,9 @@ def tasks(cfg: Settings, terms: list[Question], extra: list[Question], priority=
                 )
             ):
                 add(name, q)
+    if len(lead_sources) > 1:
+        for index, q in enumerate(leads):
+            add(lead_sources[(index + 1) % len(lead_sources)], q)
     for page in range(2, cfg.pages + 1):
         for term in terms:
             for name in cfg.sources:
@@ -269,6 +292,7 @@ def preview(cfg: Settings) -> dict:
         "languages": cfg.languages,
         "jobs_before_live_expansion": len(jobs),
         "opening_tasks": opening_size(cfg),
+        "automatic_lead_limit": automatic_limit(cfg),
         "details": [
             dict(text=t.text, origin=t.origin, query=t.query, lang=t.lang) for t in targets(cfg)[0]
         ],

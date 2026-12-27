@@ -110,3 +110,13 @@ python scripts/search.py diff research/demo research/combined --json
 - `--also` 可重复六次，所有词必须在同一条观察记录中出现。指定 `--scope` 后也只在该范围内检查附加词。
 - `inspect RUN --detail TERM --json` 仍按网址分页。返回的 `evidence` 指向命中该细节的具体记录，优先选准确日期，再优先选摘录。代表网址的默认摘要可能来自另一条记录。
 - `hits.jsonl` 中的 `detail_evidence` 是命中字段索引。重新载入报告会从文字重算索引。记录编号 `hit_id` 只在同一份报告中使用，跨报告请核对 `result_id` 和原始链接。
+
+## 首轮结果里的额外线索
+
+`leads RUN --json` 和 MCP 工具 `search_leads` 在保存的记录内查找候选。用 `--kind identifier`、`--kind date` 或 `--kind quantity` 缩小范围。用 `--status new` 找尚未列入追查计划的词。按照 `next_offset` 翻页，同一记录重复出现的同一线索计一次。
+
+- 编号限于大写字母、连字符或下划线、数字和可选的结尾大写字母。例如 `CE-6`。日期必须有年份。量值需要带支持的单位，数字最多八位。不能自动识别的写法仍可用 `mentions` 直接查询。
+- 线索和主题、别名或去掉日期等细节后的主题需要出现在同一条记录。标题、摘要和摘录参与识别。来源名称、网址、网页发布日期、未打开链接的说明不会作为正文。线索按类型轮换，类型内优先展示涉及较多不同主机的线索。不同主机不一定是独立来源。
+- `deep` 首轮最多选 2 个词，`exhaustive` 最多选 6 个词。每词向已选择的至多两个文字检索源追加“主题 + 引号内的词”查询。首次主题和手工别名的第一页才会触发自动追查。后续页、导入的记录和摘录仅供离线核对。每次请求共用预算、截止时间、暂停规则与检查点。快速模式、`--no-expand` 或 MCP 的 `expand: false` 关闭自动追查。
+- `new` 表示还没计划，`pending` 表示尚无已完成的追查，`partial` 表示部分完成，`checked` 表示所有计划的追查已得到响应，包括空结果。状态只反映请求是否完成。用 `new_matching_urls` 查看该追查实际带回且其他非线索查询没有返回的匹配网址数。多个追查可能指向同一网址。
+- `example` 指回一条原始记录及其字段。请核对整段和原网页。每条记录最多索引 64 个不同候选，每份报告最多保留 2,000 个不同候选。超过上限的记录数和未纳入索引的出现次数分别写入 `limits.truncated_observations`、`limits.omitted_occurrences`，并标记 `lead_limit`。原始命中保留在 `hits.jsonl`。

@@ -33,7 +33,8 @@ class MCP(unittest.TestCase):
         )
         self.assertEqual(self.session.request(message("ping"))["result"], {})
         info = self.session.request(message("tools/list"))["result"]["tools"]
-        self.assertEqual(len(info), 6)
+        self.assertEqual(len(info), 7)
+        self.assertIn("search_leads", {item["name"] for item in info})
         self.assertIn("search_mentions", {item["name"] for item in info})
         local = next(item for item in info if item["name"] == "search_mentions")
         self.assertFalse(local["annotations"]["openWorldHint"])
