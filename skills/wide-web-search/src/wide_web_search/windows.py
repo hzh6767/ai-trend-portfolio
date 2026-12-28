@@ -7,6 +7,7 @@ Record the requested field separately from the publication date on a result.
 from __future__ import annotations
 
 import calendar
+from collections import Counter, deque
 from dataclasses import asdict, dataclass
 from datetime import date, timedelta
 
@@ -130,9 +131,44 @@ def preview(cfg: Settings) -> dict:
     }
 
 
+def _spread(windows):
+    """Try both ends, then bisect the remaining gaps in calendar order."""
+    if len(windows) <= 2:
+        return list(windows)
+    order = [windows[0], windows[-1]]
+    gaps = deque([(0, len(windows) - 1)])
+    while gaps:
+        left, right = gaps.popleft()
+        if right - left > 1:
+            mid = (left + right) // 2
+            order.append(windows[mid])
+            gaps.extend([(left, mid), (mid, right)])
+    return order
+
+
+def _stagger(plan, whole_first):
+    """Prefer intervals not yet assigned to other providers in this pass."""
+    first = 1 if whole_first else 0
+    order = {name: dates[:first] for name, dates in plan.items()}
+    remaining = {name: _spread(dates[first:]) for name, dates in plan.items()}
+    counts = Counter()
+
+    def key(w):
+        return w.precision, w.since, w.until
+
+    while any(remaining.values()):
+        for name, dates in remaining.items():
+            if dates:
+                chosen = min(dates, key=lambda w: counts[key(w)])
+                order[name].append(chosen)
+                dates.remove(chosen)
+                counts[key(chosen)] += 1
+    return order
+
+
 def jobs(cfg: Settings, terms: list[Question]) -> list[Task]:
-    """Keep all explicitly supplied names. Spread the first probes over providers."""
-    plan = schedule(cfg)
+    """Try every window on a provider before repeating it for another name."""
+    plan = _stagger(schedule(cfg), cfg.date_windows == "auto")
     if not plan:
         return []
     questions = [
@@ -140,13 +176,12 @@ def jobs(cfg: Settings, terms: list[Question]) -> list[Task]:
         for t in terms if t.angle in ("base", "alias")
     ]
     result = []
-    for step in range(max(map(len, plan.values()))):
-        for shift in range(len(questions)):
-            for i, (source, windows) in enumerate(plan.items()):
-                if step >= len(windows):
-                    continue
-                q = questions[(shift + i) % len(questions)]
-                result.append(Task(source, q, 1, cfg.page_size, window=windows[step]))
+    for step in range(max(map(len, plan.values())) * len(questions)):
+        for i, (source, windows) in enumerate(plan.items()):
+            shift, index = divmod(step, len(windows))
+            if shift < len(questions):
+                q = questions[(i + index + shift) % len(questions)]
+                result.append(Task(source, q, 1, cfg.page_size, window=windows[index]))
     return result
 
 

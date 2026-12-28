@@ -53,22 +53,25 @@ def coverage(jobs, hits, capped):
         for key in ("window", "window_id", "window_match", "window_only"):
             hit.pop(key, None)
     by_task, groups = {}, {}
+    batches, providers = {}, {}
     for job in jobs:
         job.pop("window_id", None)
+        batch = job.get("batch", "")
+        batches.setdefault(batch, len(batches))
+        providers.setdefault((batch, job["source"]), len(providers))
         if not job.get("window"):
             continue
         win = job["window"]
         values = (job.get("batch", ""), job["source"], win["field"], win["since"], win["until"])
         if values not in groups:
             groups[values] = {
-                "id": "D" + str(len(groups) + 1), "source": job["source"], **win,
+                "source": job["source"], **win,
                 **({"batch": job["batch"]} if job.get("batch") else {}),
                 "planned": 0, "attempts": 0, "completed": 0, "empty": 0, "cached": 0,
                 "unresolved": 0, "capped": 0, "exhausted": 0,
             }
         group = groups[values]
-        job["window_id"] = group["id"]
-        by_task[job["key"]] = job
+        by_task[job["key"]] = (job, group)
         group["planned"] += 1
         group["attempts"] += job.get("attempts", 0)
         group["capped"] += job["key"] in capped
@@ -82,6 +85,20 @@ def coverage(jobs, hits, capped):
             group["unresolved"] += 1
     if not groups:
         return None
+    # Execution order spreads a small budget over the calendar. Present a
+    # stable chronological list even when the actual requests are interleaved.
+    def calendar_key(group):
+        batch = group.get("batch", "")
+        return (
+            batches[batch], group["since"], group["until"],
+            providers[batch, group["source"]],
+        )
+
+    ordered = sorted(groups.values(), key=calendar_key)
+    for number, group in enumerate(ordered, 1):
+        group["id"] = "D" + str(number)
+    for job, group in by_task.values():
+        job["window_id"] = group["id"]
     broad_tasks = {job["key"] for job in jobs if not job.get("window")}
     # Reading a new URL or attaching another passage later is not a discovery
     # by an unfiltered search. Only original search jobs enter the baseline.
@@ -89,9 +106,10 @@ def coverage(jobs, hits, capped):
     dated = set()
     records = defaultdict(list)
     for hit in hits:
-        task = by_task.get(hit.get("task"))
-        if not task:
+        entry = by_task.get(hit.get("task"))
+        if not entry:
             continue
+        task, _ = entry
         if task.get("batch") != hit.get("batch") or task["source"] != hit["source"]:
             raise ValueError("inconsistent date search observation")
         win = task["window"]
@@ -119,7 +137,7 @@ def coverage(jobs, hits, capped):
         "status": dict(Counter(g["status"] for g in groups.values())),
         "urls": len(dated), "additional_urls": len(dated - plain),
         "returned_dates": dict(Counter(h["window_match"] for rows in records.values() for h in rows)),
-        "windows": list(groups.values()), "boundary": BOUNDARY,
+        "windows": ordered, "boundary": BOUNDARY,
     }
 
 

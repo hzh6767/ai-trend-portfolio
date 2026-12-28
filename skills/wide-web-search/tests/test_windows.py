@@ -173,6 +173,46 @@ class SourceDates(unittest.TestCase):
         self.assertEqual({j["source"] for j in dated}, {"hn", "crossref"})
         self.assertEqual({j["text"] for j in dated}, {"Webb", "太空望远镜"})
 
+    def test_short_budget_samples_the_entire_calendar_before_repeating_a_day(self):
+        cfg = config(
+            since="2024-01-01", until="2024-02-05", date_windows="day",
+            sources=["crossref"], aliases=[f"name {i}" for i in range(12)],
+        )
+        planned = windows.jobs(cfg, seeds(cfg))
+        self.assertEqual({j.window.since for j in planned[:2]}, {cfg.since, cfg.until})
+        self.assertEqual(len({j.window for j in planned[:36]}), 36)
+        self.assertEqual(len({j.question.text for j in planned[:13]}), 13)
+        self.assertEqual(len({j.key for j in planned}), 36 * 13)
+
+    def test_providers_divide_the_first_slices_and_then_cover_all_name_pairs(self):
+        for count in (1, 2, 3, 4, 5, 11, 12, 13, 35, 36):
+            cfg = config(
+                since="2024-01-01", until=(date(2024, 1, 1) + timedelta(days=count-1)).isoformat(),
+                sources=["hn", "crossref", "archive", "arxiv"], date_windows="day",
+                aliases=["A", "B", "C", "D"],
+            )
+            with self.subTest(count=count):
+                tasks = windows.jobs(cfg, seeds(cfg))
+                self.assertEqual(len({j.window.since for j in tasks[:count]}), count)
+                expected = {
+                    (s, window, q.text) for s, spans in windows.schedule(cfg).items()
+                    for window in spans for q in seeds(cfg)
+                }
+                self.assertEqual({(j.source, j.window, j.question.text) for j in tasks}, expected)
+                self.assertEqual(len(tasks), len(expected))
+
+    def test_auto_prioritizes_the_unsplit_range_on_every_provider(self):
+        cfg = config(
+            since="2024-01-01", until="2024-12-31", date_windows="auto",
+            mode="deep", expand=True, aliases=["A", "B"],
+        )
+        tasks = windows.jobs(cfg, seeds(cfg))
+        first = tasks[:len(cfg.sources)]
+        self.assertEqual([j.source for j in first], list(cfg.sources))
+        for job in first:
+            self.assertEqual(job.window, windows.schedule(cfg)[job.source][0])
+        self.assertEqual(len({j.key for j in tasks}), len(tasks))
+
     def test_off_keeps_the_older_plan_and_auto_reuses_existing_run_identity(self):
         cfg = config(date_windows="auto")
         original = asdict(cfg)
@@ -302,6 +342,23 @@ class Results(unittest.TestCase):
         self.assertEqual(page(doc, publication="inside")["total"], 0)
         self.assertEqual(page(doc, publication="outside")["total"], 0)
         self.assertEqual(doc.audit["date_search"]["returned_dates"], {"inside": 2})
+
+    def test_chronological_audit_with_out_of_order_requests_and_resume(self):
+        cfg = replace(self.cfg, until="2024-03-12", budget=3)
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory)
+            first = analyze(search(cfg, folder=out))
+            report = first.audit["date_search"]["windows"]
+            dates = [w["since"] for w in report]
+            self.assertEqual(dates, sorted(dates))
+            self.assertEqual([w["id"] for w in report if w["completed"]], ["D1", "D13"])
+            self.assertEqual(first.audit["date_search"]["status"]["unchecked"], 11)
+            again = analyze(search(replace(cfg, budget=16), folder=out, resume=True))
+            second = again.audit["date_search"]["windows"]
+            self.assertEqual([w["since"] for w in second], dates)
+            self.assertEqual([w["id"] for w in second if w["cached"]], ["D1", "D13"])
+            self.assertEqual(again.audit["attempts"], 11)
+            self.assertEqual(again.audit["date_search"]["status"], {"results": 13})
 
     def test_full_second_page_for_one_date_cannot_close_another_window(self):
         def limited(job, *_):
