@@ -14,7 +14,7 @@ from unittest.mock import patch
 from tests.test_collections import PRIMARY, SECONDARY, joined, sample
 from tests.test_export import execute
 from wide_web_search import render
-from wide_web_search.demo import demo, discovery_demo, update_demo
+from wide_web_search.demo import calendar_demo, demo, discovery_demo, update_demo
 from wide_web_search.exchange import load, merge
 from wide_web_search.mcp import Session
 from wide_web_search.mentions import mentions
@@ -374,6 +374,66 @@ class Mentions(unittest.TestCase):
 })();
 """
         self.exercise_report(doc, exercise, 320)
+
+    @unittest.skipUnless(CHROME, "set CHROME_BIN to run the report checks")
+    def test_calendar_in_chrome(self):
+        doc = calendar_demo()
+        exercise = r"""
+;(() => {
+  const done=text=>window.parent.document.body.textContent=text;
+  try {
+    const el=id=>document.getElementById(id);
+    const cards=()=>[...el("cards").querySelectorAll("article")];
+    const check=(ok,name)=>{if(!ok) throw new Error(name);};
+    const fits=()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1;
+    const change=(id,value)=>{
+      el(id).value=value;
+      el(id).dispatchEvent(new Event("change"));
+    };
+    check(!el("windows").hidden && cards().length===5 && fits(),"dated report");
+    el("windows").click();
+    check(cards().length===6 && !el("windowHelp").hidden && fits(),"calendar list");
+    check(cards()[0].querySelector("button").disabled,"no links for the empty period");
+    change("facet","spanOutside");
+    check(cards().length===1 && cards()[0].textContent.includes("D5"),"outside date retained");
+    el("reset").click();
+    change("facet","spanEmpty");
+    check(cards().length===2,"two empty windows");
+    el("reset").click();
+    cards()[2].querySelectorAll("button")[1].click();
+    check(el("windowId").value==="D3" && el("onlyWindow").checked,"selected interval");
+    check(el("current").textContent.includes("2024-02-29"),"full date on phone");
+    check(cards().length===1 && cards()[0].textContent.includes("7.2 m/s"),"leap day correction");
+    change("publication","inside");
+    el("lang").click();
+    check(el("windowId").value==="D3" && el("publication").value==="inside","translated selection");
+    check(el("onlyWindow").checked && cards().length===1 && fits(),"translated date report");
+    change("publication","unknown");
+    check(!cards().length,"no invented date");
+    el("reset").click();
+    change("windowId","D6");
+    change("publication","inside");
+    check(!cards().length,"another observation has a publication date");
+    change("publication","unknown");
+    check(cards().length===1 && cards()[0].querySelector(".windowChip").textContent.includes("Submitted"),
+          "a submission is not a publication");
+    check(cards()[0].querySelector(".observations .hit").classList.contains("matchedInput"),
+          "show the matching record first");
+    el("windows").click();
+    cards()[4].querySelectorAll("button")[2].click();
+    check(el("windowId").value==="D5" && el("pubScope").hidden,"log scope");
+    check(cards().length===1 && cards()[0].textContent.includes("2024-03-08"),"filtered log");
+    el("results").click();
+    check(cards().length===1 && cards()[0].textContent.includes("2024-04-01"),"review returned date");
+    el("reset").click();
+    check(!el("windowId").value && !el("onlyWindow").checked && cards().length===5 && fits(),"reset");
+    done("Checks complete");
+  } catch (error) { done("Report error "+error.message); }
+})();
+"""
+        for width in (320, 768, 1280):
+            with self.subTest(width=width):
+                self.exercise_report(doc, exercise, width)
 
     def exercise_report(self, doc, exercise, width=None):
         original = render.asset

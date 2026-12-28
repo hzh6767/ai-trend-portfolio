@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 from urllib.parse import parse_qs, urlsplit
 
 from .analysis import analyze
@@ -98,6 +99,64 @@ def update_demo():
         items = [
             {"title": title, "story_text": text, "url": "https://example.org/" + path}
             for path, title, text in examples
+        ]
+        return json.dumps({"hits": items, "nbPages": 1}).encode()
+
+    doc = analyze(search(cfg, fetcher=fixture))
+    doc.audit["demo"] = True
+    return doc
+
+
+def calendar_demo():
+    """A leap-day correction and a submission date that differs from publication."""
+    cfg = settings(
+        "海风观测站", sources=["crossref", "hn"], mode="quick", pages=1, retries=0,
+        since="2024-01-20", until="2024-03-08", date_windows="month", budget=8,
+    )
+
+    def paper(key, title, *parts):
+        return {
+            "title": ["海风观测站 " + title],
+            "URL": "https://example.org/" + key,
+            "published": {"date-parts": [parts]},
+        }
+
+    first = paper("measurement", "HF-27 初报，读数 6.5 m/s", 2024, 2, 2)
+    papers = {
+        0: [paper("archive", "2023 年度观测手册", 2023, 12, 29), first],
+        1: [],
+        2: [first, paper("correction", "HF-27 更正，读数 7.2 m/s", 2024, 2, 29)],
+        # A service may return a date outside its requested filter. Keep it.
+        3: [paper("annual", "设备校准汇总", 2024, 4, 1)],
+    }
+    stories = {
+        0: [("measurement", "2 月初报讨论", "2024-03-01")],
+        1: [("notebook", "仪器编号 HF-27", "2024-01-21")],
+        2: [],
+        3: [("measurement", "2 月初报讨论", "2024-03-01")],
+    }
+
+    def fixture(spec, timeout):
+        url = urlsplit(spec.url)
+        args = parse_qs(url.query)
+        month = 0
+        if url.hostname == "api.crossref.org":
+            if "filter" in args:
+                day = args["filter"][0].split(",")[0].split(":")[1]
+                month = int(day[5:7])
+            items = papers[month]
+            return json.dumps({"message": {"items": items, "total-results": len(items)}}).encode()
+        if url.hostname != "hn.algolia.com":
+            raise ValueError("unexpected demo request")
+        if "numericFilters" in args:
+            stamp = int(args["numericFilters"][0].split(",")[0].split(">=")[1])
+            month = datetime.fromtimestamp(stamp, timezone.utc).month
+        items = [
+            {
+                "url": "https://example.org/" + key, "title": "海风观测站 " + title,
+                "created_at": day + "T00:00:00Z",
+            }
+            for key, title, day in stories[month]
         ]
         return json.dumps({"hits": items, "nbPages": 1}).encode()
 

@@ -68,6 +68,21 @@ def markdown(doc: Research) -> str:
                 f"| {row['id']} | {escape(row['topic'])} | {row['urls']} | {row['new_urls']} | "
                 f"{row['updated_urls']} | {row['exclusive_urls']} |"
             )
+    if a.get("date_search"):
+        data = a["date_search"]
+        lines += [
+            "", "## 日期检索", "",
+            f"按日期检索找到 {data['urls']} 个网址。其中 {data['additional_urls']} 个未出现在其他检索任务中。",
+            "各行的时段对应来源实际使用的字段。提交、提问或目录日期与出版日期可能不同。各行网址可能重复。",
+            "",
+            "| 时段编号 | 轮次 | 来源 | 字段 | 起始 | 截止 | 完成 | 未完成 | 上限 | 网址 | 补到 |",
+            "| --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |",
+        ]
+        for w in data["windows"]:
+            fields = (w["id"], w.get("batch", ""), w["source"], w["field"], w["since"],
+                      w["until"], w["completed"], w["unresolved"], w["capped"], w["urls"],
+                      w["additional_urls"])
+            lines.append("| " + " | ".join(escape(str(v)) for v in fields) + " |")
     if a.get("term_coverage"):
         lines += [
             "",

@@ -11,7 +11,7 @@ from . import __version__
 from .analysis import analyze
 from .batches import CONTRIBUTIONS, selection
 from .catalog import settings, source_list
-from .demo import demo, discovery_demo, update_demo
+from .demo import calendar_demo, demo, discovery_demo, update_demo
 from .engine import search
 from .exchange import compare, load, merge
 from .integrity import verify
@@ -161,6 +161,10 @@ def parser():
             cmd.add_argument("--timeout", type=float, default=10)
         if operation == "demo":
             fixture = cmd.add_mutually_exclusive_group()
+            fixture.add_argument(
+                "--calendar", action="store_true",
+                help="Simulate monthly searches over a leap day and a date discrepancy",
+            )
             fixture.add_argument(
                 "--update", action="store_true",
                 help="Simulate a second independent search with updated evidence",
@@ -467,7 +471,12 @@ def execute(args):
                 args.run, args.host, limit=args.limit, terms=args.term, timeout=args.timeout
             )
         elif command == "demo":
-            doc = discovery_demo() if args.discovery else update_demo() if args.update else demo()
+            if args.calendar:
+                doc = calendar_demo()
+            elif args.discovery:
+                doc = discovery_demo()
+            else:
+                doc = update_demo() if args.update else demo()
         else:
             doc = merge(args.run, args.files)
         fresh(folder)

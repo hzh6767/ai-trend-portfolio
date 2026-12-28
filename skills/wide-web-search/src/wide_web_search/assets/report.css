@@ -140,3 +140,18 @@ footer{border-top:1px solid var(--rule);padding-top:18px;margin-top:24px;flex-wr
 .observationPages{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:12px 0}
 .observationPages span{font:13px var(--mono);font-variant-numeric:tabular-nums}
 .observationPages button{font-size:13px;min-height:38px}
+
+#windowHelp{padding:12px 15px;border:1px solid var(--rule);border-radius:9px;background:white;margin:10px 0}
+#windowHelp .note{margin:5px 0 0}
+#windowTotals{font-weight:600;font-size:14px}
+#dateScope:not([hidden]){display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));align-items:end;gap:8px 14px;margin:12px 0}
+#dateScope label{min-width:0;font-size:13px;color:var(--text)}
+#dateScope select{width:100%;font-size:15px;margin-top:4px;color:var(--ink)}
+#onlyScope:not([hidden]){display:flex;align-items:center;gap:7px;cursor:pointer;grid-column:1/-1}
+#onlyScope input{height:17px;width:17px;margin:3px;accent-color:var(--sea);flex:none}
+#dateScope span{overflow-wrap:anywhere}
+.windowChip{color:var(--sea);background:var(--muted);border-radius:5px;padding:1px 6px;font-size:13px}
+.windowControls{display:flex;flex-wrap:wrap;gap:7px;margin-top:12px}
+.windowControls button{font-size:14px;min-height:38px}
+@media (max-width:540px){#dateScope select{font-size:16px}}
+@media print{#dateScope:not([hidden]),.windowControls{display:none}}

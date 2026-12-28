@@ -39,11 +39,20 @@
     </details>
   </aside>
   <section id="collection">
-    <nav><button id="results" data-t="links" aria-pressed="true"></button><button id="leads" data-t="leads" aria-pressed="false"></button><button id="jobs" data-t="activity" aria-pressed="false"></button></nav>
+    <nav><button id="results" data-t="links" aria-pressed="true"></button><button id="leads" data-t="leads" aria-pressed="false"></button><button id="windows" data-t="windows" aria-pressed="false" hidden></button><button id="jobs" data-t="activity" aria-pressed="false"></button></nav>
     <p class="note" id="leadHelp" data-t="leadHelp" hidden></p>
+    <div id="windowHelp" hidden>
+      <p id="windowTotals"></p>
+      <p class="note" data-t="windowHelp"></p>
+    </div>
     <div id="batchTools" hidden>
       <select id="batch"></select>
       <select id="change"></select>
+    </div>
+    <div id="dateScope" hidden>
+      <label id="windowScope"><span data-t="byWindow"></span><select id="windowId"></select></label>
+      <label id="pubScope"><span data-t="byPublication"></span><select id="publication"></select></label>
+      <label id="onlyScope"><input type="checkbox" id="onlyWindow"><span id="onlyLabel"></span></label>
     </div>
     <div class="tools">
       <input id="filter" type="search" autocomplete="off">

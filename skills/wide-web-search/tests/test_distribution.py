@@ -85,6 +85,37 @@ class Distribution(unittest.TestCase):
         self.assertEqual(values["matched_urls"], 2)
         self.assertTrue(json.loads(self.invoke(app, "verify", folder, "--json"))["ok"])
 
+    def test_standalone_calendar_walkthrough(self):
+        app = self.dist / APP
+        report = self.root / "日期 核对"
+        demo = json.loads(self.invoke(app, "demo", "--calendar", "--out", report, "--json"))
+        self.assertEqual(demo["date_search"]["additional_urls"], 3)
+        self.assertEqual(demo["date_search"]["total"], 6)
+        rows = []
+        for n in range(0, 6, 2):
+            segment = json.loads(self.invoke(
+                app, "windows", report, "--top", "2", "--offset", n, "--json",
+            ))
+            self.assertEqual(segment["next_offset"], n + 2 if n < 4 else None)
+            rows.extend(segment["windows"])
+        self.assertEqual([w["id"] for w in rows], [f"D{n}" for n in range(1, 7)])
+        self.assertEqual(rows[2]["until"], "2024-02-29")
+        self.assertEqual(rows[4]["returned_dates"], {"outside": 1})
+        self.assertIn("## 日期检索", (report / "report.md").read_text(encoding="utf-8"))
+        args = ["--publication", "inside", "--window-only", "--window", "D3"]
+        found = json.loads(self.invoke(app, "inspect", report, *args, "--json"))
+        self.assertEqual(found["total"], 1)
+        item = found["results"][0]
+        self.assertIn("7.2 m/s", item["matching_hit"]["title"])
+        observations = json.loads(self.invoke(
+            app, "inspect", report, "--id", item["id"], *args, "--json",
+        ))
+        details = json.loads(self.invoke(app, "mentions", report, "7.2m/s", *args, "--json"))
+        self.assertEqual(details["total"], 1)
+        self.assertEqual(len(observations["observations"]), 1)
+        self.assertEqual(details["observations"][0]["hit_id"], observations["observations"][0]["id"])
+        self.assertTrue(json.loads(self.invoke(app, "verify", report, "--json"))["ok"])
+
     def test_standalone_combines_old_and_updated_observations(self):
         app = self.dist / APP
         first = self.root / "旧 资料"
