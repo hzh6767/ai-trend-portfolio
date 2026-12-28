@@ -6,7 +6,7 @@ Research public information in several languages, preserve every observation tha
 
 ## Start with a local example
 
-Extract [the 1.4.0 skill ZIP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.4.0/downloads/wide-web-search-v1.4.0/wide-web-search-1.4.0.zip) or enter `skills/wide-web-search` in this repository. Run these commands from that directory.
+Extract [the 1.5.0 skill ZIP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.5.0/downloads/wide-web-search-v1.5.0/wide-web-search-1.5.0.zip) or enter `skills/wide-web-search` in this repository. Run these commands from that directory.
 
 ~~~sh
 python scripts/search.py demo --out research/demo
@@ -25,7 +25,7 @@ python scripts/search.py inspect research/moon --match nasa --json
 python scripts/search.py search --resume research/moon --pages 4 --budget 60 --json
 ~~~
 
-For the [standalone archive](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.4.0/downloads/wide-web-search-v1.4.0/wide-web-search.pyz) replace `python scripts/search.py` with `python wide-web-search.pyz`. A wheel or `python -m pip install .` also installs the `wide-web-search` command.
+For the [standalone archive](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.5.0/downloads/wide-web-search-v1.5.0/wide-web-search.pyz) replace `python scripts/search.py` with `python wide-web-search.pyz`. A wheel or `python -m pip install .` also installs the `wide-web-search` command.
 
 | Mode | Default providers | Request budget | Core pages | Soft deadline |
 | --- | ---: | ---: | ---: | ---: |
@@ -38,6 +38,35 @@ The planner rotates names across providers so a small budget can cover more alia
 Fixed-size feeds and indexes can return more than the requested page size. Up to 100 usable records are kept per such response. Retries count toward the budget. The deadline stops new work. Socket operations in progress can finish later. Pass `--no-expand` to disable automatic follow-ups. Use `--sources` to replace the default source set.
 
 The first pass uses the topic and explicit aliases. The second can add translated labels from matching entity records, terms for official statements, recent coverage, criticism, documents, other perspectives and time windows. Use `--languages en,zh`, with the primary language first. Available languages are Chinese, English, Japanese, French, German and Spanish. Supply your own translations for complex questions. A domain preference adds targeted queries. Date options mark uncertain and out-of-range leads while preserving them for inspection.
+
+## Look for results hidden by date or ranking
+
+Use `--since` or `--until` to plan additional date-filtered requests on supported providers. Ordinary searches remain in the plan. All requests share the same budget. Try this fictional example offline.
+
+~~~sh
+python scripts/search.py demo --calendar --out research/calendar
+python scripts/search.py windows research/calendar --json
+python scripts/search.py inspect research/calendar --window D3 --publication inside --window-only --json
+python scripts/search.py inspect research/calendar --window-change new_evidence --json
+python scripts/evaluate_dates.py research/calendar
+~~~
+
+Open `research/calendar/report.html` and switch to **English**. Choose **Date searches**. D3 adds a leap-day correction of `7.2 m/s`. D6 shows a different title on a known URL. Compare the two records. D5 flags a return date outside the requested window.
+
+For a public search, try the days around a solar eclipse.
+
+~~~sh
+python scripts/search.py search "solar eclipse" --sources crossref,archive,hn --since 2024-04-07 --until 2024-04-09 --date-windows day --no-expand --pages 1 --out research/eclipse-days
+python scripts/search.py windows research/eclipse-days
+~~~
+
+- The default `auto` plans the whole range and can add day, week, month, quarter or year partitions in deep or exhaustive mode. `range` asks only for the full span. Set `--date-windows day`, `week`, `month`, `quarter` or `year` to divide a closed range into at most 36 calendar intervals. `off` disables the extra provider filters. Free-text date hints and publication checks remain available.
+- Look for `unchecked` and `partial` intervals. Resume interrupted searches, raise page limits where appropriate and check unsupported sources independently. `--window-only` finds URLs absent from the ordinary results. `--window-change new_evidence` shows different text or metadata on a known URL.
+- `--publication inside` requires publication or first-publication metadata within the requested dates. A preprint submission, community post or catalog date can be relevant without establishing publication. For event dates in the text use `--detail` or `mentions`.
+
+If DataCite returns too much data, a retry can request only titles, years and publishers for the same page. Check **Description omitted** in the report and `counts.metadata_only_hits` in the audit. Retry with a smaller page size in a new directory if you need the descriptions.
+
+See [provider fields and the offline evaluation](references/date-evaluation.md).
 
 ## Discover leads omitted from the initial question
 

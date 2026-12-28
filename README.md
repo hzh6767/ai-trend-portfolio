@@ -8,9 +8,12 @@ The ten projects below are self-contained offline CLIs with unit tests and a Pyt
 
 [使用说明](skills/wide-web-search) · [Agent Skill](skills/wide-web-search/SKILL.md) · [Downloads](skills/wide-web-search/references/releases.md) · [English guide](skills/wide-web-search/README.en.md)
 
-**[Wide Web Search](skills/wide-web-search)** is a standalone agent skill, command-line research tool and local MCP server. It searches multilingual aliases, tracks candidate websites, and follows new identifiers, dates and measurements within the same budget. Combine saved searches offline to see the URLs and evidence each round added, trace every observation to its source and review remaining gaps. Public searches submit terms to selected providers. The demo and test suite stay offline.
+**[Wide Web Search](skills/wide-web-search)** is a standalone agent skill, command-line research tool and local MCP server. It searches multilingual aliases, tracks candidate websites, and follows new identifiers, dates and measurements within the same budget. Use calendar windows to revisit specific dates and compare what they add to ordinary results. Combine saved searches offline to see the URLs and evidence each round added, trace every observation to its source and review remaining gaps. Public searches submit terms to selected providers. The demo and test suite stay offline.
 
 ~~~sh
+python skills/wide-web-search/scripts/search.py demo --calendar --out research/calendar
+python skills/wide-web-search/scripts/search.py windows research/calendar --json
+python skills/wide-web-search/scripts/evaluate_dates.py research/calendar
 python skills/wide-web-search/scripts/search.py demo --discovery --out research/station
 python skills/wide-web-search/scripts/search.py leads research/station --json
 python skills/wide-web-search/scripts/search.py demo --update --out research/update

@@ -6,7 +6,7 @@
 
 ## 三分钟上手
 
-下载 [wide-web-search-1.4.0.zip](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.4.0/downloads/wide-web-search-v1.4.0/wide-web-search-1.4.0.zip)，解压后进入 `wide-web-search`。也可以直接进入本仓库的 `skills/wide-web-search`。
+下载 [wide-web-search-1.5.0.zip](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.5.0/downloads/wide-web-search-v1.5.0/wide-web-search-1.5.0.zip)，解压后进入 `wide-web-search`。也可以直接进入本仓库的 `skills/wide-web-search`。
 
 ~~~sh
 python scripts/search.py demo --out research/demo
@@ -15,7 +15,7 @@ python scripts/search.py search "月球探测" --alias "lunar exploration" --sit
 
 第一条命令用虚构数据生成离线示例。第二条会把公开检索词发给所选服务。打开输出目录里的 **report.html**，可以筛选来源、展开原始摘要、查找弱相关线索，或者切换到“搜索记录”看哪些查询失败了。报告自带中英文界面，可以离线打开。
 
-也可以直接使用 [单文件程序 wide-web-search.pyz](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.4.0/downloads/wide-web-search-v1.4.0/wide-web-search.pyz)。下载后建议核对 [SHA-256 校验值](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.4.0/downloads/wide-web-search-v1.4.0/SHA256SUMS.txt)。
+也可以直接使用 [单文件程序 wide-web-search.pyz](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.5.0/downloads/wide-web-search-v1.5.0/wide-web-search.pyz)。下载后建议核对 [SHA-256 校验值](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.5.0/downloads/wide-web-search-v1.5.0/SHA256SUMS.txt)。
 
 ~~~sh
 python wide-web-search.pyz search "詹姆斯·韦伯太空望远镜" --alias "James Webb Space Telescope" --mode exhaustive --out research/webb
@@ -32,6 +32,36 @@ python wide-web-search.pyz search "詹姆斯·韦伯太空望远镜" --alias "Ja
 可以向 AI 这样提问。
 
 > 用 $wide-web-search 查 2024 年月球计时标准的进展。先查 NASA 原始公告，再查独立报道和更正。区分原文发布时间与其他网站转载的时间。列出仍有分歧的细节并附链接。
+
+## 补查被热门结果挤掉的日期
+
+指定 `--since` 或 `--until` 后，程序仍会安排普通检索，并在支持日期筛选的来源上额外查指定时段。这样有机会找到只在某几天、某个季度或特定年份出现的线索。两种检索共用请求额度。
+
+先用虚构的观测站记录试一次，全程离线。
+
+~~~sh
+python scripts/search.py demo --calendar --out research/calendar
+python scripts/search.py windows research/calendar --json
+python scripts/search.py inspect research/calendar --window D3 --publication inside --window-only --json
+python scripts/search.py inspect research/calendar --window-change new_evidence --json
+python scripts/evaluate_dates.py research/calendar
+~~~
+
+打开 `research/calendar/report.html`，点击 **日期检索**。D3 补到了 2 月 29 日发布的风速更正，读数为 `7.2 m/s`。D6 在已见网址上找到标题不同的讨论记录，可以直接对照。D5 返回的日期越界，程序保留了这条记录并标出偏差。
+
+需要联网时，先看计划。下面按天补查一次日食前后的资料。
+
+~~~sh
+python scripts/search.py plan "solar eclipse" --sources crossref,archive,hn --since 2024-04-07 --until 2024-04-09 --date-windows day --no-expand --pages 1 --json
+python scripts/search.py search "solar eclipse" --sources crossref,archive,hn --since 2024-04-07 --until 2024-04-09 --date-windows day --no-expand --pages 1 --out research/eclipse-days
+python scripts/search.py windows research/eclipse-days
+~~~
+
+- **时段长度**　`auto` 会先安排整个范围，启用扩词的深度和全面模式还会尝试按日历切分。`range` 只加整段，`day`、`week`、`month`、`quarter`、`year` 按指定单位分段。`off` 关闭来源的日期接口查询，保留普通检索、网页时间提示与日期核对。
+- **查漏**　先看 `unchecked` 和 `partial`，检查失败、未执行及触及分页上限的任务。用 `search --resume` 续搜。`--window-only` 查普通检索未见的网址，`--window-change new_evidence` 查已有网址的不同文字或元数据。
+- **日期含义**　`--publication inside` 只看有发表或初版日期落在原范围内的记录。预印本提交日、社区发帖日、目录日期和事件发生日要分开核对。日期不明、精度不够和范围外的线索仍然保留。
+- **缺少摘要**　DataCite 的整页数据超过上限时，程序可在重试额度内改取标题、年份和发布者。报告中筛选 **未取摘要** 查看这些记录，必要时另开目录减小 `--page-size` 后复查。
+- [八个来源的日期字段、离线对照方法与实测结果](references/date-evaluation.md)
 
 ## 自动追查没写进问题的线索
 

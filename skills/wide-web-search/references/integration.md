@@ -42,7 +42,7 @@ Some clients launch a server with a minimal environment. When required, explicit
 | `search_leads` | `run_id`, optional `kind`, `status`, `offset`, `limit` | Observed identifiers, measurements and dates, example text, progress and planned wordings |
 | `search_mentions` | `run_id`, `term`, optional `also`, `scope`, `dates`, `batch`, `change`, `offset`, `limit` | Matching observations, the actual fields and locations, year discrepancies and `next_offset` |
 | `search_evidence` | `run_id`, `result_id`, optional `batch`, `change`, `offset`, `limit` | A page of observations, `total`, `offset` and `next_offset` |
-| `search_audit` | `run_id`, optional `offset` | Provider counts, collection statistics and paginated unfinished or capped queries |
+| `search_audit` | `run_id`, optional `section`, `offset` | Provider counts, collection statistics and paginated unfinished or capped queries, or coverage by date interval |
 
 Example tool arguments for `web_search` follow.
 
@@ -69,6 +69,27 @@ Deep mode shares the search budget with up to three observed leads. To disable a
 Call `search_leads` with `{"run_id":"…","status":"new"}` to review unscheduled candidates. Other statuses include `pending` for plans with no completed response, `partial` for some completed responses and `checked` for all requests completed, including empty ones. Use `kind` to select `identifier`, `quantity` or `date`. Keep following `next_offset`. Inspect the exact example field, the full set of `queries` and the `new_matching_urls` count. A new matching URL is a lead for verification.
 
 For a new detail after the initial search, use `search_mentions` with the retained run ID. A request such as `{"run_id":"…","term":"1935.3","also":["Moon"]}` looks for both terms within one observation. Use a scope of `all`, `title`, `snippet` or `quote`. The optional `dates` setting accepts `all` and `exact`. Follow `next_offset` until null. This lookup is local. It cannot inspect the unseen body of a page.
+
+### Inspect date ranges
+
+Supply `since` and `until` as inclusive ISO calendar days. `search_plan` returns `date_windows.providers` and `without_native_filter`. A missing provider filter leaves the ordinary lookup in place. Use `date_windows` set to `auto` (default), `range`, `day`, `week`, `month`, `quarter`, `year` or `off`. Calendar units require both dates. Each additional request consumes the existing budget.
+
+For example, pass the following object first to `search_plan` and then to `web_search`. The second call sends the query to the three selected services.
+
+~~~json
+{
+  "topic": "solar eclipse", "sources": ["crossref", "archive", "hn"],
+  "since": "2024-04-07", "until": "2024-04-09", "date_windows": "day",
+  "mode": "quick", "budget": 12, "expand": false
+}
+~~~
+
+1. Pass the returned `run_id` and `"section": "windows"` to `search_audit`. Use the returned `next_offset` until null. Check `unchecked`, `partial` and `returned_dates.outside`. The jobs section lists capped pages and unresolved tasks.
+2. In `search_page`, `search_mentions` and `search_evidence`, select an actual `window` ID from this report. To find URLs unique to date-filtered requests, pass `"window_only": true`. The equivalent `window_change` value is `new_url`. Other choices are `new_evidence` and `repeat`. These compare against ordinary searches across the report. The separate `change` filter compares with previous inputs in a collection.
+3. Check `matching_hit` and its `window_match` against the requested provider field. Filter by `publication` using `inside`, `outside`, `uncertain` or `unknown`. This applies to the original requested publication range. It can differ from the provider's submission or catalog window.
+4. For a changed record, note `different_fields`. With the same `run_id` and `result_id`, page through `search_evidence` without observation filters. Find `id` equal to `comparison_hit_id`. Compare the two records and check the original publisher. A changed snippet alone cannot establish a revision.
+
+See the [field map and evaluation](date-evaluation.md). All active filters must match the same observation.
 
 ### Compare searches without issuing new requests
 

@@ -61,6 +61,7 @@ def build(dest: Path, *, stored=False):
                 "scripts/evaluate_websites.py",
                 "scripts/evaluate_dates.py",
                 "references/website-test.md",
+                "references/date-evaluation.md",
                 "references/formats.md",
                 "references/integration.md",
                 "references/releases.md",
