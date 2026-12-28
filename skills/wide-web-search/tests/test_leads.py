@@ -10,17 +10,23 @@ from urllib.parse import parse_qs, urlsplit
 
 from tests.test_export import execute
 from wide_web_search.analysis import analyze
+from wide_web_search.calendar_dates import calendar_day
 from wide_web_search.catalog import SOURCES, settings
+from wide_web_search.details import phrase
 from wide_web_search.engine import search
 from wide_web_search.exchange import load, merge
-from wide_web_search.calendar_dates import calendar_day
-from wide_web_search.details import phrase
 from wide_web_search.leads import (
-    alternatives, automatic_limit, collect, followup, lead_page, regional_token, tokens,
+    alternatives,
+    automatic_limit,
+    collect,
+    followup,
+    lead_page,
+    regional_token,
+    tokens,
 )
-from wide_web_search.model import term_key
 from wide_web_search.mcp import Session
 from wide_web_search.mentions import mentions
+from wide_web_search.model import term_key
 from wide_web_search.planner import preview
 from wide_web_search.render import export, markdown
 from wide_web_search.storage import write_lines

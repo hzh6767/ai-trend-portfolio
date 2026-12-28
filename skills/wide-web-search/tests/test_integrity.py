@@ -81,9 +81,11 @@ class SavedReport(unittest.TestCase):
         self.assertEqual(execute("rebuild", self.folder, "--out", self.folder, "--json")[0], 2)
 
     def test_an_interrupted_export_has_no_valid_manifest(self):
-        with patch("wide_web_search.render.seal", side_effect=OSError("interrupted")):
-            with self.assertRaises(OSError):
-                export(self.doc, self.dest)
+        with (
+            patch("wide_web_search.render.seal", side_effect=OSError("interrupted")),
+            self.assertRaises(OSError),
+        ):
+            export(self.doc, self.dest)
         self.assertEqual(verify(self.dest)["status"], "missing_manifest")
         with self.assertRaisesRegex(ValueError, "manifest"):
             load(self.dest)
