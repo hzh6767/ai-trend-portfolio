@@ -1,6 +1,6 @@
 ---
 name: wide-web-search
-description: Search public information across the web, news, publisher feeds and list pages, publications, books, open data, code and discussions. Use for broad, multilingual or recent research, fact checking, finding small details, tracking what changed, or requests such as 全网搜索、深度检索、找齐资料、查漏补缺、追溯原文. Track sources, missing coverage and conflicting details. Includes a Python CLI, an optional MCP server and a browser-only workflow.
+description: Search public information across the web, news, publisher feeds, list pages and sitemaps, publications, books, open data, code and discussions. Use for broad, multilingual or recent research, fact checking, finding small details, tracking what changed, or requests such as 全网搜索、深度检索、找齐资料、查漏补缺、追溯原文. Track sources, missing coverage and conflicting details. Includes a Python CLI, an optional MCP server and a browser-only workflow.
 ---
 
 # Wide Web Search
@@ -66,6 +66,13 @@ python scripts/search.py inspect research/announcements --feed-change new_eviden
 - Use `--headlines` to inspect link labels on the same homepage even without an advertised feed. For a chosen news listing, use `headlines RUN --url URL --out NEW` or `--snapshot PAGE_URL FILE` for a local HTML snapshot. With MCP, use `search_headlines` for supplied public HTML and `search_headline_items` to check individual positions. Do not submit private browsing data.
 - Inspect `headline_coverage` and each page's `remaining` and `unindexed_urls`. If necessary, repeat on the original snapshot with a larger `--max-matches`. Review navigation, external hosts and excluded links separately. Count distinct additions with `publisher_coverage` to avoid double-counting links that a feed also found.
 - A link label gives a search lead. To check a specific candidate, use its actual identifier and an independently trusted host with `read RUN --host HOST --headline "H1#3" --out NEW`. Examine `term_checks`, `first_excerpt` and any omitted text. Look for `--status unchecked` before claiming a term was absent. See [position evaluation](references/headline-evaluation.md).
+
+### Check publisher archives for missing coverage
+
+- When the topic calls for past announcements, use independently trusted publisher hosts within scope. Check `sitemaps RUN --host HOST --max-files 4 --out MAPS --json`. A known public map can be selected with `--url HTTPS_URL`. Use `--snapshot BASE_URL FILE` for offline inputs. Inspect `sitemap_checks`, `sitemap_coverage` and any file errors. An absent map leaves a gap.
+- Inspect `sitemap-items MAPS --queue --json` for outstanding files. Continue approved work with `sitemaps MAPS --host HOST --resume --out MORE`. Observe the budget and host stops. Local indexes never fetch children. In MCP pass supplied public XML or text to `search_sitemaps` as `snapshots` of `url` and `text`. Keep the new run ID and page through `search_sitemap_items`.
+- Compare each file's `term_counts`. Check `unindexed` and `remaining` before drawing conclusions. Use `--matched-term TERM` or MCP `matched_term` to narrow by an exact recorded term, including secondary labels. Recheck omissions using a narrower query or a larger retention limit on the original snapshot. Compare `publisher_group` values including `sitemap_only` and `all_three`.
+- Inspect `M1#3` or a combined address such as `R2/M1#3` with the `sitemap` filter. Verify eligible targets with `read MAPS --host HOST --sitemap "M1#3" --out ARTICLE` or the host's approved reader. Cite the article after checking it. Keep modification times separate from publication. Review [sitemap limits](references/sitemap-evaluation.md).
 
 ## 4. Read and verify
 

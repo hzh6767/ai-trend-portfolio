@@ -9,6 +9,7 @@ from .details import marked, targets
 from .headline_index import PUBLISHER_GROUPS
 from .headline_index import select as select_headline
 from .model import PUBLICATION, short_id, unique
+from .sitemap_index import select as select_sitemap
 
 CONTRIBUTIONS = ("new_url", "new_evidence", "repeat")
 EVIDENCE_FIELDS = (
@@ -21,7 +22,7 @@ def evidence(hit):
     # A feed's local F-number and entry position can change on every import.
     # Keep that address for citations without treating it as an article edit.
     return tuple(
-        "" if field == "locator" and (hit.get("feed") or hit.get("headline")) else hit.get(field, "")
+        "" if field == "locator" and (hit.get("feed") or hit.get("headline") or hit.get("sitemap")) else hit.get(field, "")
         for field in EVIDENCE_FIELDS
     )
 
@@ -180,10 +181,10 @@ def reindex(batches, jobs, hits, results):
 def provenance(hit):
     fields = ("collection_id", "batch", "original_hit", "contribution",
               "window_id", "window", "window_match", "window_only", "original_time_match",
-              "window_change", "comparison_hit_id", "different_fields", "metadata_only", "feed", "headline")
+              "window_change", "comparison_hit_id", "different_fields", "metadata_only", "feed", "headline", "sitemap")
     result = {key: hit[key] for key in fields if key in hit}
     when = hit.get("original_time_match", hit.get("time_match"))
-    if hit.get("feed") or hit.get("window") or when not in (None, "any"):
+    if hit.get("feed") or hit.get("window") or hit.get("sitemap") or when not in (None, "any"):
         for key in ("published", "date_kind", "time_match"):
             if key in hit:
                 result[key] = hit[key]
@@ -207,7 +208,7 @@ def feed_selection(logs, address):
 
 
 def selection(doc, *, batch="", change="", window="", publication="", window_only=False,
-              window_change="", feed="", feed_change="", headline="", publisher_group=""):
+              window_change="", feed="", feed_change="", headline="", sitemap="", publisher_group=""):
     """Group URLs by publisher discovery, then apply all observation filters to the same hit."""
     labels = {b["id"] for b in doc.audit.get("batches", [])}
     if (batch or change) and not labels:
@@ -220,9 +221,10 @@ def selection(doc, *, batch="", change="", window="", publication="", window_onl
     publisher_ids = None
     if publisher_group:
         if publisher_group not in PUBLISHER_GROUPS or not doc.audit.get("publisher_coverage"):
-            raise ValueError("choose a publisher group in a report with feeds or headlines")
-        wanted = ("both", "feed_only", "headline_only") if publisher_group == "additional" else (publisher_group,)
+            raise ValueError("choose a publisher group in a report with feeds, headlines or sitemaps")
+        wanted = PUBLISHER_GROUPS[1:-1] if publisher_group == "additional" else (publisher_group,)
         publisher_ids = {row["id"] for row in doc.results if row.get("publisher_group") in wanted}
+    map_ref, location = select_sitemap(doc.audit.get("sitemaps", []), sitemap)
     listing, position = select_headline(doc.audit.get("headlines", []), headline)
     feed, entry = feed_selection(doc.audit.get("feeds", []), feed)
     if feed_change and (not doc.audit.get("feeds") or feed_change not in CONTRIBUTIONS):
@@ -249,6 +251,8 @@ def selection(doc, *, batch="", change="", window="", publication="", window_onl
             (not batch or hit.get("batch") == batch)
             and (not change or hit.get("contribution") == change)
             and (publisher_ids is None or hit["result_id"] in publisher_ids)
+            and (not map_ref or hit.get("sitemap", {}).get("ref") == map_ref)
+            and (not location or hit.get("sitemap", {}).get("entry") == location)
             and (not listing or hit.get("headline", {}).get("ref") == listing)
             and (not position or hit.get("headline", {}).get("entry") == position)
             and (not feed or hit.get("feed", {}).get("ref") == feed)

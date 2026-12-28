@@ -266,6 +266,66 @@ class Distribution(unittest.TestCase):
         self.assertIn("7.2 m/s", detail["results"][0]["matching_hit"]["snippet"])
         self.assertTrue(json.loads(self.invoke(app, "verify", folder, "--json"))["ok"])
 
+    def test_sitemap_evaluation_binds_each_file_and_checks_missed_terms_separately(self):
+        with ZipFile(self.dist / SKILL) as archive:
+            archive.extractall(self.root / "map evaluator")
+        skill = self.root / "map evaluator/wide-web-search"
+        tool = skill / "scripts/evaluate_sitemaps.py"
+        folder = self.root / "evaluation report"
+        self.invoke(self.dist / APP, "demo", "--sitemaps", "--out", folder)
+        labels = skill / "examples/sitemap-labels.json"
+        args = (tool, folder, "--labels", labels)
+        data = json.loads(self.invoke(*args, "--json"))
+        self.assertEqual(data["unscored_files"], ["M3"])
+        self.assertEqual(data["articles"]["term_recall"], 1)
+        self.assertEqual(data["articles"]["recovered"], 6)
+        self.assertEqual(data["articles"]["excluded"], 4)
+        self.assertEqual(data["children"]["recovered"], 1)
+        self.assertEqual(data["children"]["excluded"], 1)
+        self.assertIn("articles · recovered 6/6", self.invoke(*args))
+        parts = json.loads(labels.read_text(encoding="utf-8"))
+        label = parts["M1"]
+        label.update(articles={"1": ["unknown"], "2": [], "8": []}, excluded=[3])
+        labels.write_text(json.dumps({"M1": label}), encoding="utf-8")
+        group = json.loads(self.invoke(*args, "--json"))["articles"]
+        self.assertEqual(group["missing_terms"], [{"position": "M1#1", "term": "unknown"}])
+        self.assertEqual(group["term_recall"], 0)
+        self.assertEqual(group["missed"], ["M1#2", "M1#8"])
+        self.assertEqual(group["false_positives"], ["M1#3"])
+        self.assertEqual(group["no_saved_position"], ["M1#2"])
+        self.assertEqual(group["excluded_after_retention"], ["M1#8"])
+        self.assertEqual(group["unlabeled"], 6)
+        self.assertEqual(group["unlabeled_candidates"], 4)
+        self.assertEqual(group["recall"], 1 / 3)
+        self.assertEqual(group["precision"], 0.5)
+        for change in (
+            {"entries": 4}, {"url": "https://example.org/unrelated"}, {"sha256": "0" * 64},
+            {"articles": {"01": []}}, {"articles": {"1": ["Moon", "MOON"]}},
+            {"articles": {"2": [False]}}, {"excluded": [True]}, {"excluded": [3, 3]},
+            {"excluded": [1]}, {"children": [1]},
+        ):
+            labels.write_text(json.dumps({"M1": {**label, **change}}), encoding="utf-8")
+            with self.assertRaises(subprocess.CalledProcessError) as err:
+                self.invoke(*args)
+            self.assertEqual(err.exception.returncode, 2)
+        labels.write_text('{"M1": {}, "M1": {}}', encoding="utf-8")
+        with self.assertRaises(subprocess.CalledProcessError) as err:
+            self.invoke(*args)
+        self.assertIn("repeated label key", err.exception.stderr)
+
+    def test_zipapp_reads_saved_sitemaps_offline_from_the_packaged_demo(self):
+        app = self.dist / APP
+        folder = self.root / "sitemap demo"
+        data = json.loads(self.invoke(app, "demo", "--sitemaps", "--out", folder, "--json"))
+        self.assertEqual(data["publisher_coverage"]["sitemap_only"], 3)
+        self.assertEqual(data["sitemap_coverage"]["offline_children"], 1)
+        entry = json.loads(self.invoke(app, "sitemap-items", folder, "--sitemap", "M1#10", "--json"))
+        self.assertEqual(entry["total"], 1)
+        self.assertEqual(entry["items"][0]["url"], "https://example.org/archive")
+        first = json.loads(self.invoke(app, "inspect", folder, "--sitemap", "M1#1", "--json"))
+        self.assertEqual(first["results"][0]["matching_hit"]["sitemap"]["entry"], 1)
+        self.assertTrue(json.loads(self.invoke(app, "verify", folder, "--json"))["ok"])
+
     def test_zipapp_verifies_and_searches_its_own_offline_example(self):
         app = self.dist / APP
         folder = self.root / "wide search"
@@ -281,4 +341,5 @@ class Distribution(unittest.TestCase):
         self.assertIn("search_leads", tools)
         self.assertTrue({"search_feeds", "search_feed_items"} <= tools)
         self.assertTrue({"search_headlines", "search_headline_items"} <= tools)
-        self.assertEqual(len(tools), 12)
+        self.assertTrue({"search_sitemaps", "search_sitemap_items"} <= tools)
+        self.assertEqual(len(tools), 14)

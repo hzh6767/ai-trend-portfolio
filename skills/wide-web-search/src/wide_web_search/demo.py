@@ -227,3 +227,45 @@ def headline_demo():
         ("demo", "https://example.org/updates/", updates.encode()),
     ], ["海风观测站", "风速"], 0)
     return assemble(cfg, {**doc.audit, "headlines": logs, "headlines_at": utc()}, [*doc.hits, *hits])
+
+
+def sitemap_demo():
+    """A fictional archive complements the feed and front-page fixtures without networking."""
+    import gzip
+
+    from .sitemaps import from_snapshots
+
+    root = "https://example.org/"
+    entries = [
+        ("calibration", "海风观测站标定补遗"),
+        ("wildlife", "迁徙记录"),
+        ("wind", "海风观测站更正"),
+        ("data", "海风观测站数据集"),
+        ("pier", "海风观测站采样点变更"),
+        ("instrument", "海风观测站仪器校准说明"),
+        ("weather?q=wind", "海风观测站栏目搜索"),
+        ("calendar.pdf", "海风观测站值班表"),
+        ("forecast", "海上能见度"),
+        ("archive", "海风观测站历史图册"),
+    ]
+    articles = [
+        f"<url><loc>{root}{path}</loc><lastmod>2025-06-20 10:04:48</lastmod>"
+        f"<news:news><news:title>{title}</news:title>"
+        "<news:publication_date>2025-06-18T14:30:00+08:00</news:publication_date>"
+        "</news:news></url>"
+        for path, title in entries
+    ]
+    archive = (
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" '
+        'xmlns:news="http://www.google.com/schemas/sitemap-news/0.9">'
+        + "".join(articles) + "</urlset>"
+    )
+    listing = (
+        f"<sitemapindex><sitemap><loc>{root}earlier.xml.gz</loc></sitemap>"
+        "<sitemap><loc>https://example.net/other.xml</loc></sitemap></sitemapindex>"
+    )
+    paths = f"{root}observations/风速-历史记录\n{root}sea-level\n"
+    return from_snapshots(headline_demo(), [
+        (root + "news.xml", archive.encode()), (root + "index.xml", listing.encode()),
+        (root + "paths.txt.gz", gzip.compress(paths.encode(), mtime=0)),
+    ], terms=["海风观测站", "风速"])

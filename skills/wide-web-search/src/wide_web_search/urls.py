@@ -103,3 +103,17 @@ def allowed_path(url: str, hosts: set[str]) -> str:
     return urlunsplit(
         ("https", parts.netloc, quote(parts.path, safe="/%-._~!$&'()*+,;=:@"), "", "")
     )
+
+def allowed_map(url: str, hosts: set[str]) -> str:
+    """Public sitemap paths may name a gzip file. Never relax the HTML reader."""
+    link = safe_url(url)
+    if not link or "?" in url or "#" in url:
+        return ""
+    parts = urlsplit(link)
+    if parts.scheme != "https" or parts.netloc not in hosts:
+        return ""
+    if parts.path.lower().endswith(".gz"):
+        return urlunsplit(
+            ("https", parts.netloc, quote(parts.path, safe="/%-._~!$&'()*+,;=:@"), "", "")
+        )
+    return allowed_path(link, hosts)

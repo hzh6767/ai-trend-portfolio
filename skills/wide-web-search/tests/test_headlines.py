@@ -168,6 +168,28 @@ class Captions(unittest.TestCase):
         self.assertEqual(all_items["remaining"], 0)
         self.assertEqual(len(all_items["items"]), 1004)
 
+    def test_late_labels_improve_keyword_coverage_without_trading_distinct_destinations(self):
+        html = """
+            <a href="/same">Moon</a><a href="/two">Moon</a>
+            <a href="/same">Tides</a><a href="/same">Tides</a>"""
+        patterns = {t: phrase(t) for t in ("Moon", "Tides")}
+        data = scan(html, PAGE, patterns, max_matches=2)
+        self.assertEqual([r["rank"] for r in data["items"]], [2, 3])
+        self.assertEqual(data["candidate_urls"], 2)
+        self.assertEqual(data["candidate_positions"], {"Moon": 2, "Tides": 2})
+        # For a larger page, the late candidate can cover both terms in one slot.
+        html += '<a href="/three">Moon</a>' * 600 + '<a href="/four">Moon tides</a>'
+        data = scan(html, PAGE, patterns, max_matches=1)
+        self.assertEqual(data["items"][0]["rank"], 605)
+        self.assertEqual(data["matched_positions"], {"Moon": 603, "Tides": 3})
+
+    def test_wider_alternative_cannot_displace_a_previously_covered_term(self):
+        html = '<a href="/a">Moon</a>' + '<a href="/b">Tides and currents</a>' * 18
+        keys = {t: phrase(t) for t in ("Moon", "tides", "currents")}
+        data = scan(html, PAGE, keys, max_matches=1)
+        self.assertEqual([r["rank"] for r in data["items"]], [1])
+        self.assertEqual(data["matched_positions"], {"Moon": 1, "tides": 18, "currents": 18})
+
     def test_a_late_base_applies_to_the_entire_page_before_prioritizing_candidates(self):
         data = scan(
             '<a href="/early">Moon</a><base href="https://example.net/">'
@@ -379,6 +401,7 @@ class PublisherLists(unittest.TestCase):
             baseline_urls=2, combined_urls=6, additional_urls=4, both=1,
             feed_only=2, headline_only=1, known=1,
             additional_with_excerpt=0, additional_link_only=1,
+            additional_with_summary=1, additional_title_only=2,
         ))
         report = (self.out / "report.md").read_text(encoding="utf-8")
         self.assertIn("去重后新增 4 个", report)

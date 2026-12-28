@@ -72,14 +72,55 @@ def markdown(doc: Research) -> str:
         groups = a["publisher_coverage"]
         lines += [
             "", "## 发布者补查合计", "",
-            f"其他来源已有 {groups['baseline_urls']} 个网址，加入订阅和列表页后共有 {groups['combined_urls']} 个。"
-            f"去重后新增 {groups['additional_urls']} 个，其中仅订阅找到 {groups['feed_only']} 个，"
-            f"仅列表页找到 {groups['headline_only']} 个，两者都找到 {groups['both']} 个。",
-            f"新增网址中有 {groups['additional_with_excerpt']} 个附有原文摘录，"
-            f"{groups['additional_link_only']} 个只有链接线索。"
+            f"其他来源已有 {groups['baseline_urls']} 个网址，发布者补查后共有 {groups['combined_urls']} 个。"
+            f"去重后新增 {groups['additional_urls']} 个。"
             f"另有 {groups['known']} 个网址早已出现在其他来源中。",
-            "这里只比较本报告收录的网址。读取正文不会改变发现途径。各渠道单独计算的新增数不能直接相加。",
+            f"新增网址中有 {groups['additional_with_excerpt']} 个附有原文摘录，"
+            f"{groups['additional_with_summary']} 个有订阅摘要，"
+            f"{groups['additional_title_only']} 个只有订阅标题，"
+            f"{groups['additional_link_only']} 个只有链接线索。",
+            "这里只比较本报告收录的网址。读取正文不会改变发现途径。以下分组互不重叠。",
+            "",
+            f"- 仅订阅 {groups['feed_only']} 个，仅列表页 {groups['headline_only']} 个，"
+            f"仅订阅和列表页共同找到 {groups['both']} 个。",
         ]
+        if "sitemap_only" in groups:
+            lines.append(
+                f"- 仅站点地图 {groups['sitemap_only']} 个，"
+                f"仅订阅和站点地图 {groups['feed_sitemap']} 个，"
+                f"仅列表页和站点地图 {groups['headline_sitemap']} 个，"
+                f"三个渠道共同找到 {groups['all_three']} 个。"
+            )
+    if a.get("sitemap_coverage"):
+        maps = a["sitemap_coverage"]
+        lines += [
+            "", "## 站点地图", "",
+            f"查看了 {maps['files']} 个文件，在 {maps['entries']} 个位置中检查了 {maps['examined']} 个，"
+            f"发现 {maps['matches']} 条匹配，{maps['remaining']} 条因上限未保留。"
+            f"同站候选共 {maps['urls']} 个网址，其中 {maps['with_excerpts']} 个有页面摘录。",
+            f"尚待检查 {maps['pending_maps']} 个文件，暂缓 {maps['deferred_maps']} 个。"
+            f"本地索引列出 {maps['offline_children']} 条子文件链接，需另外提供。"
+            f"尚待读取 {maps['pending_pages']} 个网页，暂缓 {maps['deferred_pages']} 个。",
+            f"文件或声明检查失败 {maps['errors']} 次，{maps['no_declarations']} 个站点没有声明入口。"
+            f"跳过 {maps['skipped']} 条记录，另有 {maps['warnings']} 条格式提示。",
+            "网址和标题只提供线索，修改时间与发布时间可能不同。"
+            "用 `sitemap-items` 查看原编号和排除原因，追加 `--queue` 查看待检查文件。",
+            "",
+        ]
+        for site in a.get("sitemap_checks", []):
+            row = site["url"] + " · " + site.get("reason", site["status"])
+            lines.append("- " + escape(row) + f" · 保留 {len(site['roots'])} 个入口，排除 {site['withheld']} 个")
+        if maps["files"]:
+            lines += [
+                "", "| 编号 | 文件 | 状态 | 条目 | 已检查 | 命中 | 候选网址 | 未收录网址 | 子文件网址 |",
+                "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+            ]
+        for log in a.get("sitemaps", []):
+            fields = (
+                log["ref"], log["url"], log.get("reason", log["status"]),
+                *(log.get(k, 0) for k in ("entries", "examined", "matches", "urls", "unindexed_urls", "child_urls")),
+            )
+            lines.append("| " + " | ".join(escape(str(v)) for v in fields) + " |")
     if a.get("headline_coverage"):
         links = a["headline_coverage"]
         lines += [
@@ -222,6 +263,10 @@ def markdown(doc: Research) -> str:
             info.append(" / ".join(x["batches"]))
             if x["updated_in"]:
                 info.append("补充内容 " + " / ".join(x["updated_in"]))
+        for channel in ("headline", "sitemap"):
+            if x.get(channel):
+                addr = x[channel]
+                info.append(f"{addr['ref']} #{addr['entry']} · {addr['field']}")
         if x["published"]:
             info.append(x["date_kind"] + " " + x["published"])
         if x["match_type"] in ("weak", "partial", "link_only"):

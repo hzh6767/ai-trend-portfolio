@@ -6,7 +6,7 @@
 
 ## 三分钟上手
 
-下载 [wide-web-search-1.7.0.zip](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.7.0/downloads/wide-web-search-v1.7.0/wide-web-search-1.7.0.zip)，解压后进入 `wide-web-search`。也可以直接进入本仓库的 `skills/wide-web-search`。
+下载 [wide-web-search-1.8.0.zip](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.8.0/downloads/wide-web-search-v1.8.0/wide-web-search-1.8.0.zip)，解压后进入 `wide-web-search`。也可以直接进入本仓库的 `skills/wide-web-search`。
 
 ~~~sh
 python scripts/search.py demo --out research/demo
@@ -15,7 +15,7 @@ python scripts/search.py search "月球探测" --alias "lunar exploration" --sit
 
 第一条命令用虚构数据生成离线示例。第二条会把公开检索词发给所选服务。打开输出目录里的 **report.html**，可以筛选来源、展开原始摘要、查找弱相关线索，或者切换到“搜索记录”看哪些查询失败了。报告自带中英文界面，可以离线打开。
 
-也可以直接使用 [单文件程序 wide-web-search.pyz](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.7.0/downloads/wide-web-search-v1.7.0/wide-web-search.pyz)。下载后建议核对 [SHA-256 校验值](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.7.0/downloads/wide-web-search-v1.7.0/SHA256SUMS.txt)。
+也可以直接使用 [单文件程序 wide-web-search.pyz](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.8.0/downloads/wide-web-search-v1.8.0/wide-web-search.pyz)。下载后建议核对 [SHA-256 校验值](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.8.0/downloads/wide-web-search-v1.8.0/SHA256SUMS.txt)。
 
 ~~~sh
 python wide-web-search.pyz search "詹姆斯·韦伯太空望远镜" --alias "James Webb Space Telescope" --mode exhaustive --out research/webb
@@ -32,6 +32,34 @@ python wide-web-search.pyz search "詹姆斯·韦伯太空望远镜" --alias "Ja
 可以向 AI 这样提问。
 
 > 用 $wide-web-search 查 2024 年月球计时标准的进展。先查 NASA 原始公告，再查独立报道和更正。区分原文发布时间与其他网站转载的时间。列出仍有分歧的细节并附链接。
+
+## 从站点地图补查旧文章
+
+搜索引擎、订阅源和官网首页覆盖的时间范围各不相同。站点地图能补充已经从首页撤下的链接，尤其适合用专有名词、任务编号或旧标题查找历史公告。
+
+先用虚构数据试一下，全程离线。
+
+~~~sh
+python scripts/search.py demo --sitemaps --out research/maps
+python scripts/search.py inspect research/maps --publisher-group sitemap_only
+python scripts/search.py sitemap-items research/maps --matched-term 风速
+python scripts/search.py inspect research/maps --sitemap "M1#10" --json
+python scripts/evaluate_sitemaps.py research/maps --labels examples/sitemap-labels.json
+~~~
+
+示例从 2 个网址开始，订阅、列表页和站点地图合并后共有 9 个。3 个新增网址只在站点地图里出现。打开 `research/maps/report.html` 的 **站点地图**，查看文件、原始位置、未收录原因和每个词的保留数。`M1#1` 和 `M1#10` 表示不同的原始位置。
+
+在已有报告上，把 `ORIGINAL` 换成实际目录。下面第一条命令会联网，只联系明确选择的主机。它先检查 `robots.txt`，按文件上限读取该主机声明的地图。后面两条命令离线检查待查文件和文章线索。
+
+~~~sh
+python scripts/search.py sitemaps ORIGINAL --host science.nasa.gov --term "lunar eclipse" --term eclipse --max-files 2 --out research/nasa-maps
+python scripts/search.py sitemap-items research/nasa-maps --queue --json
+python scripts/search.py sitemap-items research/nasa-maps --matched-term "lunar eclipse" --json
+~~~
+
+如果还有待查文件，可用 `sitemaps research/nasa-maps --host science.nasa.gov --resume --out research/nasa-more` 再处理一批。`--snapshot 地图网址 本地文件` 支持 XML、文本和 gzip，离线索引中的子文件需要单独提供。用 `read` 打开可信文章前，先核对目标主机、编号和访问规则。网址和标题只提供线索，`lastmod` 只表示修改时间。
+
+[文件限制、逐词计数与续查](references/formats.md#核对站点地图) · [评测脚本及 NASA 样本的范围](references/sitemap-evaluation.md)
 
 ## 从官网列表页找订阅漏掉的链接
 

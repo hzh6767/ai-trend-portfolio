@@ -33,7 +33,7 @@ class MCP(unittest.TestCase):
         )
         self.assertEqual(self.session.request(message("ping"))["result"], {})
         info = self.session.request(message("tools/list"))["result"]["tools"]
-        self.assertEqual(len(info), 12)
+        self.assertEqual(len(info), 14)
         self.assertEqual([t["name"] for t in info if t["annotations"]["openWorldHint"]], ["web_search"])
         combine = next(item for item in info if item["name"] == "search_combine")
         self.assertFalse(combine["annotations"]["openWorldHint"])
@@ -145,6 +145,7 @@ class MCP(unittest.TestCase):
             self.assertIsNone(second["next_offset"])
             self.assertEqual(second["items"][0]["title"], "Moon report")
             self.assertEqual(call("search_headline_items", {**run, "status": "pending"})["total"], 3)
+            self.assertEqual(call("search_headline_items", {**run, "matched_term": "MOON"})["total"], 5)
             self.assertEqual(call("search_headline_items", {**run, "headline": "H1#1"})["total"], 1)
             self.assertEqual(call("search_page", {**run, "headline": "H1#1"})["total"], 0)
             scope = {**run, "headline": "H1#3", "publisher_group": "both"}
@@ -157,6 +158,79 @@ class MCP(unittest.TestCase):
             self.assertEqual(call("search_mentions", {**run, "term": "orbiter"})["total"], 0)
             self.assertEqual(call("search_mentions", {**run, "term": "landing", "publisher_group": "both"})["total"], 1)
             self.assertEqual(call("search_mentions", {**run, "term": "landing", "publisher_group": "known"})["total"], 0)
+
+
+    def test_sitemap_snapshots_filter_exact_positions_without_fetching_pages_or_children(self):
+        call = self.session.invoke
+        seed = call("web_search", {"topic": "Moon", "sources": ["wiby"]})
+        rid = seed["run_id"]
+        before = json.dumps(self.session.runs[rid].audit)
+        maps = [
+            {"url": "https://example.org/a.xml", "text": (
+                "<urlset><url><loc>https://example.org/mission/moon-orbit</loc>"
+                "<lastmod>2026-01-01</lastmod></url>"
+                "<url><loc>https://example.org/train</loc></url>"
+                "<url><loc>https://example.org/new-moon</loc></url></urlset>"
+            )},
+            {"url": "https://example.org/b.xml", "text": (
+                "<sitemapindex><sitemap><loc>https://example.org/other.gz</loc></sitemap></sitemapindex>"
+            )},
+            {"url": "https://example.org/c.txt", "text": "https://example.org/another-moon"},
+        ]
+        with patch.object(self.session, "runner", side_effect=AssertionError("provider")), \
+                patch("wide_web_search.reader.fetch", side_effect=AssertionError("fetch")), \
+                patch("wide_web_search.reader.public_dns", side_effect=AssertionError("DNS")), \
+                patch("pathlib.Path.open", side_effect=AssertionError("file")):
+            new = call("search_sitemaps", {"run_id": rid, "snapshots": maps})
+            self.assertEqual(json.dumps(self.session.runs[rid].audit), before)
+            self.assertEqual(call("search_sitemap_items", {"run_id": rid})["total"], 0)
+            self.assertEqual(new["publisher_coverage"]["sitemap_only"], 3)
+            self.assertEqual(new["sitemap_coverage"]["pending_maps"], 0)
+            self.assertEqual(new["sitemap_coverage"]["offline_children"], 1)
+            run = {"run_id": new["run_id"]}
+            first = call("search_sitemap_items", {**run, "limit": 2})
+            self.assertEqual([i["rank"] for i in first["items"]], [1, 3])
+            last = call("search_sitemap_items", {**run, "offset": first["next_offset"]})
+            self.assertIsNone(last["next_offset"])
+            self.assertEqual(last["items"][0]["map_status"], "offline")
+            self.assertEqual(call("search_sitemap_items", {**run, "status": "pending"})["total"], 3)
+            self.assertEqual(call("search_sitemap_items", {**run, "matched_term": "Moon"})["total"], 3)
+            with self.assertRaisesRegex(ValueError, "unknown matched term"):
+                call("search_sitemap_items", {**run, "matched_term": "lunar"})
+            self.assertEqual(call("search_page", {**run, "sitemap": "M2#1"})["total"], 0)
+            scope = {**run, "sitemap": "M1#1", "publisher_group": "sitemap_only"}
+            record = call("search_page", scope)["results"][0]
+            self.assertEqual(record["matching_hit"]["kind"], "outbound_link")
+            evidence = call("search_evidence", {**scope, "result_id": record["id"]})
+            self.assertEqual(evidence["total"], 1)
+            hit = evidence["observations"][0]
+            self.assertEqual(hit["sitemap"]["lastmod"], "2026-01-01")
+            self.assertEqual(hit["published"], "")
+            self.assertEqual(hit.get("quote", ""), "")
+            self.assertEqual(call("search_mentions", {**run, "term": "orbit"})["total"], 0)
+
+    def test_sitemap_parameters_have_no_file_or_network_inputs_and_byte_limits_hold(self):
+        call = self.session.invoke
+        rid = call("web_search", {"topic": "Moon", "sources": ["wiby"]})["run_id"]
+        entry = {"url": "https://example.org/a.xml", "text": "https://example.org/moon"}
+        for bad in (
+            [], [entry, entry], [entry] * 5, [entry["url"]], [{"text": "<urlset/>"}],
+            [{**entry, "file": "archive.xml"}], [{**entry, "url": "https://example.org/a.xml?query=1"}],
+            [{**entry, "text": "月" * 21846}], [{**entry, "text": ""}],
+        ):
+            with self.assertRaises(ValueError):
+                call("search_sitemaps", {"run_id": rid, "snapshots": bad})
+        with self.assertRaises(ValueError):
+            call("search_sitemaps", {"run_id": rid, "hosts": ["example.org"], "snapshots": [entry]})
+        self.assertEqual(list(self.session.runs), [rid])
+        batch = [{**entry, "url": entry["url"] + str(i)} for i in range(4)]
+        a = call("search_sitemaps", {"run_id": rid, "snapshots": batch})
+        b = call("search_sitemaps", {"run_id": a["run_id"], "snapshots": batch})
+        self.assertEqual(b["sitemap_coverage"]["files"], 8)
+        with self.assertRaisesRegex(ValueError, "eight"):
+            call("search_sitemaps", {"run_id": b["run_id"], "snapshots": [entry]})
+        with self.assertRaisesRegex(ValueError, "eight"):
+            call("search_combine", {"run_ids": [a["run_id"], b["run_id"]]})
 
     def test_validate_page_snapshots_and_enforce_session_limits(self):
         call = self.session.invoke

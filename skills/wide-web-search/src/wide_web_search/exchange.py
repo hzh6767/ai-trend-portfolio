@@ -89,7 +89,7 @@ def external_hit(row: dict, topic: str, number: int) -> dict:
 
 
 def supplementary_count(hits: list[dict]) -> int:
-    return sum(h.get("category") in ("page", "external", "feed", "headline") for h in hits)
+    return sum(h.get("category") in ("page", "external", "feed", "headline", "sitemap") for h in hits)
 
 
 def _check_windows(audit, cfg):

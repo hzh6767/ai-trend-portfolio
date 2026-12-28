@@ -8,9 +8,11 @@ The ten projects below are self-contained offline CLIs with unit tests and a Pyt
 
 [使用说明](skills/wide-web-search) · [Agent Skill](skills/wide-web-search/SKILL.md) · [Downloads](skills/wide-web-search/references/releases.md) · [English guide](skills/wide-web-search/README.en.md)
 
-**[Wide Web Search](skills/wide-web-search)** is a standalone agent skill, command-line research tool and local MCP server. It searches multilingual aliases, tracks candidate websites, and follows new identifiers, dates and measurements within the same budget. Use calendar windows to revisit specific dates and compare what they add to ordinary results. Check RSS, Atom and JSON Feed snapshots for announcements and corrections. Compare those feeds with static links on publisher news pages and trace the exact label behind each lead. Inspect skipped entries and related links separately. Combine saved searches offline to see the URLs and evidence each round added, trace every observation to its source and review remaining gaps. Public searches submit terms to selected providers. The demo and test suite stay offline.
+**[Wide Web Search](skills/wide-web-search)** is a standalone agent skill, command-line research tool and local MCP server. It searches multilingual aliases, tracks candidate websites, and follows new identifiers, dates and measurements within the same budget. Use calendar windows to revisit specific dates and compare what they add to ordinary results. Check RSS, Atom and JSON Feed snapshots for announcements and corrections. Compare feeds, list pages and publisher sitemaps. Track which search terms and original positions survive the file and link limits. Resume outstanding same-host files or inspect supplied snapshots offline. Inspect skipped entries and related links separately. Combine saved searches offline to see the URLs and evidence each round added, trace every observation to its source and review remaining gaps. Public searches submit terms to selected providers. The demo and test suite stay offline.
 
 ~~~sh
+python skills/wide-web-search/scripts/search.py demo --sitemaps --out research/maps
+python skills/wide-web-search/scripts/search.py sitemap-items research/maps --matched-term 风速
 python skills/wide-web-search/scripts/search.py demo --headlines --out research/pages
 python skills/wide-web-search/scripts/search.py inspect research/pages --publisher-group additional
 python skills/wide-web-search/scripts/search.py demo --feeds --out research/feeds

@@ -3,19 +3,31 @@
 from __future__ import annotations
 
 import re
-from collections import Counter, defaultdict
+from collections import Counter
 from urllib.parse import urlsplit
 
-from .model import term_key
+from .link_reads import (
+    READ_STATES,
+    TERM_CHECKS,
+    LinkReads,
+    match_term,
+    matches_term,
+    position_counts,
+    read_key,
+)
 from .urls import allowed_path, safe_url
 
-PUBLISHER_GROUPS = ("additional", "feed_only", "headline_only", "both", "known")
+CHANNEL_GROUP = {
+    (True, False, False): "feed_only", (False, True, False): "headline_only",
+    (True, True, False): "both", (False, False, True): "sitemap_only",
+    (True, False, True): "feed_sitemap", (False, True, True): "headline_sitemap",
+    (True, True, True): "all_three",
+}
+PUBLISHER_GROUPS = ("additional", *CHANNEL_GROUP.values(), "known")
 CLASSIFICATIONS = (
     "candidate", "navigation", "off_host", "query", "same_page", "other_format",
     "http", "unusable", "over_limit",
 )
-READ_STATES = ("pending", "deferred", "read", "shared_page", "no_matching_text", "other_terms", "error")
-TERM_CHECKS = ("quoted", "outside_quotes", "no_match", "unchecked")
 FILTERS = (*CLASSIFICATIONS, *READ_STATES, "additional", "known", *TERM_CHECKS)
 
 
@@ -39,37 +51,10 @@ def select(logs, value):
     return ref, int(pos)
 
 
-def _read_key(url):
-    return allowed_path(url, {urlsplit(url).hostname})
-
-
-def _checks(records):
-    """Reconcile successful term checks across reads of the same request path."""
-    searches = defaultdict(dict)
-    for record in records:
-        if record["status"] not in ("read", "no_matching_text"):
-            continue
-        outcomes = searches[_read_key(record["url"])]
-        found = {term_key(t) for t in record.get("matched_terms", [])}
-        outside = {term_key(t) for t in record.get("unquoted_terms", [])}
-        if record["status"] == "read" and "matched_terms" not in record:
-            continue
-        for term in record.get("terms", []):
-            key = term_key(term)
-            if key in found:
-                if key not in outside:
-                    outcomes[key] = "quoted"
-                elif outcomes.get(key) != "quoted":
-                    outcomes[key] = "outside_quotes"
-            else:
-                outcomes.setdefault(key, "no_match")
-    return searches
-
-
 def _validate(log, ref, seen):
     if (
         ref in seen or not re.fullmatch(r"H[1-9][0-9]*", log["id"])
-        or not log["url"] or _read_key(log["url"]) != log["url"]
+        or not log["url"] or read_key(log["url"]) != log["url"]
         or log["status"] not in ("checked", "empty", "error")
         or log.get("matches", 0) != len(log["items"]) + log.get("remaining", 0)
         or log.get("anchors", 0) != log.get("examined", 0) + sum(log.get("skipped", {}).values())
@@ -86,7 +71,7 @@ def coverage(metadata, hits):
     if not logs and not any("headline" in h for h in hits):
         return None
     indexed, baseline = {}, set()
-    excerpts, direct = defaultdict(list), defaultdict(list)
+    reading = LinkReads(metadata, hits)
     for h in hits:
         if "headline" in h:
             origin = h["headline"]
@@ -94,22 +79,10 @@ def coverage(metadata, hits):
             if key in indexed:
                 raise ValueError("duplicate headline observation")
             indexed[key] = h
-        elif h["kind"] == "page_excerpt":
-            excerpts[_read_key(h["url"])].append(h)
-            direct[h["result_id"]].append(h)
-        else:
+        elif h["kind"] != "page_excerpt":
             baseline.add(h["result_id"])
 
-    blocked = {
-        urlsplit(r["url"]).hostname
-        for field in ("reads", "feeds", "publisher_checks", "headlines")
-        for r in metadata.get(field, []) if r.get("host_stopped")
-    }
-    reads = {_read_key(r["url"]): r["status"] for r in metadata.get("reads", [])}
-    searched = _checks(metadata.get("reads", []))
-    seen, urls, added, reviewed = set(), set(), set(), set()
-    untested = set()
-    pending, deferred, shared = set(), set(), set()
+    seen, urls, added = set(), set(), set()
     all_states = Counter()
     for log in logs:
         ref = reference(log, log["id"])
@@ -150,37 +123,7 @@ def coverage(metadata, hits):
             urls.add(rid)
             if rid not in baseline:
                 added.add(rid)
-            if excerpts.get(target):
-                # Different fragments can point to a single request path. Keep each
-                # URL's observations distinct even when a page was fetched once.
-                if rid in direct:
-                    state, passages = "read", direct[rid]
-                    reviewed.add(rid)
-                else:
-                    state = "shared_page"
-                    passages = direct[excerpts[target][0]["result_id"]]
-                    shared.add(rid)
-                row.update(excerpt_count=len(passages), first_excerpt=passages[0]["id"])
-                if state == "shared_page":
-                    row["excerpt_url"] = passages[0]["url"]
-            else:
-                state = reads.get(target, "deferred" if host in blocked else "pending")
-                if state not in READ_STATES or state in ("read", "shared_page"):
-                    raise ValueError("inconsistent headline reading status")
-                if state == "pending":
-                    pending.add(target)
-                elif state == "deferred":
-                    deferred.add(target)
-            if target in searched:
-                checks = {}
-                for term in row["matched"]:
-                    outcome = searched[target].get(term_key(term), "unchecked")
-                    checks.setdefault(outcome, []).append(term)
-                row["term_checks"] = checks
-                if "unchecked" in checks:
-                    untested.add(target)
-                    if state == "no_matching_text" and len(checks) == 1:
-                        state = "other_terms"
+            state = reading.annotate(row, rid, target)
             change = "additional" if rid not in baseline else "known"
             row.update(hit_id=hit["id"], result_id=rid, read_status=state, change=change)
             hit["headline"] = {**hit["headline"], "ref": ref, "read_status": state, "change": change}
@@ -194,6 +137,7 @@ def coverage(metadata, hits):
             extra_labels=sum(bool(r.get("other_labels")) for r in items),
             outside_previews=sum(bool(r["not_shown"]) for r in items),
         )
+        log["term_counts"] = position_counts(log)
         all_states.update(log["counts"])
     if indexed:
         raise ValueError("missing headline audit")
@@ -204,9 +148,7 @@ def coverage(metadata, hits):
         )},
         "pages_with_unindexed_urls": sum(log["unindexed_urls"] > 0 for log in logs),
         "counts": dict(all_states), "urls": len(urls), "additional_urls": len(added),
-        "with_excerpts": len(reviewed), "with_shared_page": len(shared),
-        "pages_with_unchecked_terms": len(untested),
-        "pending_pages": len(pending), "deferred_pages": len(deferred),
+        **reading.summary(),
         "boundary": (
             "A link label is a lead, not a passage from its destination. Additional URLs are compared "
             "with all non-headline observations except page reads. A shared page was checked under another "
@@ -215,11 +157,12 @@ def coverage(metadata, hits):
     }
 
 
-def item_page(doc, headline="", status="", *, offset=0, limit=30):
+def item_page(doc, headline="", status="", *, offset=0, limit=30, matched_term=""):
     if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 100:
         raise ValueError("use a nonnegative offset and a limit of 1–100")
     logs = doc.audit.get("headlines", [])
     ref, rank = select(logs, headline)
+    term = match_term(logs, ref, matched_term)
     if status and status not in FILTERS:
         raise ValueError("unknown headline filter")
     total = 0
@@ -228,7 +171,7 @@ def item_page(doc, headline="", status="", *, offset=0, limit=30):
         if ref and log["ref"] != ref:
             continue
         for row in log["items"]:
-            if rank and row["rank"] != rank:
+            if (rank and row["rank"] != rank) or not matches_term(row, term):
                 continue
             if status and status not in (
                 row["status"], row.get("change"), row.get("read_status"), *row.get("term_checks", {}),
@@ -245,33 +188,43 @@ def item_page(doc, headline="", status="", *, offset=0, limit=30):
     }
 
 
-def publisher_coverage(hits, results):
+def publisher_coverage(hits, results, *, maps=False):
     """Measure the union against the same non-publisher baseline, even after articles are read."""
     counts = Counter()
     for result in results:
         records = [hits[i - 1] for i in result["hits"]]
         feeds = any("feed" in h for h in records)
         headlines = any("headline" in h for h in records)
+        sitemaps = any("sitemap" in h for h in records)
         pages = any(h["kind"] == "page_excerpt" for h in records)
-        baseline = any(h["kind"] != "page_excerpt" and "feed" not in h and "headline" not in h for h in records)
+        baseline = any(h["kind"] != "page_excerpt" and not any(
+            k in h for k in ("feed", "headline", "sitemap")
+        ) for h in records)
         if baseline:
             counts["baseline_urls"] += 1
-        if not feeds and not headlines:
+        if not feeds and not headlines and not sitemaps:
             continue
-        group = "known" if baseline else "both" if feeds and headlines else "feed_only" if feeds else "headline_only"
+        group = "known" if baseline else CHANNEL_GROUP[feeds, headlines, sitemaps]
         result["publisher_group"] = group
         counts[group] += 1
-        if not baseline and pages:
-            counts["additional_with_excerpt"] += 1
-        if not baseline and not feeds and not pages:
-            counts["additional_link_only"] += 1
+        if not baseline:
+            if pages:
+                counts["additional_with_excerpt"] += 1
+            elif not feeds:
+                counts["additional_link_only"] += 1
+            elif any(h.get("snippet") for h in records):
+                counts["additional_with_summary"] += 1
+            else:
+                counts["additional_title_only"] += 1
     return {
         "baseline_urls": counts["baseline_urls"], "combined_urls": len(results),
-        "additional_urls": counts["both"] + counts["feed_only"] + counts["headline_only"],
+        "additional_urls": sum(counts[name] for name in CHANNEL_GROUP.values()),
+        **({name: counts[name] for channels, name in CHANNEL_GROUP.items() if channels[2]} if maps else {}),
         **{k: counts[k] for k in ("both", "feed_only", "headline_only", "known",
-                                 "additional_with_excerpt", "additional_link_only")},
+                                 "additional_with_excerpt", "additional_link_only",
+                                 "additional_with_summary", "additional_title_only")},
         "boundary": (
-            "Compare the union of feed and headline URLs with other sources in this report. "
+            "Compare the union of publisher URLs with other sources in this report. "
             "Reading an article updates the excerpt count without changing its discovery group."
         ),
     }

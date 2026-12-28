@@ -1,0 +1,23 @@
+{
+  "M1": {
+    "url": "https://example.org/news.xml",
+    "sha256": "558e98b60ff1640409ff3ca34a29c2cf461fbd00250ba2e54d39649ed1bb4a98",
+    "entries": 10,
+    "articles": {
+      "1": ["海风观测站"],
+      "3": ["海风观测站"],
+      "4": ["海风观测站"],
+      "5": ["海风观测站"],
+      "6": ["海风观测站"],
+      "10": ["海风观测站"]
+    },
+    "excluded": [2, 7, 8, 9]
+  },
+  "M2": {
+    "url": "https://example.org/index.xml",
+    "sha256": "ad5aad9a770affb11e7f49927ec4cdcbec3478b0f31b63d2cf7d72304810ade1",
+    "entries": 2,
+    "children": [1],
+    "excluded": [2]
+  }
+}

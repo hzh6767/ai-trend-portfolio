@@ -39,7 +39,7 @@
     </details>
   </aside>
   <section id="collection">
-    <nav><button id="results" data-t="links" aria-pressed="true"></button><button id="leads" data-t="leads" aria-pressed="false"></button><button id="windows" data-t="windows" aria-pressed="false" hidden></button><button id="feeds" data-t="feeds" aria-pressed="false" hidden></button><button id="headlines" data-t="headlines" aria-pressed="false" hidden></button><button id="jobs" data-t="activity" aria-pressed="false"></button></nav>
+    <nav><button id="results" data-t="links" aria-pressed="true"></button><button id="leads" data-t="leads" aria-pressed="false"></button><button id="windows" data-t="windows" aria-pressed="false" hidden></button><button id="feeds" data-t="feeds" aria-pressed="false" hidden></button><button id="headlines" data-t="headlines" aria-pressed="false" hidden></button><button id="sitemaps" data-t="sitemaps" aria-pressed="false" hidden></button><button id="jobs" data-t="activity" aria-pressed="false"></button></nav>
     <p class="note" id="leadHelp" data-t="leadHelp" hidden></p>
     <div id="windowHelp" hidden>
       <p id="windowTotals"></p>
@@ -60,6 +60,16 @@
       <p id="headlineTotals"></p>
       <p class="note" data-t="headlineHelp"></p>
       <details><summary data-t="headlineLog"></summary><div id="headlineLogs"></div></details>
+    </div>
+    <div id="mapHelp" hidden>
+      <p id="mapTotals"></p>
+      <p id="mapPending" class="note"></p>
+      <p class="note" data-t="mapHelp"></p>
+      <details id="mapDetail"><summary data-t="mapLog"></summary><div id="mapLogs"></div></details>
+    </div>
+    <div id="labelScope" hidden>
+      <label><span data-t="byLabelTerm"></span><select id="labelTerm"></select></label>
+      <p id="labelProgress" class="note" aria-live="polite"></p>
     </div>
     <div id="feedScope" hidden>
       <label><span data-t="feedList"></span><select id="feedId"></select></label>

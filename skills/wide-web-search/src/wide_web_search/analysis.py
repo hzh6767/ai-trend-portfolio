@@ -18,6 +18,7 @@ from .headline_index import coverage as headline_coverage
 from .headline_index import publisher_coverage
 from .leads import summarize as summarize_leads
 from .model import VERSION, Settings, short_id, term_key, unique
+from .sitemap_index import coverage as sitemap_coverage
 from .urls import canonical, hostname
 
 LINK_TYPES = ("outbound_link", "website_candidate")
@@ -186,6 +187,7 @@ def _rank(terms: list[str], groups, sites) -> list[dict]:
                 "kind": best["kind"],
                 **({"feed": best["feed"]} if best.get("feed") else {}),
                 **({"headline": best["headline"]} if best.get("headline") else {}),
+                **({"sitemap": best["sitemap"]} if best.get("sitemap") else {}),
                 **({"metadata_only": True} if best.get("metadata_only") else {}),
                 "website_for": unique(h["via"] for h in candidates),
                 "time_match": times,
@@ -302,6 +304,7 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
     feed_logs = metadata.get("feeds", [])
     feeds = feed_coverage(feed_logs, hits)
     headlines = headline_coverage(metadata, hits)
+    sitemaps = sitemap_coverage(metadata, hits)
     results = _rank([q["text"] for q in terms], groups, sites)
     details, detail_overflow = trace(
         cfg, terms, rows, hits, results, checklist=checklist, names=names,
@@ -423,6 +426,36 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
             for log in metadata["headlines"] for values in (log["counts"], log.get("omitted_matches", {}))
         ):
             gap("headline_other", "Review matching navigation, off-site and ineligible links separately.")
+    if sitemaps:
+        if sitemaps["errors"]:
+            gap("sitemap_error", "Some sitemap files or declarations failed. Check sitemap-items.")
+        if sitemaps["empty"]:
+            gap("sitemap_empty", "Some files contained no sitemap entries. Inspect their format and scope.")
+        if sitemaps["no_declarations"]:
+            gap("sitemap_none", "Some selected publishers did not declare a sitemap. This says nothing about available articles.")
+        if sitemaps["pending_maps"] or sitemaps["deferred_maps"]:
+            gap("sitemap_queue", "Advertised files remain. Resume only on the selected hosts after checking their limits.")
+        if sitemaps["offline_children"]:
+            gap("sitemap_offline", "Local sitemap indexes list child files. Supply any saved files separately.")
+        if sitemaps["skipped"] or sitemaps["warnings"]:
+            gap("sitemap_metadata", "Some entries lack a valid location or usable metadata. Check file diagnostics.")
+        if sitemaps["remaining"] or sitemaps["omitted_children"] or sitemaps["counts"].get("over_limit") or any(
+            r["omitted_terms"] for group in ("sitemaps", "sitemap_checks") for r in metadata.get(group, [])
+        ):
+            gap("sitemap_limit", "A file, label or term budget was reached. Check which positions were retained.")
+        if sitemaps["outside_previews"]:
+            gap("sitemap_previews", "Some matched terms are outside the retained label previews.")
+        if sitemaps["pending_pages"] or sitemaps["deferred_pages"]:
+            gap("sitemap_pending", "Some sitemap links have no page check yet. A URL or title cannot establish article content.")
+        if sitemaps["pages_with_unchecked_terms"]:
+            gap("sitemap_terms", "Some sitemap leads were checked for other terms. Inspect the unchecked list.")
+        if sitemaps["withheld"] or any(
+            status not in ("candidate", "over_limit") and count
+            for log in metadata.get("sitemaps", []) for bucket in (
+                log["counts"], log.get("omitted_matches", {}),
+            ) for status, count in bucket.items()
+        ) or any(k in sitemaps["child_counts"] for k in ("off_host", "query", "same_page", "http", "other_format")):
+            gap("sitemap_other", "Some declared files or matched locations were outside the publisher or reading rules.")
     publishers = metadata.get("publisher_checks", [])
     if any(r["status"] != "found" for r in publishers):
         gap("publisher_missing", "Some publisher homepages yielded no usable feed links.")
@@ -589,8 +622,12 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
         "unresolved_jobs": [x["key"] for x in partial],
         "boundary": "Counts describe this run. Total web recall is unknown. Search results, extracts and repeated URLs are leads, not proof.",
     }
-    if feeds or headlines:
-        audit["publisher_coverage"] = publisher_coverage(hits, results)
+    if sitemaps:
+        audit["sitemap_coverage"] = sitemaps
+    else:
+        audit.pop("sitemap_coverage", None)
+    if feeds or headlines or sitemaps:
+        audit["publisher_coverage"] = publisher_coverage(hits, results, maps=bool(sitemaps))
     else:
         audit.pop("publisher_coverage", None)
     if headlines:

@@ -41,7 +41,9 @@ Some clients launch a server with a minimal environment. When required, explicit
 | `search_feeds` | `run_id`, `snapshots` containing feed text, optional `terms`, `keep_all`, `limit` | A new offline run with publisher records and feed coverage |
 | `search_feed_items` | `run_id`, optional `feed`, `status`, `limit`, `offset` | A page of audited entries, including omissions and related links |
 | `search_headlines` | `run_id`, `snapshots` with `url` and `html`, optional `terms`, `limit` | A new run with matching link labels and combined publisher coverage |
-| `search_headline_items` | `run_id`, optional `headline`, `status`, `limit`, `offset` | A page of retained link positions and reading status |
+| `search_headline_items` | `run_id`, optional `headline`, `status`, `matched_term`, `limit`, `offset` | A page of retained link positions and reading status |
+| `search_sitemaps` | `run_id`, `snapshots` with `url` and `text`, optional `terms`, `limit` | A new run with same-host leads, file counts and coverage by term |
+| `search_sitemap_items` | `run_id`, optional `sitemap`, `matched_term`, `status`, `limit`, `offset` | Saved positions, excluded labels and offline child links |
 | `search_page` | `run_id`, optional `detail`, `match`, `batch`, `change`, `offset`, `limit` | Filtered results and `next_offset` |
 | `search_leads` | `run_id`, optional `kind`, `status`, `offset`, `limit` | Observed identifiers, measurements and dates, example text, progress and planned wordings |
 | `search_mentions` | `run_id`, `term`, optional `also`, `scope`, `dates`, `batch`, `change`, `offset`, `limit` | Matching observations, the actual fields and locations, year discrepancies and `next_offset` |
@@ -114,9 +116,32 @@ Pass a current run ID to `search_headlines` with one to four objects in `snapsho
 
 Keep the new run ID. Use `search_headline_items` with `status` set to `candidate` to locate same-host article links. Page with `next_offset`. In the example on a fresh run, `H1#1` is a navigation link and `H1#2` is the candidate. Use the returned `headline` plus the position, for example `R3/H1#2`, in `search_page` or `search_evidence`. The first label can come from link text, an accessible name, a title attribute or image alternative. Examine `other_labels` and `not_shown`. Treat every label as a lead. Use the host's authorized reader to check originals. Link labels are excluded from `search_mentions`.
 
-`publisher_group` filters URLs in `search_page`, `search_evidence` and `search_mentions`. Use `additional` for all URLs absent from the non-publisher baseline, `feed_only`, `headline_only` or `both` to separate those additions, and `known` for URLs already present in the other sources. An article read does not change that classification. Compare `publisher_coverage` across the entire run. Each channel also has its own comparison, so summing their individual contributions can miscount overlap.
+Use `matched_term` with `search_headline_items` to select an exact term, including terms found in alternative labels.
 
 Each call accepts up to 64 KiB of UTF-8 HTML within a 128 KiB protocol line. A run can hold at most eight supplied pages and eight feeds, including combined inputs. Each page retains up to 500 matching positions. Check `remaining` and `unindexed_urls`. For larger pages use the CLI with `--snapshot` and a suitable `--max-matches`. See [evaluation](headline-evaluation.md).
+
+### Inspect supplied sitemaps offline
+
+Call `search_sitemaps` with a current run ID and one to four public XML or plain-text snapshots. Each `url` supplies the source identity and exact hostname. The tool reads UTF-8 text from `text` only, without opening files, URLs or child indexes. Keep the returned ID.
+
+~~~json
+{
+  "run_id": "ID_FROM_WEB_SEARCH",
+  "snapshots": [
+    {
+      "url": "https://example.org/map.txt",
+      "text": "https://example.org/eclipse\nhttps://example.org/lunar-eclipse-guide"
+    }
+  ],
+  "terms": ["eclipse", "lunar eclipse"]
+}
+~~~
+
+Use `search_sitemap_items` with `matched_term` set to `lunar eclipse`. On a fresh run the second position (`M1#2`) matches via path words. Use the `sitemap` value and position in `search_page` or `search_evidence`, including the batch prefix when present. `search_mentions` excludes these unopened links. File summaries include `term_counts` for checking how many positions matched, survived the cap and reached the result index. An empty item page alone cannot prove absence.
+
+The limits are 64 KiB of UTF-8 snapshot content per call, 128 KiB per protocol line and eight sitemaps per run, including combined runs. Use the CLI for gzip files, larger snapshots, explicitly selected live publishers and approved article reads. For local indexes `status` set to `offline` lists eligible child references without requesting them.
+
+Filter by `publisher_group` in `search_page`, `search_evidence` or `search_mentions`. Use `additional` for the net additions beyond non-publisher sources, or `known` for the overlap with them. The mutually exclusive groups for new URLs are `feed_only`, `headline_only`, `sitemap_only`, `both` (feeds and list pages only), `feed_sitemap`, `headline_sitemap` and `all_three`. Reading an article leaves its discovery group unchanged. Use `publisher_coverage` for totals. The comparison for each channel has a different baseline.
 
 ### Inspect date ranges
 

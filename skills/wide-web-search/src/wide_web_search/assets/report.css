@@ -141,29 +141,34 @@ footer{border-top:1px solid var(--rule);padding-top:18px;margin-top:24px;flex-wr
 .observationPages span{font:13px var(--mono);font-variant-numeric:tabular-nums}
 .observationPages button{font-size:13px;min-height:38px}
 
-#publisherStats,#headlineHelp,#feedHelp,#windowHelp{padding:12px 15px;border:1px solid var(--rule);border-radius:9px;background:white;margin:10px 0}
-#publisherStats .note,#headlineHelp .note,#feedHelp .note,#windowHelp .note{margin:5px 0 0}
-#publisherTotals,#headlineTotals,#feedTotals,#windowTotals{font-weight:600;font-size:14px}
-#feedScope:not([hidden]),#dateScope:not([hidden]){display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));align-items:end;gap:8px 14px;margin:12px 0}
-#feedScope label,#dateScope label{min-width:0;font-size:13px;color:var(--text)}
-#feedScope select,#dateScope select{width:100%;font-size:15px;margin-top:4px;color:var(--ink)}
+#publisherStats,#mapHelp,#headlineHelp,#feedHelp,#windowHelp{padding:12px 15px;border:1px solid var(--rule);border-radius:9px;background:white;margin:10px 0}
+#publisherStats .note,#mapHelp .note,#headlineHelp .note,#feedHelp .note,#windowHelp .note{margin:5px 0 0}
+#publisherTotals,#mapTotals,#headlineTotals,#feedTotals,#windowTotals{font-weight:600;font-size:14px}
+#labelScope:not([hidden]),#feedScope:not([hidden]),#dateScope:not([hidden]){display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));align-items:end;gap:8px 14px;margin:12px 0}
+#labelScope label,#feedScope label,#dateScope label{min-width:0;font-size:13px;color:var(--text)}
+#labelScope select,#feedScope select,#dateScope select{width:100%;font-size:15px;margin-top:4px;color:var(--ink)}
 #feedScope span,#dateScope span{overflow-wrap:anywhere}
+#labelProgress{margin:0;align-self:center;overflow-wrap:anywhere}
 .windowChip{color:var(--sea);background:var(--muted);border-radius:5px;padding:1px 6px;font-size:13px}
 .windowControls{display:flex;flex-wrap:wrap;gap:7px;margin-top:12px}
 .windowControls button{font-size:14px;min-height:38px}
-@media (max-width:540px){#feedScope select,#dateScope select{font-size:16px}}
+@media (max-width:540px){#labelScope select,#feedScope select,#dateScope select{font-size:16px}}
 @media print{#dateScope:not([hidden]),.windowControls{display:none}}
 .feedLogItem{border-top:1px solid var(--rule);margin-top:12px;padding-top:12px;overflow-wrap:anywhere}
-#headlineHelp summary,#feedHelp summary{margin-top:8px;color:var(--sea)}
-article[data-headline-ref] button,article[data-feed-ref] button{margin-top:10px;min-height:40px;color:var(--sea)}
-@media print{#feedScope:not([hidden]),article[data-feed-ref] button,article[data-headline-ref] button{display:none}}
+#mapHelp summary,#headlineHelp summary,#feedHelp summary{margin-top:8px;color:var(--sea)}
+article:is([data-headline-ref],[data-sitemap-ref]) button,article[data-feed-ref] button{margin-top:10px;min-height:40px;color:var(--sea)}
+@media print{#labelScope:not([hidden]),#feedScope:not([hidden]),article[data-feed-ref] button,article:is([data-headline-ref],[data-sitemap-ref]) button{display:none}}
 
 #publisherTotals{color:var(--sea);overflow-wrap:anywhere}
 #publisherGroups,.headlineActions{display:flex;flex-wrap:wrap;gap:6px 8px}
 #publisherGroups{margin:10px 0}
 #publisherGroups button{min-height:38px;font-size:14px;overflow-wrap:anywhere}
 #publisherGroups button[aria-pressed=true]{background:var(--sea);color:white;border-color:var(--sea)}
-article[data-headline-ref] h3{margin-bottom:4px}
-article[data-headline-ref] .evidence{margin-top:8px}
+article:is([data-headline-ref],[data-sitemap-ref]) h3{margin-bottom:4px}
+article:is([data-headline-ref],[data-sitemap-ref]) .evidence{margin-top:8px}
 .secondaryLabel{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 10px;margin:5px 0}
 .secondaryLabel .note{margin:0}
+#mapDetail details{margin:6px 0}
+#mapLogs summary{overflow-wrap:anywhere}
+#mapLogs .mono{margin:6px 0}
+#mapHelp .warn{overflow-wrap:anywhere}

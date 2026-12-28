@@ -25,10 +25,12 @@ from .catalog import settings
 from .details import phrase
 from .exchange import MAX_LINES, load, supplementary_count
 from .headline_index import select as select_headline
+from .link_reads import match_term, matches_term, stopped_hosts
 from .model import RequestSpec, clean, short_id, term_key, unique, utc
 from .publisher_text import decode
+from .sitemap_index import select as select_sitemap
 from .transport import AGENT, FetchError, fetch, publisher_restricts_excerpts
-from .urls import allowed_path, domain
+from .urls import allowed_map, allowed_path, domain
 
 SKIP = {
     "script",
@@ -362,29 +364,34 @@ class PublisherSession:
         self.timeout = timeout
         self.access = {}
         self.available = {}
-        self.stopped = {
-            urlsplit(r["url"]).hostname
-            for group in ("reads", "feeds", "publisher_checks", "headlines")
-            for r in audit.get(group, [])
-            if r.get("host_stopped") and urlsplit(r["url"]).hostname in self.hosts
-        }
+        self.stopped = stopped_hosts(audit) & self.hosts
 
-    def get(self, url, types, size, *, discovery=False):
-        if not url or allowed_path(url, self.hosts) != url:
-            raise ValueError("A trusted public HTTPS path is required")
-        host = urlsplit(url).hostname
+    def _rules(self, host):
+        if host not in self.hosts:
+            raise ValueError("An explicitly chosen publisher host is required")
         if host in self.stopped:
             raise FetchError("host_stopped", stop=True)
+        if host not in self.access:
+            try:
+                self.access[host] = rules_for(host, self.timeout)
+                self.available[host] = time.monotonic() + self.access[host][1]
+            except FetchError as exc:
+                self.stopped.add(host)
+                raise FetchError("host_stopped/" + exc.reason, stop=True, delay=exc.delay) from exc
+        return self.access[host]
+
+    def sitemap_urls(self, host):
+        """Read only sitemap declarations from the same cached robots policy."""
+        rules, _, _ = self._rules(host)
+        return rules.site_maps() or []
+
+    def get(self, url, types, size, *, discovery=False, sitemap=False):
+        eligible = allowed_map if sitemap else allowed_path
+        if not url or eligible(url, self.hosts) != url:
+            raise ValueError("A trusted public HTTPS path is required")
+        host = urlsplit(url).hostname
         try:
-            if host not in self.access:
-                try:
-                    self.access[host] = rules_for(host, self.timeout)
-                    self.available[host] = time.monotonic() + self.access[host][1]
-                except FetchError as exc:
-                    raise FetchError(
-                        "host_stopped/" + exc.reason, stop=True, delay=exc.delay
-                    ) from exc
-            rules, delay, extras = self.access[host]
+            rules, delay, extras = self._rules(host)
             if not rules.can_fetch(AGENT, url) or any(
                 wildcard(rule, urlsplit(url).path) for rule in extras
             ):
@@ -405,7 +412,8 @@ class PublisherSession:
             raise
 
 
-def read_pages(folder: Path, hosts: list[str], *, limit=5, terms=(), timeout=10, headline=""):
+def read_pages(folder: Path, hosts: list[str], *, limit=5, terms=(), timeout=10,
+               headline="", sitemap="", matched_term=""):
     """Fetch only eligible indexed URLs on the user's exact list of trusted publishers."""
     if not 1 <= len(hosts) <= 8 or not 1 <= limit <= 20 or not 1 <= timeout <= 30:
         raise ValueError("read accepts 1–8 trusted hosts, 1–20 pages and a 1–30 second timeout")
@@ -416,17 +424,24 @@ def read_pages(folder: Path, hosts: list[str], *, limit=5, terms=(), timeout=10,
     cfg = settings(**doc.audit["settings"])
     selected = None
     defaults = [x["text"] for x in doc.audit["terms"] + doc.audit["details"]]
-    if headline:
-        logs = doc.audit.get("headlines", [])
-        ref, position = select_headline(logs, headline)
+    if matched_term and not (headline or sitemap):
+        raise ValueError("choose a publisher list or sitemap before filtering label terms")
+    if headline and sitemap:
+        raise ValueError("choose a single publisher list or sitemap")
+    if headline or sitemap:
+        logs = doc.audit.get("sitemaps" if sitemap else "headlines", [])
+        ref, position = select_sitemap(logs, sitemap) if sitemap else select_headline(logs, headline)
         log = next(x for x in logs if x["ref"] == ref)
+        chosen_term = match_term(logs, ref, matched_term)
         selected = {
             row["result_id"] for row in log["items"]
             if row["status"] == "candidate" and (not position or row["rank"] == position)
+            and matches_term(row, chosen_term)
         }
         if not selected:
-            raise ValueError("no eligible article links at that headline position")
-        defaults = log["terms"]
+            kind = "sitemap" if sitemap else "headline"
+            raise ValueError(f"no eligible article links at that {kind} position")
+        defaults = [chosen_term] if chosen_term else log["terms"]
     keywords = unique([clean(t) for t in terms] or defaults)
     # An attempted page must not occupy the first slot of every continuation
     # just because it yielded no excerpt. Compare the term set across invocations.
@@ -544,6 +559,8 @@ def read_pages(folder: Path, hosts: list[str], *, limit=5, terms=(), timeout=10,
         "read_scope": {
             "hosts": sorted(chosen),
             **({"headline": headline} if headline else {}),
+            **({"sitemap": sitemap} if sitemap else {}),
+            **({"matched_term": chosen_term} if matched_term else {}),
             "eligible": len(set(queue) | deferred),
             "attempted": len(attempted),
             "pending": len(queue.keys() - attempted - deferred),

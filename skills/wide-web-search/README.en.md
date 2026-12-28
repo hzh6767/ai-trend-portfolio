@@ -6,7 +6,7 @@ Research public information in several languages, preserve every observation tha
 
 ## Start with a local example
 
-Extract [the 1.7.0 skill ZIP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.7.0/downloads/wide-web-search-v1.7.0/wide-web-search-1.7.0.zip) or enter `skills/wide-web-search` in this repository. Run these commands from that directory.
+Extract [the 1.8.0 skill ZIP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.8.0/downloads/wide-web-search-v1.8.0/wide-web-search-1.8.0.zip) or enter `skills/wide-web-search` in this repository. Run these commands from that directory.
 
 ~~~sh
 python scripts/search.py demo --out research/demo
@@ -25,7 +25,7 @@ python scripts/search.py inspect research/moon --match nasa --json
 python scripts/search.py search --resume research/moon --pages 4 --budget 60 --json
 ~~~
 
-For the [standalone archive](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.7.0/downloads/wide-web-search-v1.7.0/wide-web-search.pyz) replace `python scripts/search.py` with `python wide-web-search.pyz`. A wheel or `python -m pip install .` also installs the `wide-web-search` command.
+For the [standalone archive](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.8.0/downloads/wide-web-search-v1.8.0/wide-web-search.pyz) replace `python scripts/search.py` with `python wide-web-search.pyz`. A wheel or `python -m pip install .` also installs the `wide-web-search` command.
 
 | Mode | Default providers | Request budget | Core pages | Soft deadline |
 | --- | ---: | ---: | ---: | ---: |
@@ -38,6 +38,30 @@ The planner rotates names across providers so a small budget can cover more alia
 Fixed-size feeds and indexes can return more than the requested page size. Up to 100 usable records are kept per such response. Retries count toward the budget. The deadline stops new work. Socket operations in progress can finish later. Pass `--no-expand` to disable automatic follow-ups. Use `--sources` to replace the default source set.
 
 The first pass uses the topic and explicit aliases. The second can add translated labels from matching entity records, terms for official statements, recent coverage, criticism, documents, other perspectives and time windows. Use `--languages en,zh`, with the primary language first. Available languages are Chinese, English, Japanese, French, German and Spanish. Supply your own translations for complex questions. A domain preference adds targeted queries. Date options mark uncertain and out-of-range leads while preserving them for inspection.
+
+## Find older material in publisher sitemaps
+
+A sitemap can surface a page after its link has disappeared from a feed or front page. Try the fictional example offline.
+
+~~~sh
+python scripts/search.py demo --sitemaps --out research/maps
+python scripts/search.py inspect research/maps --publisher-group sitemap_only
+python scripts/search.py sitemap-items research/maps --matched-term 风速
+python scripts/search.py inspect research/maps --sitemap "M1#10" --json
+python scripts/evaluate_sitemaps.py research/maps --labels examples/sitemap-labels.json
+~~~
+
+The two original URLs become nine after combining feeds, lists and sitemaps. Three additions came only from sitemaps. Open `research/maps/report.html` and select **English**, then **Sitemaps**. Inspect the recorded positions, retained counts per term, reasons for exclusions and child files. `M1#10` means entry ten in the original file.
+
+For a public publisher, replace `ORIGINAL` with a saved search. Only the first command below goes online. It checks the chosen host's `robots.txt` for declared sitemaps. A two-file budget includes any index. The other commands inspect the outstanding files and exact term matches.
+
+~~~sh
+python scripts/search.py sitemaps ORIGINAL --host science.nasa.gov --term "lunar eclipse" --term eclipse --max-files 2 --out research/nasa-maps
+python scripts/search.py sitemap-items research/nasa-maps --queue --json
+python scripts/search.py sitemap-items research/nasa-maps --matched-term "lunar eclipse" --json
+~~~
+
+Use `sitemaps research/nasa-maps --host science.nasa.gov --resume --out research/nasa-more` to continue queued files. Supply `--snapshot SITEMAP_URL FILE` to check local XML, text or gzip files offline. A local index never schedules downloads. Inspect the host and selected positions before using `read` for public articles. URL words and titles are leads. `lastmod` records a modification time. See [limits, evaluation and known gaps](references/sitemap-evaluation.md).
 
 ## Find announcements missing from a feed
 

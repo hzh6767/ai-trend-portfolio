@@ -545,6 +545,9 @@ class Mentions(unittest.TestCase):
     el("headlines").click();
     check(el("feedScope").hidden && el("publisherStats").hidden && el("dateScope").hidden,"no other controls");
     check(cards().length===7 && fits(),"all matching positions, including navigation");
+    choose("labelTerm","风速");
+    check(cards().length===2 && fits(),"secondary label counted once");
+    el("reset").click();
     check(el("headlineTotals").textContent.includes("检查 8 个标签"),"checked count");
     el("headlineHelp").querySelector("summary").click();
     check(el("headlineLogs").textContent.includes("SHA-256") && fits(),"audit");
@@ -581,6 +584,92 @@ class Mentions(unittest.TestCase):
     check(cards().length===1 && el("facet").value==="excerpt" && el("cards").textContent.includes("HF-27"),"passage");
     el("reset").click();
     check(cards().length===6 && !el("feedId").value && fits(),"clear");
+    done("Checks complete");
+  } catch (error) { done("Report error "+error.message); }
+})();
+"""
+        for width in (320, 768, 1280):
+            with self.subTest(width=width):
+                self.exercise_report(doc, exercise, width)
+
+    @unittest.skipUnless(CHROME, "set CHROME_BIN to run the report checks")
+    def test_sitemaps_in_chrome(self):
+        from tests.test_reader import RULES
+        from wide_web_search.demo import sitemap_demo
+        from wide_web_search.reader import read_pages
+
+        render.export(sitemap_demo(), self.root / "publisher")
+        with patch("wide_web_search.reader.public_dns"), patch("wide_web_search.reader.time.sleep"), patch(
+            "wide_web_search.reader.fetch", side_effect=[RULES, "<p>海风观测站仪器编号 HF-27。</p>".encode()]
+        ):
+            doc = read_pages(self.root / "publisher", ["example.org"], sitemap="M1#10")
+        exercise = r"""
+;(() => {
+  const done=text=>window.parent.document.body.textContent=text;
+  try {
+    const el=id=>document.getElementById(id);
+    const cards=()=>[...el("cards").querySelectorAll("article")];
+    const check=(ok,name)=>{if(!ok) throw new Error(name);};
+    const fits=()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1;
+    const choose=(id,value)=>{
+      el(id).value=value;
+      el(id).dispatchEvent(new Event(id==="filter"?"input":"change"));
+    };
+    const group=name=>el("publisherGroups").querySelector('[data-group="'+name+'"]');
+    const position=()=>cards()[0].dataset.sitemapRef;
+    check(!el("sitemaps").hidden && cards().length===9 && fits(),"all URLs");
+    el("publisherTotals").click();
+    check(el("publisherTotals").textContent.includes("2 → 9") && fits(),"combined counts");
+    check(el("publisherProgress").textContent.includes("1 个有原文摘录"),"verified article count");
+    for (const [key,n] of Object.entries({additional:7,sitemap_only:3,all_three:1,feed_sitemap:1,headline_sitemap:1})) {
+      group(key).click();
+      check(cards().length===n && group(key).getAttribute("aria-pressed")==="true",key);
+    }
+    el("sitemaps").click();
+    check(el("feedScope").hidden && el("publisherStats").hidden && el("dateScope").hidden,"no other controls");
+    check(cards().length===11 && fits(),"all positions");
+    check(!el("labelScope").hidden && el("labelTerm").options.length===3,"recorded terms");
+    choose("labelTerm","风速");
+    check(cards().length===1 && position()==="M3 #1" && fits(),"term from a compressed text map");
+    check(el("labelProgress").textContent.includes("同站候选收录 1 / 1"),"label coverage");
+    el("reset").click();
+    check(!el("labelTerm").value && cards().length===11,"reset term");
+    check(el("mapTotals").textContent.includes("已查 14 / 14"),"checked count");
+    check(el("mapPending").textContent.includes("离线子文件链接 1 条"),"offline count");
+    el("mapDetail").querySelector("summary").click();
+    check(el("mapLogs").textContent.includes("SHA-256") && el("mapLogs").textContent.includes("gzip") && fits(),"audit");
+    el("mapDetail").querySelector("summary").click();
+    choose("filter","M1#1");
+    check(cards().length===1 && position()==="M1 #1","first match");
+    check(cards()[0].textContent.includes("新闻发布时间") && cards()[0].textContent.includes("未标明时区"),"dates");
+    choose("filter","m1 #10");
+    check(cards().length===1 && position()==="M1 #10","exact position");
+    check(cards()[0].querySelector("blockquote").textContent.includes("HF-27"),"passage");
+    el("lang").click();
+    check(cards().length===1 && cards()[0].textContent.includes("News title") && fits(),"English label");
+    el("cards").querySelector(".headlineActions button").click();
+    check(cards().length===1 && el("filter").value==="M1 #10" && fits(),"locate result");
+    check(el("cards").querySelectorAll(".hit.matchedInput").length===1,"one selected position");
+    choose("filter","M1#1");
+    check(cards().length===1 && cards()[0].querySelector("h3").textContent.includes("标定补遗"),"single digit");
+    el("sitemaps").click();
+    choose("facet","label_query");
+    check(cards().length===1 && !cards()[0].querySelector("h3 a"),"query withheld");
+    choose("facet","label_offline");
+    check(cards().length===1 && position()==="M2 #1" && !cards()[0].querySelector("button"),"offline index");
+    choose("facet","label_map_only");
+    check(cards().length===3 && fits(),"additional URLs");
+    el("sourceList").querySelectorAll("button")[3].click();
+    check(cards().length===1 && position()==="M3 #1" && fits(),"filter by file");
+    el("reset").click();
+    choose("facet","label_pending");
+    check(cards().length===6,"unread pages");
+    choose("facet","label_read");
+    check(cards().length===1 && position()==="M1 #10","read pages");
+    el("cards").querySelectorAll(".headlineActions button")[1].click();
+    check(cards().length===1 && el("facet").value==="excerpt" && el("cards").textContent.includes("HF-27"),"passage");
+    el("reset").click();
+    check(cards().length===9 && fits(),"all URLs again");
     done("Checks complete");
   } catch (error) { done("Report error "+error.message); }
 })();

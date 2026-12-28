@@ -162,11 +162,61 @@ python scripts/search.py headline-items research/article --status unchecked --js
 
 `read` 默认沿用列表页的检索词。重复使用 `--term` 可改为只查特定细节。不得把全文未读取、只查过其他词或没有摘录解释为原文否定某个事实。
 
+## 核对站点地图
+
+先选择与任务相关、可信的公开主机，或提供已保存的地图。以下示例分别展示离线检查、在线检查和续查。将 `RUN` 换成已有的检索目录。`--snapshot` 后的第一个参数是文件的原始 HTTPS 网址，第二个参数是本地路径。
+
+~~~sh
+python scripts/search.py sitemaps RUN --snapshot https://example.org/map.xml map.xml --term Moon --out research/saved-maps
+python scripts/search.py sitemaps RUN --host science.nasa.gov --term "lunar eclipse" --term eclipse --max-files 2 --out research/first-maps
+python scripts/search.py sitemap-items research/first-maps --queue --json
+python scripts/search.py sitemaps research/first-maps --host science.nasa.gov --resume --max-files 1 --out research/next-maps
+python scripts/search.py sitemap-items research/next-maps --matched-term "lunar eclipse" --json
+~~~
+
+### 入口、范围与续查
+
+- `--host` 只检查该主机 `robots.txt` 声明的入口。`--url` 可指定确切的公开 HTTPS 地图。入口与子文件都遵守发布者访问规则和请求间隔。程序不会猜测常见文件路径，不跟随跳转或跨主机子文件。缺少入口、空地图、读取错误和主机暂停分别记录。
+- `--snapshot` 只处理本地文件。离线索引中的子文件不会加入在线队列。要检查这些文件，需另外提供快照或明确指定在线入口。
+- 每次接受 1 至 8 个输入。`--max-files` 默认为 4，可设 1 至 12，索引也占一个名额。优先检查指定文件，自动队列在不同主机间轮换。每个文件最多接收 12 MiB，gzip 展开后也有 12 MiB 上限。解析 UTF-8 的 XML 和每行一个网址的文本。每个文件最多 50,000 条记录，XML 最多 24 层和 500,000 个元素。超出解析上限的文件记为失败，不用残缺结果代表完整文件。
+- 每份声明或索引最多保留 2,000 个入口位置。每轮检查时按实际请求网址和检索词序列去重。`sitemap-items --queue` 列出尚未访问的文件和相应的词，包括待检查与暂缓的记录。`sitemaps --resume` 需要再次指定主机，沿用原词和原队列，把结果写入新目录。已经尝试的失败文件不会反复请求，主机暂停会延续到后续补查。检查访问限制后再考虑新一轮。
+- 默认每个文件最多保留 500 个匹配位置，`--max-files` 乘以 `--max-matches` 不得超过 20,000。合并前的单次报告还有补充记录上限。索引只列子文件，文章位置来自普通地图。同一网址在多个位置出现时，位置数与去重网址数会不同。
+
+### 位置与证据
+
+| 字段 | 读法 |
+| --- | --- |
+| `sitemap_checks` | 入口声明的检查时间、网址、数量和未保留原因。`audit.json` 还包含保留的 `roots` |
+| `sitemaps[].ref` | 原始文件编号。`M1#3` 指原文件第 3 条，合并报告可用 `R2/M1#3`。编号不因过滤而移动 |
+| `format`、`gzip`、`sha256` | XML 类型或文本、是否 gzip 和接收字节的校验值。本地网址由提供者指定 |
+| `entries`、`examined`、`skipped`、`warnings` | 原始条目数、可检查位置数、跳过原因和日期等格式提示 |
+| `children`、`omitted_children` | 子文件位置和未保留的数量。`map_status` 区分离线、排队、暂缓、已查与失败 |
+| `items`、`remaining`、`unindexed_urls` | 已保留的匹配位置、未保留的位置数、该文件内未进入结果的不同候选网址数 |
+| `field`、`other_labels`、`not_shown` | 首个命中字段、其他匹配文字和预览之外的命中词。路径分词与保留编号的路径仅用于发现候选 |
+| `news_published`、`lastmod` | 新闻声明的发布时间与最后修改时间。`_local` 为真时原始时间没有时区。只有新闻发布时间可提供发布日期 |
+| `sitemap_coverage` | 待查文件、暂缓文件、未处理子文件、错误和待读文章的分项统计 |
+
+`sitemap-items RUN --sitemap "M1#3"` 可检查一条实际保留的位置。确认目标属于选定主机后，可用 `read RUN --host HOST --sitemap "M1#3" --out NEW` 打开符合条件的文章。子文件不是文章。按 `--status pending`、`--status unchecked` 或 `--status quoted` 复核进度。文件里的标题、日期与路径不会充当页面摘录。
+
+### 按词检查保留情况
+
+`headline-items` 和 `sitemap-items` 都接受 `--matched-term TERM`。它只选择原先实际命中这个词的位置，也包含其他标签中的匹配。配合 `read --sitemap M1` 或 `read --headline H1` 使用时，正文默认只检查这个词。另加 `--term` 可以指定正文检索词。默认采用原报告的名称和细节，最多 48 个词。新一轮文件检查可以重复传入 `--term` 换词。
+
+`term_counts` 按文件和检索词统计原始匹配位置 `matches`、保留位置 `retained`、符合条件的位置 `eligible`、已收录位置 `indexed`、未收录候选位置 `unindexed` 以及在对应文章的已存摘录中命中该词的位置 `quoted`。多个词可命中同一位置，不能把各词计数直接相加。有截断且没有原始逐词计数的旧报告会留空。
+
+达到上限时，先按不同候选网址分配位置，再尝试在不减少不同网址数和原有命中词集合的前提下覆盖更多检索词。最多 14 个候选位置时可以枚举同等容量的选择，更长的列表使用有限候选进行选择，仍可能遗漏。若有缺口，回到原始快照单独检查相应的词或提高保留上限。[离线评测](sitemap-evaluation.md)
+
 ### 按发现途径汇总
 
-`publisher_coverage` 以本报告中所有非订阅、非列表、非原文摘录的记录作为基线。新增网址分为 `feed_only`、`headline_only` 和 `both`，三者相加是 `additional_urls`。`known` 表示这些发布渠道也找到了基线中的网址。`additional_with_excerpt` 统计已保存原文摘录的新增网址。`additional_link_only` 统计仍只有列表页链接的新增网址。
+`publisher_coverage` 以本报告中订阅、列表页、站点地图与原文摘录之外的记录为基线。`known` 是这些发布渠道也找到的基线网址。其余网址在下方七组中只计一次，合计为 `additional_urls`。
 
-`inspect` 和 `mentions` 支持 `--publisher-group additional|feed_only|headline_only|both|known`。分组针对整个网址，其余条件须在同一条记录上同时成立。单独的 `feed_coverage` 与 `headline_coverage` 使用各自的比较范围，请用合并统计查看净新增。
+| 发现渠道 | `--publisher-group` |
+| --- | --- |
+| 仅订阅、仅列表页、仅站点地图 | `feed_only`、`headline_only`、`sitemap_only` |
+| 仅订阅和列表页、仅订阅和站点地图、仅列表页和站点地图 | `both`、`feed_sitemap`、`headline_sitemap` |
+| 三个渠道共同发现 | `all_three` |
+
+`inspect` 和 `mentions` 接受上述值，也可以用 `additional` 查看全部新增，或用 `known` 查看重叠。分组针对整个网址，其余条件须在同一条记录上同时成立。新增网址再按资料完整程度分为有页面摘录、仅有订阅摘要、仅有订阅标题和只有链接线索，分别见 `additional_with_excerpt`、`additional_with_summary`、`additional_title_only` 和 `additional_link_only`。各渠道单独统计的新增数不能直接相加。
 
 ## 读取原文
 

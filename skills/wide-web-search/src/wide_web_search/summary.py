@@ -6,19 +6,21 @@ from .analysis import Research
 from .batches import provenance, selection
 from .mentions import preview_evidence
 from .model import term_key
+from .sitemap_index import compact_checks
 from .timeline import compact
 
 
 def page(
     doc: Research, limit=10, offset=0, match="", detail="", *,
     batch="", change="", window="", publication="", window_only=False, window_change="",
-    feed="", feed_change="", headline="", publisher_group="",
+    feed="", feed_change="", headline="", sitemap="", publisher_group="",
 ) -> dict:
     accepts = selection(doc, batch=batch, change=change, window=window,
                         publication=publication, window_only=window_only, window_change=window_change,
-                        feed=feed, feed_change=feed_change, headline=headline, publisher_group=publisher_group)
+                        feed=feed, feed_change=feed_change, headline=headline,
+                        sitemap=sitemap, publisher_group=publisher_group)
     filtered = any((batch, change, window, publication, window_only, window_change,
-                    feed, feed_change, headline, publisher_group))
+                    feed, feed_change, headline, sitemap, publisher_group))
     needle = term_key(match)
     selected = term_key(detail)
     if selected and not any(term_key(d["text"]) == selected for d in doc.audit["details"]):
@@ -70,7 +72,7 @@ def page(
     for row in rows[offset : offset + limit]:
         item = {key: row[key] for key in fields}
         item["observations"] = len(row["hits"])
-        for key in ("metadata_only", "feed", "headline", "publisher_group"):
+        for key in ("metadata_only", "feed", "headline", "sitemap", "publisher_group"):
             if row.get(key):
                 item[key] = row[key]
         if "batches" in row:
@@ -85,7 +87,7 @@ def page(
                 **provenance(first), "hit_id": first["id"],
                 **({"via": first["via"]} if first.get("via") else {}),
                 **{key: first.get(key, "") for key in (
-                    "title", "url", "source", "snippet", "query", "quote", "locator",
+                    "kind", "title", "url", "source", "snippet", "query", "quote", "locator",
                 )},
             }
         if row.get("detail_matches"):
@@ -122,6 +124,11 @@ def summary(doc: Research, limit=10) -> dict:
         "gaps": a["gaps"],
         "pending_web_queries": a["pending_web_queries"],
         "weak_web_queries": a["weak_web_queries"],
+        **({"sitemap_checks": compact_checks(a["sitemap_checks"])} if a.get("sitemap_checks") else {}),
+        **({"sitemap_coverage": a["sitemap_coverage"]} if a.get("sitemap_coverage") else {}),
+        **({"sitemaps": [
+            {k: v for k, v in log.items() if k not in ("items", "children")} for log in a["sitemaps"]
+        ]} if a.get("sitemaps") else {}),
         **({"publisher_checks": a["publisher_checks"]} if a.get("publisher_checks") else {}),
         **({"publisher_coverage": a["publisher_coverage"]} if a.get("publisher_coverage") else {}),
         **({"headline_coverage": a["headline_coverage"]} if a.get("headline_coverage") else {}),

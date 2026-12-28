@@ -87,7 +87,7 @@ def fetch(
                 raise FetchError("challenge_or_pending", stop=True)
             if response.status != 200:
                 raise FetchError(f"http_{response.status}")
-            if "text/html" in types or "application/rss+xml" in types:
+            if discovery or "text/html" in types or "application/rss+xml" in types:
                 options = ",".join(response.headers.get_all("X-Robots-Tag", []))
                 if publisher_restricts_excerpts(options) or (
                     discovery and re.search(r"\bnofollow\b", options, re.I)

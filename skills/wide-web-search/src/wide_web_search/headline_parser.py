@@ -2,21 +2,19 @@
 
 from __future__ import annotations
 
-import heapq
 import re
 from collections import Counter
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit
 
-from .model import clean, short_id, term_key
-from .reader import BLOCKS, VOID, excerpt, visible_offset
-from .syndication import HIDDEN, MAX_BYTES
+from .link_labels import MatchBuffer, match_labels
+from .reader import BLOCKS, VOID
+from .syndication import HIDDEN
 from .transport import FetchError, publisher_restricts_excerpts
 from .urls import allowed_path, canonical, safe_url
 
 MAX_MATCHES = 500
 MAX_SAVED = 20000
-MAX_LABEL_PREVIEWS = 4
 NAVIGATION = re.compile(
     r"(?:^|[\s_-])(?:(?:main|sub|global|top|side|mega|mobile|site)?(?:nav|navigation|menus?)|"
     r"navbar|menubar|dropdown-menu|sitemap|foot|footer|"
@@ -60,44 +58,6 @@ def _address(href, page, base):
     return address, "candidate"
 
 
-def _label(fields, patterns):
-    """Keep one link position even when its labels match different terms."""
-    matched, shown, previews = {}, set(), []
-    for field, raw in fields:
-        label = clean(raw, MAX_BYTES)
-        if not label:
-            continue
-        folded = term_key(label)
-        matches = {t: m for t, p in patterns.items() if t not in shown and (m := p.search(folded))}
-        matched.update(matches)
-        for term, match in sorted(matches.items(), key=lambda pair: pair[1].start()):
-            if len(previews) >= MAX_LABEL_PREVIEWS:
-                break
-            if term in shown:
-                continue
-            position, text = 0, label
-            if len(label) > 500:
-                start = visible_offset(label, folded, match.start())
-                length = visible_offset(label, folded, match.end()) - start
-                position, text = excerpt(label, start, length)
-            preview = term_key(text)
-            terms = [t for t in matches if t not in shown and patterns[t].search(preview)]
-            shown.update(terms)
-            previews.append({
-                "title": text, "field": field, "terms": terms,
-                "start": position, "length": len(label),
-            })
-        if len(shown) == len(patterns):
-            break
-    if previews:
-        primary = previews[0]
-        return {
-            **primary, "matched": list(matched),
-            "not_shown": [term for term in matched if term not in shown],
-            **({"other_labels": previews[1:]} if len(previews) > 1 else {}),
-        }
-
-
 class HeadlineParser(HTMLParser):
     """Inspect anchor labels. Preserve the original anchor index, including skipped links."""
 
@@ -107,18 +67,14 @@ class HeadlineParser(HTMLParser):
         self.patterns = patterns
         self.base = base
         self.late_base = False
-        self.max_matches = max_matches
-        self.status_counts = Counter()
-        self.candidates = set()
+        self.saved = MatchBuffer(max_matches)
         self.total = 0
         self.examined = 0
-        self.matches = 0
         self.skipped = Counter()
         self.region = "body"
         self.hidden = False
         self.stack = []
         self.current = None
-        self.rows = []
         self.restricted = False
 
     def handle_starttag(self, tag, attrs):
@@ -167,7 +123,7 @@ class HeadlineParser(HTMLParser):
         if hidden:
             return
         if tag == "base" and self.base is None and attr.get("href"):
-            self.late_base = self.matches > 0
+            self.late_base = self.saved.matches > 0
             self.base = _absolute(self.page, attr["href"].strip())
         if tag == "img" and self.current and attr.get("alt"):
             self.current["alt"].append(attr["alt"])
@@ -199,43 +155,25 @@ class HeadlineParser(HTMLParser):
             self.skipped["unlabeled"] += 1
             return
         self.examined += 1
-        match = _label(fields, self.patterns)
+        match = match_labels(fields, self.patterns)
         if not match:
             return
-        self.matches += 1
         base = self.page if self.base is None else self.base
         url, address = _address(current["href"], self.page, base)
         status = "navigation" if current["region"] != "body" else address
-        self.status_counts[status] += 1
         row = {
             "rank": current["rank"], "region": current["region"],
             "url": url, "address": address, "status": status, **match,
         }
-        # Preserve a position for each distinct candidate before any repeat or
-        # marginal link. Ties keep the earlier label. This heap stays bounded.
-        if status == "candidate":
-            key = short_id(url, 16)
-            priority = 2 if key in self.candidates else 3
-            self.candidates.add(key)
-        else:
-            priority = 1 if status == "off_host" else 0
-        entry = (priority, -row["rank"], row)
-        if len(self.rows) < self.max_matches:
-            heapq.heappush(self.rows, entry)
-        elif entry > self.rows[0]:
-            heapq.heapreplace(self.rows, entry)
+        self.saved.add(row)
 
     def result(self):
         self._finish()
         if self.restricted:
             raise FetchError("publisher_restriction")
-        items = sorted((entry[-1] for entry in self.rows), key=lambda row: row["rank"])
-        omitted = self.status_counts - Counter(row["status"] for row in items)
         return {
             "anchors": self.total, "examined": self.examined, "skipped": dict(self.skipped),
-            "max_matches": self.max_matches, "omitted_matches": dict(omitted),
-            "candidate_urls": len(self.candidates),
-            "matches": self.matches, "remaining": self.matches - len(items), "items": items,
+            **self.saved.result(),
         }
 
 

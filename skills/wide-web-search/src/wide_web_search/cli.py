@@ -11,7 +11,15 @@ from . import __version__
 from .analysis import analyze
 from .batches import CONTRIBUTIONS, selection
 from .catalog import settings, source_list
-from .demo import calendar_demo, demo, discovery_demo, feed_demo, headline_demo, update_demo
+from .demo import (
+    calendar_demo,
+    demo,
+    discovery_demo,
+    feed_demo,
+    headline_demo,
+    sitemap_demo,
+    update_demo,
+)
 from .engine import search
 from .exchange import compare, load, merge
 from .feed_index import ITEM_FILTERS, item_page
@@ -25,6 +33,8 @@ from .mentions import SCOPES, mentions
 from .model import MODES, PUBLICATION
 from .planner import preview
 from .render import export
+from .sitemap_index import FILTERS as SITEMAP_FILTERS
+from .sitemap_index import item_page as sitemap_page
 from .storage import encoded, fresh, read_json
 from .summary import page, summary
 from .timeline import window_page
@@ -66,6 +76,8 @@ def parser():
         ("plan", "Plan search tasks offline"),
         ("search", "Search public sources and save evidence"),
         ("read", "Read public HTML on explicitly trusted result hosts and save short excerpts"),
+        ("sitemap-items", "Review sitemap positions, article checks and unvisited files offline"),
+        ("sitemaps", "Find article leads in public publisher sitemaps or local files"),
         ("headline-items", "Review saved publisher link labels and reading progress offline"),
         ("headlines", "Find unopened links on selected publisher pages or local HTML snapshots"),
         ("feed-items", "Inspect saved feed entries, including omissions and reasons offline"),
@@ -152,6 +164,36 @@ def parser():
             cmd.add_argument(
                 "--verbose", action="store_true", help="Show per-task progress on stderr"
             )
+        if operation in ("headline-items", "sitemap-items", "read"):
+            cmd.add_argument("--matched-term", default="",
+                             help="Narrow to positions that matched this exact term in the selected list or map")
+        if operation in ("inspect", "read", "sitemap-items"):
+            cmd.add_argument("--sitemap", default="",
+                             help="A file or exact saved position, e.g. M1, M1#3 or R2/M1#3")
+        if operation == "sitemap-items":
+            cmd.add_argument("run", type=Path)
+            cmd.add_argument("--status", choices=SITEMAP_FILTERS, default="")
+            cmd.add_argument("--queue", action="store_true",
+                             help="Show unique unvisited online files, including deferred work")
+            cmd.add_argument("--top", type=int, default=30)
+            cmd.add_argument("--offset", type=int, default=0)
+        if operation == "sitemaps":
+            cmd.add_argument("run", type=Path, help="Saved search to supplement")
+            cmd.add_argument("--host", dest="hosts", action="append", default=[],
+                             help="Exact publisher host. Check its robots.txt for declared sitemap locations")
+            cmd.add_argument("--url", dest="urls", action="append", default=[],
+                             help="Exact public HTTPS sitemap or index. Repeatable")
+            cmd.add_argument("--snapshot", dest="snapshots", action="append", nargs=2, default=[],
+                             metavar=("SITEMAP_URL", "FILE"), help="Read saved XML, text or gzip offline")
+            cmd.add_argument("--resume", dest="resume_maps", action="store_true",
+                             help="Continue queued files on repeated --host values using the saved terms")
+            cmd.add_argument("--term", dest="terms", action="append", default=[],
+                             help="Override matching terms. Repeat for up to 48 names or details")
+            cmd.add_argument("--max-files", type=int, default=4,
+                             help="Files including indexes and children, 1–12 per invocation (default 4)")
+            cmd.add_argument("--max-matches", type=int, default=MAX_MATCHES,
+                             help="Retained matches per file (default 500, at most 20000 across the file budget)")
+            cmd.add_argument("--timeout", type=float, default=10, help="Socket timeout in seconds (1–30)")
         if operation in ("inspect", "read", "headline-items"):
             cmd.add_argument("--headline", default="", help="A list or exact position, e.g. H1, H1#3 or R2/H1#3")
         if operation == "headline-items":
@@ -220,6 +262,8 @@ def parser():
             cmd.add_argument("--timeout", type=float, default=10)
         if operation == "demo":
             fixture = cmd.add_mutually_exclusive_group()
+            fixture.add_argument("--sitemaps", action="store_true",
+                                 help="Compare offline publisher maps, headlines and feeds")
             fixture.add_argument(
                 "--headlines", action="store_true",
                 help="Compare offline publisher pages with feeds and the original search",
@@ -242,7 +286,7 @@ def parser():
             )
         if operation in ("verify", "rebuild"):
             cmd.add_argument("run", type=Path)
-        if operation in ("search", "demo", "merge", "read", "feeds", "headlines", "rebuild", "combine"):
+        if operation in ("search", "demo", "merge", "read", "feeds", "headlines", "sitemaps", "rebuild", "combine"):
             output_options(cmd)
         if operation == "combine":
             cmd.add_argument("runs", nargs="+", type=Path, help="Saved searches in comparison order")
@@ -266,7 +310,7 @@ def parser():
             cmd.add_argument("--offset", type=int, default=0)
         if operation in ("mentions", "inspect"):
             cmd.add_argument("--publisher-group", choices=PUBLISHER_GROUPS, default="",
-                             help="Select URLs by discovery across feeds and publisher lists combined")
+                             help="Select URLs by discovery across feeds, headlines and sitemaps")
             cmd.add_argument("--feed", default="", help="Feed or exact entry, e.g. F1, F1#2 or R2/F1#3")
             cmd.add_argument("--feed-change", default="", choices=CONTRIBUTIONS,
                              help="Compare feed entries with all non-feed records in the report")
@@ -356,6 +400,55 @@ def progress(row):
     )
 
 
+def _print_label_counts(row):
+    for count in row.get("term_counts", []):
+        print(f"    {count['term']} · saved {count['retained']}/{count['matches']} matches · "
+              f"indexed {count['indexed']}/{count['eligible']} eligible positions · "
+              f"{count['quoted']} with this term in a page excerpt")
+
+
+def _print_sitemaps(checks, files, coverage, *, terms=False):
+    for check in checks:
+        print(f"  {check['url']} · {check.get('reason', check['status'])} · "
+              f"{check['retained']} eligible maps · {check['withheld']} withheld")
+    for row in files:
+        print(f"  {row['ref']} · {row['url']} · {row.get('reason', row['status'])} · "
+              f"{row.get('examined', 0)} checked · {row.get('matches', 0)} matches · {row['urls']} URLs")
+        if terms:
+            _print_label_counts(row)
+        if row.get("remaining") or row["unindexed_urls"]:
+            print(f"    {row.get('remaining', 0)} omitted positions · {row['unindexed_urls']} unindexed URLs")
+    if coverage:
+        print(f"  Files to visit · {coverage['pending_maps']} pending · {coverage['deferred_maps']} deferred")
+        print(f"  Article paths · {coverage['pending_pages']} pending · {coverage['deferred_pages']} deferred")
+        print(coverage["boundary"])
+
+
+def _print_label(row):
+    label = " · ".join(filter(None, [
+        row["status"], row.get("map_status"), row.get("map_ref"), row.get("change"), row.get("read_status"),
+    ]))
+    ref = row.get("sitemap") or row["headline"]
+    preview = " · " + row["field"] + " · " + row["title"] if row.get("title") else ""
+    print(f"[{ref} #{row['rank']}] {label}{preview}")
+    for name, field in (("News publication", "news_published"), ("Modified", "lastmod")):
+        if row.get(field):
+            zone = " (timezone unspecified)" if row.get(field + "_local") else ""
+            print(f"  {name} · {row[field]}{zone}")
+    for other in row.get("other_labels", []):
+        print(f"  {other['field']} · {other['title']}")
+    if row.get("not_shown"):
+        print("  Outside saved labels · " + ", ".join(row["not_shown"]))
+    if row["url"]:
+        print("  " + row["url"])
+    if row.get("result_id"):
+        print("  " + row["result_id"])
+    for status, words in row.get("term_checks", {}).items():
+        print("  " + status + " · " + ", ".join(words))
+    if row.get("excerpt_url"):
+        print("  Saved passage on the same page under " + row["excerpt_url"])
+
+
 def execute(args):
     command = args.command
     if command == "sources":
@@ -393,9 +486,31 @@ def execute(args):
                 if unfiltered:
                     print("Without native filter · " + ", ".join(unfiltered))
         return 0
+    if command == "sitemap-items":
+        result = sitemap_page(
+            load(args.run), args.sitemap, args.status, limit=args.top, offset=args.offset, queue=args.queue,
+            matched_term=args.matched_term,
+        )
+        if args.json:
+            print(encoded(result))
+            return 0
+        if args.queue:
+            print(f"{result['total']} unvisited file and term combinations")
+            for row in result["items"]:
+                print(f"  {row['map_status']} · {row['url']} · " + ", ".join(row["terms"]))
+                print(f"    From {row['via']}")
+        else:
+            _print_sitemaps(result["checks"], result["files"], result["coverage"], terms=True)
+            print(f"{result['total']} saved positions selected")
+            for row in result["items"]:
+                _print_label(row)
+        if result["next_offset"] is not None:
+            print(f"Continue with --offset {result['next_offset']}")
+        return 0
     if command == "headline-items":
         result = headline_page(
             load(args.run), args.headline, args.status, limit=args.top, offset=args.offset,
+            matched_term=args.matched_term,
         )
         if args.json:
             print(encoded(result))
@@ -403,25 +518,13 @@ def execute(args):
             for log in result["pages"]:
                 print(f"{log['ref']} · {log['url']} · {log.get('reason', log['status'])} · "
                       f"{log.get('examined', 0)} labels checked")
+                _print_label_counts(log)
                 if log.get("remaining") or log["unindexed_urls"]:
                     print(f"  {log.get('remaining', 0)} omitted positions · {log['unindexed_urls']} unindexed "
                           f"candidate URLs on this page · limit {log['max_matches']}")
             print(f"{result['total']} matching links selected. Check the destination before citing.")
             for row in result["items"]:
-                label = " · ".join(filter(None, [row["status"], row.get("change"), row.get("read_status")]))
-                print(f"[{row['headline']} #{row['rank']}] {label} · {row['field']} · {row['title']}")
-                for other in row.get("other_labels", []):
-                    print(f"  {other['field']} · {other['title']}")
-                if row["not_shown"]:
-                    print("  Outside saved labels · " + ", ".join(row["not_shown"]))
-                if row["url"]:
-                    print("  " + row["url"])
-                if row.get("result_id"):
-                    print("  " + row["result_id"])
-                for status, words in row.get("term_checks", {}).items():
-                    print("  " + status + " · " + ", ".join(words))
-                if row.get("excerpt_url"):
-                    print("  Saved passage on the same page under " + row["excerpt_url"])
+                _print_label(row)
             if result["next_offset"] is not None:
                 print(f"Continue with --offset {result['next_offset']}")
         return 0
@@ -531,7 +634,7 @@ def execute(args):
                 doc, batch=args.batch, change=args.change,
                 window=args.window, publication=args.publication, window_only=args.window_only,
                 window_change=args.window_change, feed=args.feed, feed_change=args.feed_change,
-                headline=args.headline, publisher_group=args.publisher_group,
+                headline=args.headline, sitemap=args.sitemap, publisher_group=args.publisher_group,
             )
             found = [h for h in doc.hits if h["result_id"] == args.result_id]
             if not found:
@@ -544,7 +647,7 @@ def execute(args):
                 batch=args.batch, change=args.change,
                 window=args.window, publication=args.publication, window_only=args.window_only,
                 window_change=args.window_change, feed=args.feed, feed_change=args.feed_change,
-                headline=args.headline, publisher_group=args.publisher_group,
+                headline=args.headline, sitemap=args.sitemap, publisher_group=args.publisher_group,
             )
             if args.json:
                 print(encoded(result))
@@ -559,6 +662,8 @@ def execute(args):
                             address += f" · {h['feed']['ref']} #{h['feed']['entry']}"
                         if h.get("headline"):
                             address += f" · {h['headline']['ref']} #{h['headline']['entry']}"
+                        if h.get("sitemap"):
+                            address += f" · {h['sitemap']['ref']} #{h['sitemap']['entry']}"
                         if h.get("window_id"):
                             address += " · " + h["window_id"]
                         print(f"  {address} · {h['source']} · {h['title']}")
@@ -605,17 +710,27 @@ def execute(args):
         )
         doc = analyze(run)
     else:
+        if command in ("headlines", "sitemaps", "feeds", "read") and folder.exists() and (
+            not folder.is_dir() or any(folder.iterdir())
+        ):
+            raise UsageError("output directory is not empty")
         if command == "rebuild":
             doc = load(args.run)
         elif command == "combine":
             from .combine import combine
 
             doc = combine(args.runs)
+        elif command == "sitemaps":
+            from .sitemaps import read_sitemaps
+
+            doc = read_sitemaps(
+                args.run, urls=args.urls, hosts=args.hosts, snapshots=args.snapshots, terms=args.terms,
+                timeout=args.timeout, max_files=args.max_files, max_matches=args.max_matches,
+                resume=args.resume_maps,
+            )
         elif command == "headlines":
             from .headlines import read_headlines
 
-            if folder.exists() and (not folder.is_dir() or any(folder.iterdir())):
-                raise UsageError("output directory is not empty")
             doc = read_headlines(
                 args.run, urls=args.urls, snapshots=args.snapshots, max_matches=args.max_matches,
                 terms=args.terms, timeout=args.timeout,
@@ -623,8 +738,6 @@ def execute(args):
         elif command == "feeds":
             from .feeds import read_feeds
 
-            if folder.exists() and (not folder.is_dir() or any(folder.iterdir())):
-                raise UsageError("output directory is not empty")
             doc = read_feeds(
                 args.run, files=args.files, urls=args.urls, publishers=args.publishers,
                 terms=args.terms,
@@ -633,14 +746,14 @@ def execute(args):
         elif command == "read":
             from .reader import read_pages
 
-            if folder.exists() and (not folder.is_dir() or any(folder.iterdir())):
-                raise UsageError("output directory is not empty")
             doc = read_pages(
                 args.run, args.host, limit=args.limit, terms=args.term, timeout=args.timeout,
-                headline=args.headline,
+                headline=args.headline, sitemap=args.sitemap, matched_term=args.matched_term,
             )
         elif command == "demo":
-            if args.headlines:
+            if args.sitemaps:
+                doc = sitemap_demo()
+            elif args.headlines:
                 doc = headline_demo()
             elif args.feeds:
                 doc = feed_demo()
@@ -677,7 +790,14 @@ def execute(args):
             stats = info["publisher_coverage"]
             print(f"Publisher additions · {stats['additional_urls']} URLs · "
                   f"{stats['feed_only']} feeds only · {stats['headline_only']} headlines only · "
-                  f"{stats['both']} found by both")
+                  f"{stats['both']} feeds and headlines only")
+            if "sitemap_only" in stats:
+                print(f"  {stats['sitemap_only']} sitemaps only · {stats['feed_sitemap']} feeds and sitemaps · "
+                      f"{stats['headline_sitemap']} headlines and sitemaps · {stats['all_three']} all three")
+            print(f"  {stats['additional_with_excerpt']} with excerpts · {stats['additional_with_summary']} summaries · "
+                  f"{stats['additional_title_only']} titles only · {stats['additional_link_only']} links only")
+        if "sitemap_coverage" in info:
+            _print_sitemaps(info.get("sitemap_checks", []), info.get("sitemaps", []), info["sitemap_coverage"])
         for listing in info.get("headlines", []):
             print(f"  {listing['ref']} · {listing['url']} · {listing.get('reason', listing['status'])} · "
                   f"{listing.get('matches', 0)} matching links · {listing['urls']} candidate URLs")
