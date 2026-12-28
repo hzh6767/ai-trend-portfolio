@@ -212,13 +212,13 @@ def rank(cfg: Settings, terms: list[str], hits: list[dict], *, sites=None, origi
         repeats[key] += 1
         seen[host] += 1
     results.sort(key=lambda x: (-x["display_score"], x["id"]))
-    originals = {}
+    first_titles = {}
     for number, item in enumerate(results, 1):
         item["position"] = number
         key = title_key(item["title"])
         if key:
-            item["same_title_as"] = originals.get(key, "")
-            originals.setdefault(key, item["id"])
+            item["same_title_as"] = first_titles.get(key, "")
+            first_titles.setdefault(key, item["id"])
     return results
 
 

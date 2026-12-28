@@ -100,6 +100,8 @@ class Distribution(unittest.TestCase):
         self.assertEqual(overall["additional_urls"], 3)
         self.assertEqual(overall["known_urls_with_different_records"], 1)
         self.assertEqual(overall["additional_with_inside_date"], 1)
+        self.assertEqual(overall["union"]["with_name_in_text"], 5)
+        self.assertEqual(overall["union"]["with_inside_date_and_name"], 2)
         self.assertEqual(data["by_source"]["hn"]["union"]["with_inside_date"], 0)
         self.assertIn("Additional URLs 3", self.invoke(scripts / "evaluate_dates.py", report))
 

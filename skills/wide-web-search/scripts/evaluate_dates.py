@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from wide_web_search.batches import evidence  # noqa: E402
+from wide_web_search.details import content, phrase  # noqa: E402
 from wide_web_search.exchange import load  # noqa: E402
 
 
@@ -22,9 +23,10 @@ def _urls(rows, status=None):
     }
 
 
-def _counts(rows, jobs, capped, unresolved):
+def _counts(rows, jobs, capped, unresolved, named):
     keys = {j["key"] for j in jobs}
     inside = _urls(rows, "inside")
+    matches = [h for h in rows if h["id"] in named]
     return {
         "planned": len(jobs),
         "last_run_attempts": sum(j.get("attempts", 0) for j in jobs),
@@ -35,11 +37,13 @@ def _counts(rows, jobs, capped, unresolved):
         "observations": len(rows),
         "urls": len(_urls(rows)),
         "with_inside_date": len(inside),
+        "with_name_in_text": len(_urls(matches)),
+        "with_inside_date_and_name": len(_urls(matches, "inside")),
         "with_inside_and_outside": len(inside & _urls(rows, "outside")),
     }
 
 
-def _compare(jobs, rows, capped, unresolved):
+def _compare(jobs, rows, capped, unresolved, named):
     dates = {j["key"] for j in jobs if j.get("window")}
     ordinary = [h for h in rows if h["task"] not in dates]
     extra = [h for h in rows if h["task"] in dates]
@@ -51,9 +55,9 @@ def _compare(jobs, rows, capped, unresolved):
         if h["result_id"] in versions and evidence(h) not in versions[h["result_id"]]
     }
     return {
-        "ordinary": _counts(ordinary, [j for j in jobs if j["key"] not in dates], capped, unresolved),
-        "native": _counts(extra, [j for j in jobs if j["key"] in dates], capped, unresolved),
-        "union": _counts(rows, jobs, capped, unresolved),
+        "ordinary": _counts(ordinary, [j for j in jobs if j["key"] not in dates], capped, unresolved, named),
+        "native": _counts(extra, [j for j in jobs if j["key"] in dates], capped, unresolved, named),
+        "union": _counts(rows, jobs, capped, unresolved, named),
         "additional_urls": len(_urls(extra) - _urls(ordinary)),
         "known_urls_with_different_records": len(changed),
         "additional_with_inside_date": len(_urls(extra, "inside") - _urls(ordinary, "inside")),
@@ -72,7 +76,16 @@ def measure(doc):
     rows = [h for h in doc.hits if h.get("task") in names]
     capped = set(audit["capped_jobs"])
     unresolved = set(audit["unresolved_jobs"])
-    total = _compare(jobs, rows, capped, unresolved)
+    settings = {b["id"]: b["settings"] for b in audit.get("batches", []) if b["kind"] == "search"}
+    patterns = {
+        key: [phrase(q) for q in (cfg["topic"], *cfg["aliases"])]
+        for key, cfg in (settings or {"": audit["settings"]}).items()
+    }
+    named = {
+        h["id"] for h in rows
+        if any(p.search(part) for part in content(h) for p in patterns[h.get("batch", "")])
+    }
+    total = _compare(jobs, rows, capped, unresolved, named)
     expected = audit["date_search"]
     if (
         total["additional_urls"] != expected["additional_urls"]
@@ -88,13 +101,14 @@ def measure(doc):
         "by_source": {
             source: _compare(
                 [j for j in jobs if j["source"] == source],
-                [h for h in rows if names[h["task"]] == source], capped, unresolved,
+                [h for h in rows if names[h["task"]] == source], capped, unresolved, named,
             )
             for source in dict.fromkeys(names.values())
         },
         "note": (
             "Counts use saved search observations only. Each source has its own baseline. "
             "Inside means at least one publication or first-publication date in range. "
+            "Name counts check the topic or an explicit alias in the same observation's text. "
             "Neither global recall nor an equal-budget comparison is implied."
         ),
     }
@@ -112,10 +126,11 @@ def main():
     if args.json:
         print(json.dumps(stats, ensure_ascii=False, indent=2))
         return
-    print("Scope                         URLs    With an in-range date    Unresolved    Capped")
+    print("Scope               URLs    Date in range    Name in text    Both    Unresolved    Capped")
     for name in ("ordinary", "native", "union"):
         row = stats["overall"][name]
-        print(f"{name:<25}{row['urls']:>9}{row['with_inside_date']:>25}"
+        print(f"{name:<15}{row['urls']:>9}{row['with_inside_date']:>17}"
+              f"{row['with_name_in_text']:>16}{row['with_inside_date_and_name']:>8}"
               f"{row['unresolved']:>14}{row['capped']:>10}")
     delta = stats["overall"]
     print(
