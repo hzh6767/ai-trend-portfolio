@@ -17,13 +17,14 @@ from wide_web_search.combine import combine_documents
 from wide_web_search.endpoints import request_for
 from wide_web_search.engine import search
 from wide_web_search.exchange import load
-from wide_web_search.mentions import mentions
-from wide_web_search.summary import page, summary
-from wide_web_search.timeline import window_page
 from wide_web_search.mcp import Session
+from wide_web_search.mentions import mentions
 from wide_web_search.model import short_id, utc
 from wide_web_search.planner import preview, seeds
 from wide_web_search.render import export
+from wide_web_search.storage import read_json, write_json
+from wide_web_search.summary import page, summary
+from wide_web_search.timeline import window_page
 
 
 def config(**changes):
@@ -240,6 +241,67 @@ class Results(unittest.TestCase):
         keys = [call.args[0].key for call in self.calls.call_args_list]
         self.assertEqual(len(keys), 3)
         self.assertEqual(len(set(keys)), 3)
+
+    def test_resume_rejects_a_mislabeled_date_checkpoint(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            run = search(self.cfg, folder=path)
+            a, b = [r for r in run.rows if r.get("window")]
+            file = path / ".checkpoint" / (a["key"] + ".json")
+            record = read_json(file)
+            record["window"] = b["window"]
+            write_json(file, record)
+            with self.assertRaisesRegex(ValueError, "invalid checkpoint"):
+                search(self.cfg, folder=path, resume=True)
+            self.assertEqual(self.calls.call_count, 3)
+
+    def test_import_rejects_a_date_task_relabelled_with_another_valid_interval(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            doc = analyze(search(self.cfg))
+            a, b = [r for r in doc.audit["jobs"] if r.get("window")]
+            a["window"] = dict(b["window"])
+            export(doc, folder)
+            with self.assertRaisesRegex(ValueError, "invalid saved date search"):
+                load(folder, require_manifest=True)
+
+    def test_rebuild_discards_stale_derived_window_flags_even_on_a_broad_hit(self):
+        doc = analyze(search(self.cfg))
+        plain, first, second = doc.hits
+        plain.update(window=first["window"], window_id="D1", window_only=True,
+                     window_match="inside", original_time_match="inside")
+        first["window_id"] = second["window_id"]
+        rebuilt = assemble(self.cfg, doc.audit, doc.hits)
+        self.assertEqual(page(rebuilt, window_only=True)["total"], 0)
+        self.assertEqual(page(rebuilt, publication="inside", match="6.5")["total"], 0)
+        self.assertEqual(mentions(rebuilt, "7.2 m/s", window="D1")["total"], 1)
+        self.assertEqual(mentions(rebuilt, "7.2 m/s", window="D2")["total"], 1)
+        self.assertNotIn("window", plain)
+
+    def test_reloaded_mixed_search_uses_original_boundaries_for_every_hit(self):
+        one = analyze(search(self.cfg))
+        two = analyze(search(replace(self.cfg, since="2025-07-04", until="2025-07-04")))
+        doc = combine_documents([(one, None), (two, None)])
+        for hit in doc.hits:
+            hit["original_time_match"] = "outside"
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory)
+            export(doc, out)
+            rebuilt = load(out)
+        result = page(rebuilt, publication="inside", batch="R2", match="6.5")
+        self.assertEqual(result["total"], 1)
+        matched = result["results"][0]["matching_hit"]
+        self.assertEqual(matched["original_time_match"], "inside")
+        self.assertEqual(matched["published"], "2025-07-04")
+        self.assertEqual(matched["date_kind"], "published")
+        self.assertEqual(page(rebuilt, publication="inside", batch="R1", match="6.5")["total"], 0)
+
+    def test_legacy_arxiv_atom_date_is_a_submission_and_cannot_prove_publication(self):
+        doc = analyze(search(replace(self.cfg, sources=("arxiv",))))
+        self.assertTrue(all(hit["date_kind"] == "submitted" for hit in doc.hits))
+        self.assertEqual(page(doc, publication="inside")["total"], 0)
+        self.assertEqual(page(doc, publication="outside")["total"], 0)
+        self.assertEqual(doc.audit["date_search"]["returned_dates"], {"inside": 2})
 
     def test_full_second_page_for_one_date_cannot_close_another_window(self):
         def limited(job, *_):

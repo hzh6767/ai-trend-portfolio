@@ -137,6 +137,12 @@ class Checkpoints:
             not isinstance(row, dict)
             or row.get("key") != job.key
             or row.get("source") != job.source
+            or row.get("window") != (asdict(job.window) if job.window else None)
+            or row.get("page") != job.page
+            or row.get("size") != job.size
+            or (not job.entity and (
+                row.get("text") != job.question.text or row.get("lang") != job.question.lang
+            ))
             or row.get("identity") != self.identity
             or row.get("status") not in ("ok", "empty", "error")
             or not isinstance(row.get("items"), list)

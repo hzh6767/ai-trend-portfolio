@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 
-from .catalog import settings
 from .details import marked, targets
 from .model import short_id, unique
 from .timeline import LABELS as PUBLICATION
@@ -58,14 +57,11 @@ def additional_batch(metadata, new_hits, new_reads, kind, timestamp):
         record["batch"] = label
 
 
-def research_context(batches):
+def research_context(originals):
     """Recreate all input checklists, including lists longer than a single plan."""
     names, checklist, sites = [], [], []
     overflow = 0
-    for batch in batches:
-        if batch["kind"] != "search":
-            continue
-        cfg = settings(**batch["settings"])
+    for cfg in originals:
         names.extend([cfg.topic, *cfg.aliases])
         sites.extend(cfg.sites)
         core = marked(cfg.topic)[0]
@@ -175,7 +171,7 @@ def provenance(hit):
     fields = ("collection_id", "batch", "original_hit", "contribution",
               "window_id", "window", "window_match", "window_only", "original_time_match")
     result = {key: hit[key] for key in fields if key in hit}
-    if hit.get("window") or hit.get("time_match") not in (None, "any"):
+    if hit.get("window") or hit.get("original_time_match", hit.get("time_match")) not in (None, "any"):
         for key in ("published", "date_kind", "time_match"):
             if key in hit:
                 result[key] = hit[key]

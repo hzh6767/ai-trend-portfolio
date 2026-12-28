@@ -164,6 +164,7 @@ def xml_feed(task: Task, data: bytes) -> Batch:
                     row.findtext(ns + "summary", ""),
                     row.findtext(ns + "published", "")[:10],
                     names(authors),
+                    "submitted",
                 )
             )
     elif root.tag == "rss" and root.find("channel") is not None:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import replace
 from pathlib import Path
 
 from .analysis import Research, assemble
@@ -11,8 +12,10 @@ from .batches import additional_batch, evidence
 from .catalog import settings
 from .integrity import SCHEMA, check_core
 from .model import VERSION, clean, language, short_id, utc
+from .planner import seeds
 from .storage import read_json
 from .urls import canonical, safe_url
+from .windows import jobs as date_jobs
 
 MAX_LINES = 20000
 MAX_LINE = 256 * 1024
@@ -89,6 +92,30 @@ def supplementary_count(hits: list[dict]) -> int:
     return sum(h.get("category") in ("page", "external") for h in hits)
 
 
+def _check_windows(audit, cfg):
+    """Bind saved provider fields to the specific task in the original plan."""
+    originals = {b["id"]: b["settings"] for b in audit.get("batches", []) if b["kind"] == "search"}
+    expected = {}
+    for row in audit["jobs"]:
+        if "window" not in row and row.get("origin") != "date_filter":
+            continue
+        label = row.get("batch", "")
+        if label not in expected:
+            if label not in originals and (label or originals):
+                raise ValueError("unknown batch on date search")
+            original = settings(**originals[label]) if label else cfg
+            prefix = label + "/" if label else ""
+            first = date_jobs(original, seeds(original))
+            expected[label] = {
+                prefix + job.key: job
+                for page in range(1, original.pages + 1)
+                for job in (replace(t, page=page) for t in first)
+            }
+        task = expected[label].get(row.get("key"))
+        if task is None or any(row.get(k) != v for k, v in task.dump().items() if k != "key"):
+            raise ValueError("invalid saved date search task")
+
+
 def load(folder: Path, *, require_manifest=False) -> Research:
     checked = check_core(folder)
     if require_manifest and not checked:
@@ -99,6 +126,7 @@ def load(folder: Path, *, require_manifest=False) -> Research:
     if "manifest_version" in audit and (not checked or audit.pop("manifest_version") != SCHEMA):
         raise ValueError("incomplete report · missing or incompatible manifest.json")
     cfg = settings(**audit["settings"])
+    _check_windows(audit, cfg)
     expected = audit["counts"]["hits"]
     if type(expected) is not int or expected < 0:
         raise ValueError("invalid saved hit count")

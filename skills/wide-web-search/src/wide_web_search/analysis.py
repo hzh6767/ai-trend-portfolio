@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 from . import timeline
 from .batches import reindex, research_context
-from .catalog import SOURCES
+from .catalog import SOURCES, settings
 from .details import content, phrase, trace
 from .engine import Run
 from .leads import summarize as summarize_leads
@@ -99,7 +99,7 @@ def on_site(link: str, site: str) -> bool:
     return host == site or host.endswith("." + site)
 
 
-def rank(cfg: Settings, terms: list[str], hits: list[dict], *, sites=None) -> list[dict]:
+def rank(cfg: Settings, terms: list[str], hits: list[dict], *, sites=None, originals=None) -> list[dict]:
     """Reciprocal rank fusion. Each source contributes at most once per URL."""
     sites = cfg.sites if sites is None else sites
     groups = defaultdict(list)
@@ -109,7 +109,14 @@ def rank(cfg: Settings, terms: list[str], hits: list[dict], *, sites=None) -> li
             raise ValueError("invalid result link")
         hit["id"] = number
         hit["result_id"] = "W" + short_id(value, 16)
-        hit["time_match"] = period(hit.get("published", ""), hit.get("date_kind", "published"), cfg)
+        # Older arXiv responses labelled the first submission as publication.
+        if hit["source"] == "arxiv" and hit.get("date_kind", "published") == "published":
+            hit["date_kind"] = "submitted"
+        published, kind = hit.get("published", ""), hit.get("date_kind", "published")
+        hit["time_match"] = period(published, kind, cfg)
+        hit.pop("original_time_match", None)
+        if originals and hit.get("batch") in originals:
+            hit["original_time_match"] = period(published, kind, originals[hit["batch"]])
         groups[value].append(hit)
     results = []
     for link, records in groups.items():
@@ -276,10 +283,11 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
     rows = metadata["jobs"]
     terms = metadata["terms"]
     batches = metadata.get("batches", [])
-    names, checklist, overflow, sites = research_context(batches) if batches else (
+    originals = {b["id"]: settings(**b["settings"]) for b in batches if b["kind"] == "search"}
+    names, checklist, overflow, sites = research_context(originals.values()) if batches else (
         (), None, 0, cfg.sites,
     )
-    results = rank(cfg, [q["text"] for q in terms], hits, sites=sites)
+    results = rank(cfg, [q["text"] for q in terms], hits, sites=sites, originals=originals)
     details, detail_overflow = trace(
         cfg, terms, rows, hits, results, checklist=checklist, names=names,
     )
@@ -515,6 +523,8 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
         "unresolved_jobs": [x["key"] for x in partial],
         "boundary": "Counts describe this run. Total web recall is unknown. Search results, extracts and repeated URLs are leads, not proof.",
     }
+    if not date_search:
+        audit.pop("date_search", None)
     return Research(audit, hits, results)
 
 

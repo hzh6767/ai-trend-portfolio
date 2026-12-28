@@ -40,9 +40,6 @@ def position(value: str, since: str, until: str) -> str:
 
 def _check(window, hit):
     kind = hit.get("date_kind", "published")
-    # The arXiv Atom "published" field records the initial submission.
-    if hit["source"] == "arxiv" and kind == "published":
-        kind = "submitted"
     if kind != window["date_kind"]:
         return "unknown"
     return position(hit.get("published", ""), window["since"], window["until"])
@@ -50,8 +47,14 @@ def _check(window, hit):
 
 def coverage(jobs, hits, capped):
     """Group by original batch, provider and actual bounds sent to the service."""
+    # These are derived fields. Rebuilding or combining a report may change
+    # the window IDs and which URLs are unique to the filtered lookups.
+    for hit in hits:
+        for key in ("window", "window_id", "window_match", "window_only"):
+            hit.pop(key, None)
     by_task, groups = {}, {}
     for job in jobs:
+        job.pop("window_id", None)
         if not job.get("window"):
             continue
         win = job["window"]
@@ -89,6 +92,8 @@ def coverage(jobs, hits, capped):
         task = by_task.get(hit.get("task"))
         if not task:
             continue
+        if task.get("batch") != hit.get("batch") or task["source"] != hit["source"]:
+            raise ValueError("inconsistent date search observation")
         win = task["window"]
         hit["window"] = win
         hit["window_id"] = task["window_id"]
