@@ -401,13 +401,13 @@ class Mentions(unittest.TestCase):
     check(cards().length===2,"two empty windows");
     el("reset").click();
     cards()[2].querySelectorAll("button")[1].click();
-    check(el("windowId").value==="D3" && el("onlyWindow").checked,"selected interval");
+    check(el("windowId").value==="D3" && el("windowChange").value==="new_url","selected interval");
     check(el("current").textContent.includes("2024-02-29"),"full date on phone");
     check(cards().length===1 && cards()[0].textContent.includes("7.2 m/s"),"leap day correction");
     change("publication","inside");
     el("lang").click();
     check(el("windowId").value==="D3" && el("publication").value==="inside","translated selection");
-    check(el("onlyWindow").checked && cards().length===1 && fits(),"translated date report");
+    check(el("windowChange").value==="new_url" && cards().length===1 && fits(),"translated date report");
     change("publication","unknown");
     check(!cards().length,"no invented date");
     el("reset").click();
@@ -419,6 +419,15 @@ class Mentions(unittest.TestCase):
           "a submission is not a publication");
     check(cards()[0].querySelector(".observations .hit").classList.contains("matchedInput"),
           "show the matching record first");
+    change("windowChange","new_evidence");
+    check(cards().length===1 && cards()[0].querySelector(".versions").open,"compare with broad search");
+    check(cards()[0].querySelector(".changedFields").textContent.includes("Title"),"different title");
+    check(cards()[0].querySelector(".versions").textContent.includes("HF-27") && fits(),"comparison fits");
+    change("windowChange","repeat");
+    check(!cards().length,"repeat on another window");
+    el("windows").click();
+    cards()[5].querySelectorAll("button")[3].click();
+    check(el("windowChange").value==="new_evidence" && cards().length===1,"old URL with new title");
     el("windows").click();
     cards()[4].querySelectorAll("button")[2].click();
     check(el("windowId").value==="D5" && el("pubScope").hidden,"log scope");
@@ -426,7 +435,7 @@ class Mentions(unittest.TestCase):
     el("results").click();
     check(cards().length===1 && cards()[0].textContent.includes("2024-04-01"),"review returned date");
     el("reset").click();
-    check(!el("windowId").value && !el("onlyWindow").checked && cards().length===5 && fits(),"reset");
+    check(!el("windowId").value && !el("windowChange").value && cards().length===5 && fits(),"reset");
     done("Checks complete");
   } catch (error) { done("Report error "+error.message); }
 })();

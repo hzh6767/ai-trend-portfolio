@@ -7,10 +7,13 @@ import re
 from collections import Counter, defaultdict
 from datetime import date
 
-LABELS = ("inside", "outside", "uncertain", "unknown")
+from .batches import EVIDENCE_FIELDS, contribution, evidence
+
 BOUNDARY = (
     "Window dates describe the provider field shown. Submission and catalog dates can differ "
-    "from publication dates. Empty or completed requests do not establish full coverage."
+    "from publication dates. Compare with non-window searches across the report. "
+    "A changed snippet or date does not establish a change to the underlying page. "
+    "Empty or completed requests do not establish full coverage."
 )
 
 
@@ -45,12 +48,51 @@ def _check(window, hit):
     return position(hit.get("published", ""), window["since"], window["until"])
 
 
+def _baseline(hits, broad_tasks):
+    """Index comparison records once, even for URLs with many observations."""
+    seen, samples = defaultdict(set), {}
+    for h in hits:
+        if h.get("task") in broad_tasks:
+            key = h["result_id"]
+            seen[key].add(evidence(h))
+            samples.setdefault((key,), h)
+            samples.setdefault((key, h["source"]), h)
+            samples.setdefault((key, h["source"], h["query"]), h)
+    return seen, samples
+
+
+def _compare(hit, seen, samples):
+    key = hit["result_id"]
+    change = contribution(seen, key, evidence(hit))
+    hit["window_change"] = change
+    hit["window_only"] = change == "new_url"
+    if change == "new_evidence":
+        # Prefer the same provider and query. Return a local reference rather
+        # than copying the entire comparison passage into each observation.
+        peer = (
+            samples.get((key, hit["source"], hit["query"]))
+            or samples.get((key, hit["source"])) or samples[key,]
+        )
+        hit["comparison_hit_id"] = peer["id"]
+        hit["different_fields"] = [
+            k for k in EVIDENCE_FIELDS if hit.get(k, "") != peer.get(k, "")
+        ]
+
+
+def _changes(rows):
+    return {
+        "changes": dict(Counter(h["window_change"] for h in rows)),
+        "updated_urls": len({h["result_id"] for h in rows if h["window_change"] == "new_evidence"}),
+    }
+
+
 def coverage(jobs, hits, capped):
     """Group by original batch, provider and actual bounds sent to the service."""
     # These are derived fields. Rebuilding or combining a report may change
     # the window IDs and which URLs are unique to the filtered lookups.
     for hit in hits:
-        for key in ("window", "window_id", "window_match", "window_only"):
+        for key in ("window", "window_id", "window_match", "window_only", "window_change",
+                    "comparison_hit_id", "different_fields"):
             hit.pop(key, None)
     by_task, groups = {}, {}
     batches, providers = {}, {}
@@ -102,7 +144,8 @@ def coverage(jobs, hits, capped):
     broad_tasks = {job["key"] for job in jobs if not job.get("window")}
     # Reading a new URL or attaching another passage later is not a discovery
     # by an unfiltered search. Only original search jobs enter the baseline.
-    plain = {h["result_id"] for h in hits if h.get("task") in broad_tasks}
+    seen, samples = _baseline(hits, broad_tasks)
+    plain = set(seen)
     dated = set()
     records = defaultdict(list)
     for hit in hits:
@@ -116,7 +159,7 @@ def coverage(jobs, hits, capped):
         hit["window"] = win
         hit["window_id"] = task["window_id"]
         hit["window_match"] = _check(win, hit)
-        hit["window_only"] = hit["result_id"] not in plain
+        _compare(hit, seen, samples)
         dated.add(hit["result_id"])
         records[task["window_id"]].append(hit)
     for group in groups.values():
@@ -124,6 +167,7 @@ def coverage(jobs, hits, capped):
         urls = {h["result_id"] for h in matching}
         group.update(
             hits=len(matching), urls=len(urls), additional_urls=len(urls - plain),
+            **_changes(matching),
             returned_dates=dict(Counter(h["window_match"] for h in matching)),
         )
         if not group["completed"]:
@@ -135,7 +179,8 @@ def coverage(jobs, hits, capped):
     return {
         "total": len(groups),
         "status": dict(Counter(g["status"] for g in groups.values())),
-        "urls": len(dated), "additional_urls": len(dated - plain),
+        "urls": len(dated), "baseline_urls": len(plain), "additional_urls": len(dated - plain),
+        **_changes([h for group in records.values() for h in group]),
         "returned_dates": dict(Counter(h["window_match"] for rows in records.values() for h in rows)),
         "windows": ordered, "boundary": BOUNDARY,
     }
@@ -149,7 +194,8 @@ def window_page(audit, offset=0, limit=30):
     if not 1 <= limit <= 100 or offset < 0:
         raise ValueError("use a nonnegative offset and a limit in 1..100")
     data = audit.get("date_search") or {
-        "total": 0, "status": {}, "urls": 0, "additional_urls": 0, "returned_dates": {},
+        "total": 0, "status": {}, "urls": 0, "baseline_urls": 0, "additional_urls": 0,
+        "updated_urls": 0, "changes": {}, "returned_dates": {},
         "windows": [], "boundary": BOUNDARY,
     }
     return {

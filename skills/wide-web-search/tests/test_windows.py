@@ -451,6 +451,75 @@ class Results(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "publication date status"):
             mentions(doc, "Webb", publication="conflict")
 
+    def test_window_comparison_tracks_changed_evidence_and_original_ids(self):
+        doc = analyze(search(self.cfg))
+        report = doc.audit["date_search"]
+        self.assertEqual(report["changes"], {"new_evidence": 2})
+        self.assertEqual(report["updated_urls"], 1)
+        self.assertEqual(report["additional_urls"], 0)
+        self.assertEqual(report["baseline_urls"], 1)
+        shown = page(doc, window="D2", window_change="new_evidence")["results"][0]
+        peer = shown["matching_hit"]["comparison_hit_id"]
+        self.assertEqual(doc.hits[peer - 1]["snippet"], "6.5 m/s")
+        self.assertEqual(shown["matching_hit"]["snippet"], "7.2 m/s")
+        self.assertEqual(shown["matching_hit"]["different_fields"], ["title", "snippet", "published"])
+        self.assertEqual(mentions(doc, "6.5m/s", window_change="new_evidence")["total"], 0)
+        self.assertEqual(mentions(doc, "7.2m/s", window_change="new_evidence")["total"], 2)
+        with self.assertRaisesRegex(ValueError, "change type"):
+            page(doc, window_change="unknown")
+        with self.assertRaisesRegex(ValueError, "window_only"):
+            page(doc, window_only=True, window_change="repeat")
+
+    def test_same_text_retrieved_at_a_new_position_is_a_repeat(self):
+        def same(job, *_):
+            base = sample(replace(job, window=None))
+            if job.window and job.window.since == self.cfg.since:
+                base["items"][0]["snippet"] = "new text"
+            return base
+
+        self.calls.side_effect = same
+        doc = analyze(search(self.cfg))
+        self.assertEqual(doc.audit["date_search"]["changes"], {"new_evidence": 1, "repeat": 1})
+        self.assertEqual(page(doc, window_change="repeat")["total"], 1)
+        self.assertEqual(page(doc, window_change="repeat", window="D1")["total"], 0)
+        self.assertEqual(page(doc, window_change="new_evidence", window="D2")["total"], 0)
+        self.assertNotIn("comparison_hit_id", doc.hits[-1])
+        session = Session()
+        rid = session.remember(doc, 1)["run_id"]
+        query = {"run_id": rid, "window_change": "new_evidence"}
+        item = session.invoke("search_page", query)["results"][0]
+        self.assertEqual(item["matching_hit"]["different_fields"], ["snippet"])
+        records = session.invoke("search_evidence", {**query, "result_id": item["id"]})
+        self.assertEqual(records["total"], 1)
+        self.assertEqual(records["observations"][0]["window_id"], "D1")
+        record = session.invoke("search_mentions", {**query, "term": "new text"})
+        self.assertEqual(record["observations"][0]["comparison_hit_id"], 1)
+
+    def test_combined_date_comparison_uses_all_ordinary_searches_and_reindexes_peers(self):
+        def updates(job, *_):
+            row = sample(job)
+            if job.window or job.source == "openalex":
+                row["items"][0]["url"] = "https://example.org/second"
+            return row
+
+        self.calls.side_effect = updates
+        filtered = analyze(search(self.cfg))
+        self.assertEqual(filtered.audit["date_search"]["additional_urls"], 1)
+        earlier = analyze(search(replace(self.cfg, sources=("openalex",), date_windows="off")))
+        both = combine_documents([(earlier, None), (filtered, None)])
+        found = page(both, window_change="new_evidence", change="new_evidence", batch="R2")
+        self.assertEqual(found["total"], 1)
+        self.assertEqual(both.audit["date_search"]["additional_urls"], 0)
+        self.assertEqual(both.audit["date_search"]["updated_urls"], 1)
+        self.assertEqual(found["results"][0]["matching_hit"]["comparison_hit_id"], 1)
+        self.assertEqual(page(both, window_only=True)["total"], 0)
+        self.assertEqual(page(filtered, window_only=True)["total"], 1)
+        reverse = combine_documents([(filtered, None), (earlier, None)])
+        different = page(reverse, window_change="new_evidence", change="new_url", batch="R1")
+        self.assertEqual(different["total"], 1)
+        peer = different["results"][0]["matching_hit"]["comparison_hit_id"]
+        self.assertEqual(reverse.hits[peer-1]["batch"], "R2")
+
     def test_window_only_excludes_broad_results_but_keeps_urls_read_after_search(self):
         def distinct(job, *_):
             row = sample(job)

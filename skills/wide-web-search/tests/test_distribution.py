@@ -101,6 +101,16 @@ class Distribution(unittest.TestCase):
         self.assertEqual([w["id"] for w in rows], [f"D{n}" for n in range(1, 7)])
         self.assertEqual(rows[2]["until"], "2024-02-29")
         self.assertEqual(rows[4]["returned_dates"], {"outside": 1})
+        self.assertEqual(rows[5]["updated_urls"], 1)
+        changes = ["--window-change", "new_evidence", "--json"]
+        updated = json.loads(self.invoke(app, "inspect", report, *changes))
+        self.assertEqual(updated["total"], 1)
+        record = updated["results"][0]["matching_hit"]
+        self.assertEqual(record["different_fields"], ["title"])
+        self.assertEqual(record["window_id"], "D6")
+        found = json.loads(self.invoke(app, "mentions", report, "HF-27", *changes))
+        self.assertEqual(found["total"], 1)
+        self.assertEqual(found["observations"][0]["comparison_hit_id"], record["comparison_hit_id"])
         self.assertIn("## 日期检索", (report / "report.md").read_text(encoding="utf-8"))
         args = ["--publication", "inside", "--window-only", "--window", "D3"]
         found = json.loads(self.invoke(app, "inspect", report, *args, "--json"))

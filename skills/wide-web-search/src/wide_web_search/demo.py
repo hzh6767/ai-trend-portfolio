@@ -133,7 +133,7 @@ def calendar_demo():
         0: [("measurement", "2 月初报讨论", "2024-03-01")],
         1: [("notebook", "仪器编号 HF-27", "2024-01-21")],
         2: [],
-        3: [("measurement", "2 月初报讨论", "2024-03-01")],
+        3: [("measurement", "2 月初报讨论，补注 HF-27 仪器编号", "2024-03-01")],
     }
 
     def fixture(spec, timeout):

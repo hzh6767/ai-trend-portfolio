@@ -52,7 +52,7 @@ def _term(text):
 
 def mentions(
     doc: Research, term: str, *, also=(), scope="all", dates="all", limit=10, offset=0,
-    batch="", change="", window="", publication="", window_only=False,
+    batch="", change="", window="", publication="", window_only=False, window_change="",
 ) -> dict:
     """One row per observation. Co-terms cannot come from other versions of a URL."""
     term = _term(term)
@@ -63,7 +63,7 @@ def mentions(
     if type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or offset < 0:
         raise ValueError("use a nonnegative offset and a limit of 1–100")
     accepts = selection(doc, batch=batch, change=change, window=window,
-                        publication=publication, window_only=window_only)
+                        publication=publication, window_only=window_only, window_change=window_change)
     pattern = phrase(term)
     required = {t: phrase(t) for t in unique(_term(item) for item in also)}
     positions = {row["id"]: row["position"] for row in doc.results}
@@ -131,6 +131,7 @@ def mentions(
         **({"window": window} if window else {}),
         **({"publication": publication} if publication else {}),
         **({"window_only": True} if window_only else {}),
+        **({"window_change": window_change} if window_change else {}),
         "scope": scope,
         "dates": dates,
         "also": list(required),

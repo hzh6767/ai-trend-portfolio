@@ -17,12 +17,12 @@ from .exchange import compare, load, merge
 from .integrity import verify
 from .leads import KINDS, STATES, lead_page
 from .mentions import SCOPES, mentions
-from .model import MODES
+from .model import MODES, PUBLICATION
 from .planner import preview
 from .render import export
 from .storage import encoded, fresh, read_json
 from .summary import page, summary
-from .timeline import LABELS, window_page
+from .timeline import window_page
 from .windows import DATE_WINDOWS
 
 
@@ -201,7 +201,9 @@ def parser():
             cmd.add_argument("--window", default="", help="Native date window ID such as D1")
             cmd.add_argument("--window-only", action="store_true",
                              help="Only URLs found by native date searches and absent in other search jobs")
-            cmd.add_argument("--publication", default="", choices=LABELS,
+            cmd.add_argument("--window-change", default="", choices=CONTRIBUTIONS,
+                             help="Date results compared with other search tasks in the report")
+            cmd.add_argument("--publication", default="", choices=PUBLICATION,
                              help="Publication date relative to the original requested date range")
             cmd.add_argument("--batch", default="", help="Select a combined input such as R2")
             cmd.add_argument("--change", default="", choices=CONTRIBUTIONS,
@@ -324,7 +326,10 @@ def execute(args):
         if args.json:
             print(encoded(result))
         else:
-            print(f"{result['total']} date windows · {result['additional_urls']} additional URLs")
+            print(
+                f"{result['total']} date windows · {result['additional_urls']} additional URLs · "
+                f"{result['updated_urls']} known URLs with different records"
+            )
             print(result["boundary"])
             for row in result["windows"]:
                 label = row["batch"] + " · " if row.get("batch") else ""
@@ -362,6 +367,7 @@ def execute(args):
             load(args.run), args.term, also=args.also, scope=args.scope, dates=args.dates,
             limit=args.top, offset=args.offset, batch=args.batch, change=args.change,
             window=args.window, publication=args.publication, window_only=args.window_only,
+            window_change=args.window_change,
         )
         if args.json:
             print(encoded(result))
@@ -389,6 +395,7 @@ def execute(args):
             accepts = selection(
                 doc, batch=args.batch, change=args.change,
                 window=args.window, publication=args.publication, window_only=args.window_only,
+                window_change=args.window_change,
             )
             found = [h for h in doc.hits if h["result_id"] == args.result_id]
             if not found:
@@ -400,6 +407,7 @@ def execute(args):
                 doc, args.top, args.offset, args.match, args.detail,
                 batch=args.batch, change=args.change,
                 window=args.window, publication=args.publication, window_only=args.window_only,
+                window_change=args.window_change,
             )
             if args.json:
                 print(encoded(result))

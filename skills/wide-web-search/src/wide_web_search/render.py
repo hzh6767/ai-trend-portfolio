@@ -72,16 +72,17 @@ def markdown(doc: Research) -> str:
         data = a["date_search"]
         lines += [
             "", "## 日期检索", "",
-            f"按日期检索找到 {data['urls']} 个网址。其中 {data['additional_urls']} 个未出现在其他检索任务中。",
+            f"按日期检索找到 {data['urls']} 个网址。其中 {data['additional_urls']} 个未出现在其他检索任务中。"
+            f"另有 {data['updated_urls']} 个已见网址出现了不同的文字或元数据。",
             "各行的时段对应来源实际使用的字段。提交、提问或目录日期与出版日期可能不同。各行网址可能重复。",
             "",
-            "| 时段编号 | 轮次 | 来源 | 字段 | 起始 | 截止 | 完成 | 未完成 | 上限 | 网址 | 补到 |",
-            "| --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |",
+            "| 时段编号 | 轮次 | 来源 | 字段 | 起始 | 截止 | 完成 | 未完成 | 上限 | 网址 | 补到 | 旧网址新内容 |",
+            "| --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |",
         ]
         for w in data["windows"]:
             fields = (w["id"], w.get("batch", ""), w["source"], w["field"], w["since"],
                       w["until"], w["completed"], w["unresolved"], w["capped"], w["urls"],
-                      w["additional_urls"])
+                      w["additional_urls"], w["updated_urls"])
             lines.append("| " + " | ".join(escape(str(v)) for v in fields) + " |")
     if a.get("term_coverage"):
         lines += [

@@ -20,6 +20,9 @@
     compareHelp:["同一规范网址的两条样例。差异可能来自摘要、来源或元数据，不能据此断定原文被修改。其余记录可在下方展开。","Two examples for one canonical URL. Snippets, sources or metadata may differ even if the page never changed. Expand the full list below for all observations."],
     windows:["日期检索","Date searches"],
     byWindow:["按来源和检索时段","Provider and search interval"],
+    byImpact:["日期检索相对其他检索","Date results vs. other searches"],
+    datePair:["与其他检索的记录对照","Compare with an unfiltered record"],
+    windowUpdated:["查看旧网址的新内容","Show additional evidence"],
     allWindows:["全部检索任务","All search tasks"],
     byPublication:["发布日期与原检索范围","Publication date vs. original range"],
     anyDate:["所有发布日期","All publication dates"],
@@ -92,7 +95,7 @@
   };
   let en = 0, tab = "results", source = "", facet = "", detail = "", leadTerm = "", page = 1;
   let jobLead = null, batch = "", change = "";
-  let windowId = "", publication = "", onlyWindow = false;
+  let windowId = "", publication = "", windowChange = "";
   const intervals = a.date_search?.windows || [];
   const hasDates = Boolean(cfg.since || cfg.until || a.batches?.some(
     b => b.settings?.since || b.settings?.until));
@@ -107,7 +110,8 @@
     }
     return windowLabel(w);
   };
-  const windowTag = item => node("span",item.window_id+" · "+t(item.window.date_kind)+" · "+windowText(item.window),"windowChip");
+  const windowTag = item => node("span",[item.window_id,t(item.window.date_kind),windowText(item.window),
+    item.window_change?t(item.window_change):""].filter(Boolean).join(" · "),"windowChip");
   const runs = a.collection?.runs || [];
   const leads = a.leads?.items || [];
   const byLead = new Map();
@@ -140,7 +144,7 @@
     return (!batch || hit.batch===batch) && (!change || hit.contribution===change)
       && (!windowId || hit.window_id===windowId)
       && (!publication || (hit.original_time_match || hit.time_match)===publication)
-      && (!onlyWindow || hit.window_only===true);
+      && (!windowChange || hit.window_change===windowChange);
   }
   function origin(hit) {
     if (!hit.batch) return "";
@@ -148,7 +152,7 @@
   }
   function pickBatch(id, kind) {
     batch=id;change=kind;tab="results";page=1;
-    windowId=publication="";onlyWindow=false;
+    windowId=publication="";windowChange="";
     jobLead=null;leadTerm="";source="";detail="";facet="";$("filter").value="";
     draw();
     $("batch").focus({preventScroll:true});
@@ -218,15 +222,26 @@
       return order>0 ? h : best;
     });
     const changed=a.collection.evidence_fields.filter(k=>(previous[k]??"")!==(later[k]??""));
+    const title=t("comparePair")+" · "+previous.batch+" / "+later.batch;
+    return pair(previous,later,title,changed,change==="new_evidence");
+  }
+  function compareDate(entries) {
+    const dated=entries.find(h=>h.comparison_hit_id);
+    if (!dated) return null;
+    const other=hits[dated.comparison_hit_id-1];
+    const title=t("datePair")+" · #"+other.id+" / "+dated.window_id+" #"+dated.id;
+    return pair(other,dated,title,dated.different_fields,windowChange==="new_evidence");
+  }
+  function pair(previous,later,title,changed,open) {
     const box=node("details",undefined,"versions");
-    box.open=change==="new_evidence";
-    box.append(node("summary",t("comparePair")+" · "+previous.batch+" / "+later.batch));
+    box.open=open;
+    box.append(node("summary",title));
     box.append(node("p",[t("changedFields"),...changed.map(k=>t("field_"+k))].join(" · "),"changedFields"));
     box.append(node("p",t("compareHelp"),"note"));
     const columns=node("div",undefined,"pair");
     for (const item of [previous,later]) {
       const side=node("div");
-      side.append(node("strong",origin(item)),node("div",[item.source,item.publisher,day(item)].filter(Boolean).join(" · "),"meta"));
+      side.append(node("strong",origin(item)||"#"+item.id),node("div",[item.source,item.publisher,day(item)].filter(Boolean).join(" · "),"meta"));
       side.append(node("div",item.query,"meta"),link(item.url,item.title));
       if (item.snippet && item.snippet!==item.quote) side.append(node("p",item.snippet));
       if (item.quote) side.append(node("blockquote",item.quote));
@@ -352,7 +367,7 @@
     $("dateScope").hidden=overview || (!intervals.length && (!hasDates || log));
     $("windowScope").hidden=!intervals.length;
     $("pubScope").hidden=!hasDates || log;
-    $("onlyScope").hidden=!intervals.length || log;
+    $("impactScope").hidden=!intervals.length || log;
     if (hasDates) {
       const select=$("publication");
       select.replaceChildren(new Option(t("anyDate"),""));
@@ -366,15 +381,18 @@
     select.replaceChildren(new Option(t("allWindows"),""));
     for (const w of intervals) select.add(new Option(optionLabel(w),w.id));
     select.value=windowId;
-    $("onlyWindow").checked=onlyWindow;
-    const total=a.date_search.additional_urls;
-    $("onlyLabel").textContent=en
-      ? "Only URLs found through date filters ("+total+")"
-      : "只看本报告中通过限定时段补到的网址（"+total+"）";
+    const impact=$("windowChange");
+    impact.replaceChildren(new Option(t("allWindows"),""));
+    for (const key of ["new_url","new_evidence","repeat"]) {
+      impact.add(new Option(t(key),key));
+    }
+    impact.value=windowChange;
+    const total=a.date_search.additional_urls, updated=a.date_search.updated_urls;
     $("windowTotals").textContent=en
-      ? "Across all providers, date searches found "+a.date_search.urls+
-        " URLs. Of those, "+total+" were absent from the other search tasks."
-      : "各来源的日期检索共找到 "+a.date_search.urls+" 个网址，其中 "+total+" 个未出现在其他检索任务里。";
+      ? "Date searches found "+a.date_search.urls+" URLs, including "+total+
+        " absent from other searches and "+updated+" known URLs with different text or metadata."
+      : "日期检索共找到 "+a.date_search.urls+" 个网址，补到 "+total+" 个新网址，另有 "+
+        updated+" 个已见网址出现了不同的文字或元数据。";
   }
 
   function windowCard(x) {
@@ -386,8 +404,8 @@
     meta.append(node("span",t(x.date_kind)+" · "+x.field));
     const bounds=node("h3",windowText(x));
     const counts=en
-      ? x.urls+" URLs · "+x.additional_urls+" additional · "+x.hits+" observations"
-      : x.urls+" 个网址 · 补到 "+x.additional_urls+" 个 · "+x.hits+" 条记录";
+      ? x.hits+" observations · "+x.urls+" URLs · "+x.additional_urls+" additional · "+x.updated_urls+" with different records"
+      : x.hits+" 条记录 · "+x.urls+" 个网址 · 补到 "+x.additional_urls+" 个 · "+x.updated_urls+" 个旧网址有新内容";
     const status=[
       en ? x.completed+" completed" : "已完成 "+x.completed+" 项",
       x.unresolved ? (en ? x.unresolved+" unresolved" : "未完成 "+x.unresolved+" 项") : "",
@@ -401,6 +419,7 @@
     const controls=node("div",undefined,"windowControls");
     for (const [label,disabled] of [
       ["leadShow",!x.urls],["windowExtra",!x.additional_urls],["windowLog",false],
+      ...(x.updated_urls ? [["windowUpdated",false]] : []),
     ]) {
       const b=node("button",t(label));
       b.disabled=disabled;
@@ -410,7 +429,7 @@
         windowId=x.id;
         batch=x.batch||"";
         tab=label==="windowLog" ? "jobs" : "results";
-        onlyWindow=label==="windowExtra";
+        windowChange=label==="windowExtra" ? "new_url" : label==="windowUpdated" ? "new_evidence" : "";
         change=publication=facet=source=detail=leadTerm="";
         jobLead=null;page=1;$("filter").value="";
         draw();
@@ -492,7 +511,7 @@
     const el=node("article"), meta=node("div",undefined,"meta");
     const entries=x.hits.map(id=>hits[id-1]).filter(hit=>accepts(hit,x,query));
     const best=(leadTerm || detail) ? bestEvidence(entries) : null;
-    const filtered=batch || change || source || query || windowId || onlyWindow || publication || ["websites","linked","excerpt"].includes(facet);
+    const filtered=batch || change || source || query || windowId || windowChange || publication || ["websites","linked","excerpt"].includes(facet);
     const lead=best?.hit || (filtered ? entries[0] : x);
     meta.append(node("span","#"+x.position,"position"),node("span",x.host),node("span",day(lead)));
     if (["weak","partial","link_only"].includes(x.match_type)) meta.append(node("span",t(x.match_type),"tag skipped"));
@@ -513,6 +532,10 @@
     for (const [target,found] of Object.entries(x.detail_dates||{})) {
       const needsReview=x.date_review?.[target]?.length;
       el.append(node("p",[target,t(needsReview?"relatedYear":"dateForms"),found.map(printedDate).join(", ")].join(" · "),needsReview?"warn":"meta"));
+    }
+    if (intervals.length) {
+      const version=compareDate(entries);
+      if (version) el.append(version);
     }
     if (x.updated_in?.length) {
       const version=compareEvidence(x,entries);
@@ -553,7 +576,7 @@
           hit.append(node("strong",origin(v),"meta"));
         }
         if (v.window) hit.append(windowTag(v));
-        if ((batch || change || windowId || publication || onlyWindow) && included.has(index)) {
+        if ((batch || change || windowId || publication || windowChange) && included.has(index)) {
           hit.classList.add("matchedInput");
         }
         hit.append(node("div",[v.source,v.query,"#"+v.rank,v.publisher,day(v)].filter(Boolean).join(" · "),"meta"));
@@ -604,7 +627,7 @@
         const log=key==="leadLog";
         tab=log?"jobs":"results";page=1;facet="";detail="";
         leadTerm=log?"":x.term;
-        if (log) { source="";batch="";change="";windowId=publication="";onlyWindow=false; }
+        if (log) { source="";batch="";change="";windowId=publication="";windowChange=""; }
         jobLead=log?x:null;
         $("filter").value="";
         draw();
@@ -673,7 +696,7 @@
     const selected=intervals.find(w=>w.id===windowId);
     $("current").textContent=[
       batch,change?t(change):"",selected ? windowLabel({...selected,batch:""}) : "",
-      publication?t(publication):"",onlyWindow?t("windowExtra"):"",
+      publication?t(publication):"",windowChange?t("windows")+" · "+t(windowChange):"",
       source || (selected ? "" : t("all")),jobLead?.term||leadTerm||detail,
       visible.length+" / "+rows.length,t(label)
     ].filter(Boolean).join(" · ");
@@ -691,11 +714,11 @@
   $("change").onchange=()=>{change=$("change").value;page=1;inputList();show();};
   $("windowId").onchange=()=>{windowId=$("windowId").value;page=1;show();};
   $("publication").onchange=()=>{publication=$("publication").value;page=1;show();};
-  $("onlyWindow").onchange=()=>{onlyWindow=$("onlyWindow").checked;page=1;show();};
-  $("reset").onclick=()=>{page=1;windowId=publication="";onlyWindow=false;batch="";change="";source="";facet="";detail="";leadTerm="";jobLead=null;$("filter").value="";draw();};
+  $("windowChange").onchange=()=>{windowChange=$("windowChange").value;page=1;show();};
+  $("reset").onclick=()=>{page=1;windowId=publication="";windowChange="";batch="";change="";source="";facet="";detail="";leadTerm="";jobLead=null;$("filter").value="";draw();};
   for (const key of tabsList) $(key).onclick=()=>{
     if (tab!==key) $("filter").value="";
-    if (key==="jobs" || key==="windows") { change=publication="";onlyWindow=false; }
+    if (key==="jobs" || key==="windows") { change=publication="";windowChange=""; }
     if (key==="windows") windowId="";
     tab=key;page=1;facet="";detail="";leadTerm="";jobLead=null;inputList();checklist();tabs();show();
   };

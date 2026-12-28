@@ -5,8 +5,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 
 from .details import marked, targets
-from .model import short_id, unique
-from .timeline import LABELS as PUBLICATION
+from .model import PUBLICATION, short_id, unique
 
 CONTRIBUTIONS = ("new_url", "new_evidence", "repeat")
 EVIDENCE_FIELDS = (
@@ -17,6 +16,12 @@ EVIDENCE_FIELDS = (
 def evidence(hit):
     """Changing a query, rank, timestamp of retrieval or provider alone adds no text."""
     return tuple(hit.get(field, "") for field in EVIDENCE_FIELDS)
+
+
+def contribution(previous, key, version):
+    if key not in previous:
+        return "new_url"
+    return "repeat" if version in previous[key] else "new_evidence"
 
 
 def original_key(item, key):
@@ -125,10 +130,7 @@ def reindex(batches, jobs, hits, results):
         for hit in items:
             key = hit["result_id"]
             version = evidence(hit)
-            hit["contribution"] = (
-                "new_url" if key not in seen
-                else "repeat" if version in seen[key] else "new_evidence"
-            )
+            hit["contribution"] = contribution(seen, key, version)
             variants[key].add(version)
         batch_hosts = {locations[key] for key in variants}
         novel = set(variants).difference(seen)
@@ -169,7 +171,8 @@ def reindex(batches, jobs, hits, results):
 
 def provenance(hit):
     fields = ("collection_id", "batch", "original_hit", "contribution",
-              "window_id", "window", "window_match", "window_only", "original_time_match")
+              "window_id", "window", "window_match", "window_only", "original_time_match",
+              "window_change", "comparison_hit_id", "different_fields")
     result = {key: hit[key] for key in fields if key in hit}
     if hit.get("window") or hit.get("original_time_match", hit.get("time_match")) not in (None, "any"):
         for key in ("published", "date_kind", "time_match"):
@@ -178,7 +181,8 @@ def provenance(hit):
     return result
 
 
-def selection(doc, *, batch="", change="", window="", publication="", window_only=False):
+def selection(doc, *, batch="", change="", window="", publication="", window_only=False,
+              window_change=""):
     """Every active filter applies to one observation, never to an entire URL."""
     labels = {b["id"] for b in doc.audit.get("batches", [])}
     if (batch or change) and not labels:
@@ -188,8 +192,12 @@ def selection(doc, *, batch="", change="", window="", publication="", window_onl
     if change and change not in CONTRIBUTIONS:
         raise ValueError("unknown change type")
 
-    if window_only and not doc.audit.get("date_search"):
-        raise ValueError("window_only requires a report with native date searches")
+    if (window_only or window_change) and not doc.audit.get("date_search"):
+        raise ValueError("window filters require a report with native date searches")
+    if window_change and window_change not in CONTRIBUTIONS:
+        raise ValueError("unknown date search change type")
+    if window_only and window_change and window_change != "new_url":
+        raise ValueError("window_only selects new_url. Choose one date search change type")
     if window and window not in {
         w["id"] for w in doc.audit.get("date_search", {}).get("windows", [])
     }:
@@ -207,6 +215,7 @@ def selection(doc, *, batch="", change="", window="", publication="", window_onl
             and (not change or hit.get("contribution") == change)
             and (not window or hit.get("window_id") == window)
             and (not window_only or hit.get("window_only") is True)
+            and (not window_change or hit.get("window_change") == window_change)
             and (not publication or hit.get("original_time_match", hit.get("time_match")) == publication)
         )
 

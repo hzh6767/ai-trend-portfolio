@@ -12,6 +12,7 @@ from functools import cached_property
 
 LANGUAGES = ("en", "zh", "ja", "fr", "de", "es")
 MODES = ("quick", "deep", "exhaustive")
+PUBLICATION = ("inside", "outside", "uncertain", "unknown")
 VERSION = 1
 
 

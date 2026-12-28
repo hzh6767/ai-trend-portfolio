@@ -15,11 +15,11 @@ from .combine import combine_documents
 from .engine import search
 from .leads import KINDS, STATES, lead_page
 from .mentions import SCOPES, mentions
-from .model import LANGUAGES
+from .model import LANGUAGES, PUBLICATION
 from .planner import preview
 from .storage import encoded
 from .summary import page, summary
-from .timeline import LABELS, window_page
+from .timeline import window_page
 from .windows import DATE_WINDOWS
 
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
@@ -70,8 +70,9 @@ def tools(allowed):
     run = {"run_id": string(32)}
     filters = {
         "batch": string(12), "change": {"type": "string", "enum": list(CONTRIBUTIONS)},
-        "window": string(12), "publication": {"type": "string", "enum": list(LABELS)},
+        "window": string(12), "publication": {"type": "string", "enum": list(PUBLICATION)},
         "window_only": {"type": "boolean"},
+        "window_change": {"type": "string", "enum": list(CONTRIBUTIONS)},
     }
     return [
         tool(
@@ -270,7 +271,7 @@ class Session:
         accepts = selection(
             doc, batch=args.get("batch", ""), change=args.get("change", ""),
             window=args.get("window", ""), publication=args.get("publication", ""),
-            window_only=args.get("window_only", False),
+            window_only=args.get("window_only", False), window_change=args.get("window_change", ""),
         )
         rows = [item for item in evidence if accepts(item)]
         return {

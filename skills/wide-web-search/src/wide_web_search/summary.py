@@ -11,11 +11,11 @@ from .timeline import compact
 
 def page(
     doc: Research, limit=10, offset=0, match="", detail="", *,
-    batch="", change="", window="", publication="", window_only=False,
+    batch="", change="", window="", publication="", window_only=False, window_change="",
 ) -> dict:
     accepts = selection(doc, batch=batch, change=change, window=window,
-                        publication=publication, window_only=window_only)
-    filtered = bool(batch or change or window or publication or window_only)
+                        publication=publication, window_only=window_only, window_change=window_change)
+    filtered = bool(batch or change or window or publication or window_only or window_change)
     needle = term_key(match)
     selected = term_key(detail)
     if selected and not any(term_key(d["text"]) == selected for d in doc.audit["details"]):
