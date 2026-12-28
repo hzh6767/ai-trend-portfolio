@@ -58,7 +58,10 @@ jobs:
       - name: Test the skill and run its standalone package offline
         if: matrix.project == 'skills/wide-web-search'
         working-directory: skills/wide-web-search
+        # Propagate each native command's exit status on Windows as well.
+        shell: bash
         run: |
+          set -euo pipefail
           python scripts/check.py
           python -m compileall -q src tests scripts
           python scripts/package.py

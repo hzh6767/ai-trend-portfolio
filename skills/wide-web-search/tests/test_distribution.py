@@ -105,6 +105,19 @@ class Distribution(unittest.TestCase):
         self.assertEqual(data["by_source"]["hn"]["union"]["with_inside_date"], 0)
         self.assertIn("Additional URLs 3", self.invoke(scripts / "evaluate_dates.py", report))
 
+    def test_date_evaluator_outputs_utf8_even_when_the_pipe_uses_a_legacy_encoding(self):
+        folder = self.root / "calendar-pipe"
+        self.invoke(self.dist / APP, "demo", "--calendar", "--out", folder)
+        code = (
+            "import runpy, sys; sys.stdout.reconfigure(encoding='cp1252'); "
+            "sys.argv.pop(0); runpy.run_path(sys.argv[0], run_name='__main__')"
+        )
+        process = subprocess.run(
+            [sys.executable, "-I", "-c", code, str(HOME / "scripts/evaluate_dates.py"), str(folder)],
+            cwd=self.root, capture_output=True, check=True, timeout=40,
+        )
+        self.assertIn("Additional URLs 3 ·", process.stdout.decode("utf-8"))
+
     def test_standalone_calendar_walkthrough(self):
         app = self.dist / APP
         report = self.root / "日期 核对"

@@ -115,6 +115,10 @@ def measure(doc):
 
 
 def main():
+    # Windows pipes may default to a legacy code page even in isolated mode.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("report", type=Path)
     parser.add_argument("--json", action="store_true")
