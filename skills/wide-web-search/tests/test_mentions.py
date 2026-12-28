@@ -14,7 +14,7 @@ from unittest.mock import patch
 from tests.test_collections import PRIMARY, SECONDARY, joined, sample
 from tests.test_export import execute
 from wide_web_search import render
-from wide_web_search.demo import demo, discovery_demo
+from wide_web_search.demo import demo, discovery_demo, update_demo
 from wide_web_search.exchange import load, merge
 from wide_web_search.mcp import Session
 from wide_web_search.mentions import mentions
@@ -301,6 +301,35 @@ class Mentions(unittest.TestCase):
         for width in (320, 768, 1280):
             with self.subTest(width=width):
                 self.exercise_report(doc, exercise.replace("EXPECTED_WIDTH", str(width)), width)
+
+    @unittest.skipUnless(CHROME, "set CHROME_BIN to run the report checks")
+    def test_actual_update_demo_compares_like_queries_before_incidental_mentions(self):
+        doc = joined(discovery_demo(), update_demo())
+        exercise = r"""
+(() => {
+  const done=text=>{window.parent.document.body.textContent=text;};
+  try {
+    document.querySelectorAll("#runList [data-change=new_evidence]")[1].click();
+    const pair=document.querySelector("#cards .pair");
+    const [a,b]=pair.children;
+    if (!a.textContent.includes("6.5 m/s") || !b.textContent.includes("7.2 m/s")) {
+      throw new Error("pair lost the first reading from the same query");
+    }
+    if (!a.textContent.includes("R1 #1") || !b.textContent.includes("R2 #1")) {
+      throw new Error("wrong observation number");
+    }
+    const fields=()=>document.querySelector("#cards .changedFields").textContent;
+    if (fields()!=="差异字段 · 摘要") throw new Error("unexpected changes "+fields());
+    document.getElementById("lang").click();
+    if (fields()!=="Changed fields · Snippet") throw new Error("field translation");
+    if (document.documentElement.scrollWidth>document.documentElement.clientWidth+1) {
+      throw new Error("mobile comparison overflows");
+    }
+    done("Checks complete");
+  } catch (error) { done("Report error "+error.message); }
+})();
+"""
+        self.exercise_report(doc, exercise, 320)
 
     @unittest.skipUnless(CHROME, "set CHROME_BIN to run the report checks")
     def test_long_observation_list_in_chrome(self):

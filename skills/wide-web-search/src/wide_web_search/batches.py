@@ -154,6 +154,7 @@ def reindex(batches, jobs, hits, results):
         result["variants"] = len(seen[key])
     return {
         "runs": rows, "variants": sum(map(len, seen.values())),
+        "evidence_fields": list(EVIDENCE_FIELDS),
         "shared_urls": sum(len(labels) > 1 for labels in by_url.values()),
         "updated_urls": len({key for key, group in updated.items() if group}),
         "note": (

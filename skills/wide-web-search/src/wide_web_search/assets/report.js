@@ -13,6 +13,10 @@
     new_url:["新网址","New URLs"],new_evidence:["旧网址的新内容","Additional evidence"],
     repeat:["重复内容","Repeated evidence"],kind_merge:["补充导入","Import"],kind_read:["原文读取","Page reading"],
     comparePair:["对照两条记录","Compare two observations"],
+    changedFields:["差异字段","Changed fields"],
+    field_title:["标题","Title"],field_snippet:["摘要","Snippet"],field_quote:["摘录","Passage"],
+    field_locator:["摘录位置","Locator"],field_publisher:["发布方","Publisher"],
+    field_published:["日期","Date"],field_date_kind:["日期类型","Date type"],field_via:["上游链接","Referrer"],
     compareHelp:["同一规范网址的两条样例。差异可能来自摘要、来源或元数据，不能据此断定原文被修改。其余记录可在下方展开。","Two examples for one canonical URL. Snippets, sources or metadata may differ even if the page never changed. Expand the full list below for all observations."],
     mixed_dates:["各轮的日期范围不同，记录中保留各自的日期判断，不统一筛选日期。"],
     input_unread_pages:["部分输入仍有未读网页，请结合原始范围与后续读取记录核对。"],
@@ -172,18 +176,29 @@
     if (!later) return null;
     const prior=result.hits.map(id=>hits[id-1]).filter(h=>Number(h.batch.slice(1))<Number(later.batch.slice(1)));
     if (!prior.length) return null;
-    const previous=prior.slice().reverse().find(h=>h.source===later.source) || prior.at(-1);
+    // A follow-up query may give the same link an unrelated snippet. Prefer
+    // comparable observations, then the most recent batch and best rank.
+    const affinity=h=>4*Number(h.source===later.source) + 2*Number(h.query===later.query)
+      + Number(Boolean(later.locator && h.locator===later.locator));
+    const previous=prior.reduce((best,h)=>{
+      const order=affinity(h)-affinity(best) || Number(h.batch.slice(1))-Number(best.batch.slice(1))
+        || best.rank-h.rank;
+      return order>0 ? h : best;
+    });
+    const changed=a.collection.evidence_fields.filter(k=>(previous[k]??"")!==(later[k]??""));
     const box=node("details",undefined,"versions");
     box.open=change==="new_evidence";
     box.append(node("summary",t("comparePair")+" · "+previous.batch+" / "+later.batch));
+    box.append(node("p",[t("changedFields"),...changed.map(k=>t("field_"+k))].join(" · "),"changedFields"));
     box.append(node("p",t("compareHelp"),"note"));
     const columns=node("div",undefined,"pair");
     for (const item of [previous,later]) {
       const side=node("div");
       side.append(node("strong",origin(item)),node("div",[item.source,item.publisher,day(item)].filter(Boolean).join(" · "),"meta"));
-      side.append(link(item.url,item.title));
+      side.append(node("div",item.query,"meta"),link(item.url,item.title));
       if (item.snippet && item.snippet!==item.quote) side.append(node("p",item.snippet));
-      if (item.quote) side.append(node("blockquote",item.quote),node("div",item.locator,"meta"));
+      if (item.quote) side.append(node("blockquote",item.quote));
+      if (item.locator) side.append(node("div",item.locator,"meta"));
       if (item.via) side.append(node("div",item.via,"mono"));
       side.append(node("div",item.fetched_at,"meta"));
       columns.append(side);
