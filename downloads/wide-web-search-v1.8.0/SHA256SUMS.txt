@@ -1,0 +1,2 @@
+e72a5e7343ea79c828c04a0bf208fe0cf0593ccb2e542ec5893f2e416c7140f0  wide-web-search-1.8.0.zip
+49b613feef0309ef1ed140733bfda6fd11b4b0dffb97082ae0dc86e364323afa  wide-web-search.pyz
