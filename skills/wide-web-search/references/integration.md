@@ -14,7 +14,8 @@ To inspect a verified report before any further access, use `plan --from RUN --p
 
 | Limit | Range | Default | How it is applied |
 | --- | --- | --- | --- |
-| `--publisher` | 1–4 | Required | Exact public HTTPS hostnames, specified again for each pass |
+| `--publisher` | 1–4 | Required | Exact public HTTPS hostnames, specified again for each command |
+| `--publisher-rounds` | 1–8 | 1 | Upper bound on publisher passes in this command |
 | `--map-files` | 0–12 | 4 | Total files across all selected hosts, including indexes |
 | `--read-pages` | 0–20 | 6 | Total article paths across hosts, up to three short passages per path |
 | `--pdf-files` | 0–4 | 0 | Optional PDF downloads after article checks |
@@ -22,7 +23,11 @@ To inspect a verified report before any further access, use `plan --from RUN --p
 | `--publisher-timeout` | 1–30 s | 10 s | Socket timeout per publisher request |
 | `--term` | Up to 48 | Names and details | Repeat to replace the whole local matching list, up to 120 characters each |
 
-The maximum additional request count is `4 × host count + map files + article pages + PDF files`. Each host allows one robots check, one homepage and up to two advertised feeds. The provider budget and soft deadline apply to the provider phase alone. Publisher delays, reads and parsing can extend elapsed time. Use fewer hosts or lower caps for time-sensitive work. Disable map or article requests with a zero limit. The homepage and feed checks remain active. For provider-only work use `search`.
+For `H` hosts and `R` rounds the upper bound on additional requests is `H + R × (3 × H + map files + article pages + PDF files)`. One session checks the rules at most once per host. The bound allows a homepage and up to two advertised feeds per host per round. Reusing earlier checks often reduces actual traffic. Page and file caps apply per round. The provider budget and soft deadline apply to the provider phase alone. Publisher delays, reads and parsing can extend elapsed time. Use fewer hosts or lower caps for time-sensitive work. Disable map or article requests with a zero limit. The homepage and feed checks remain active. For provider-only work use `search`.
+
+Multi-round mode keeps up to four successfully parsed PDFs in memory, at most 12 MiB each. Later slices of the same URL reuse those bytes and retain the original download time. The memory is private to the command. Evicted files and new commands can require another permitted download. The file hash identifies each edition. Per-round PDF counts measure files attempted, including cached slices.
+
+Before starting each further pass, the CLI exports a full intermediate report to `RUN/rounds/NN`. Allow up to seven additional reports. After interruption, verify the last complete report with `verify RUN/rounds/NN` and supply that directory to `explore --from` with explicit publisher hosts, limits and a new output directory. Only completed rounds are recoverable. The final report is in `RUN`. The offline demo writes only its final report.
 
 The first search saves a provider report under `RUN/providers`. Resume it separately with `search --resume RUN/providers`. Later publisher reports have independent output paths. Continuing a report checks the two core files against its manifest and reuses stored attempts. Preserve the order of publisher terms to continue the same discovery queues. Changing the terms may revisit pages. When combining reports, choose explicit terms if the merged set is too broad. Imported passes retain their original counts and positions in the combined hit list.
 

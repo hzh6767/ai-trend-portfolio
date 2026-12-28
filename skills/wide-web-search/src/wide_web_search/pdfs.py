@@ -259,7 +259,7 @@ def local_pages(doc, data: bytes, url: str, *, terms=(), pages=DEFAULT_PAGES, fi
 
 
 def visit_publishers(doc, client, terms, limit, pages, *, url="", first=None,
-                     require_work=False, occurrence=None, recover=None, ocr=None, ocr_all=False):
+                     require_work=False, occurrence=None, recover=None, ocr=None, ocr_all=False, cache=None):
     """One slice per PDF per invocation, through the same paced publisher session."""
     _bounds(limit, pages)
     _validate_focus(terms, first, occurrence, recover, url)
@@ -298,8 +298,25 @@ def visit_publishers(doc, client, terms, limit, pages, *, url="", first=None,
         log = _log(target, selected, omitted, "publisher", number)
         downloads += 1
         try:
-            data = client.get(target, ("application/pdf",), size=MAX_FILE_BYTES, pdf=True)
+            reused = cache is not None and target in cache
+            if reused:
+                data, downloaded = cache[target]
+                cache.move_to_end(target)
+            else:
+                data = client.get(target, ("application/pdf",), size=MAX_FILE_BYTES, pdf=True)
+                downloaded = utc()
             records, excerpts = _read(doc, data, dict(log), history[target], first, pages, occurrence, recovery, ocr, ocr_all)
+            if cache is not None:
+                # One invocation only. Advance through the same bytes on
+                # later rounds, and keep the download time on every quote.
+                if not reused:
+                    if len(cache) >= MAX_FILES:
+                        cache.popitem(last=False)
+                    cache[target] = data, downloaded
+                for row in records:
+                    row.update(reused=reused, downloaded_at=downloaded)
+                for hit in excerpts:
+                    hit["fetched_at"] = downloaded
             receipts.extend(records)
             hits.extend(excerpts)
         except FetchError as exc:

@@ -1,4 +1,31 @@
-# Wide Web Search 1.11.0
+# Wide Web Search 1.12.0
+
+[Skill ZIP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.12.0/downloads/wide-web-search-v1.12.0/wide-web-search-1.12.0.zip) · [Python CLI / MCP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.12.0/downloads/wide-web-search-v1.12.0/wide-web-search.pyz) · [SHA-256](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.12.0/downloads/wide-web-search-v1.12.0/SHA256SUMS.txt) · [GitHub files](https://github.com/hzh6767/ai-trend-portfolio/tree/releases/wide-web-search-v1.12.0/downloads/wide-web-search-v1.12.0)
+
+## 自动连续补查官网
+
+- 先用 `plan` 看请求上限。给 `explore` 指定可信的 `--publisher` 和 `--publisher-rounds 3`，会按原主机继续查订阅、站点地图、文章及明确启用的 PDF。检索服务只运行一次。默认一轮，最多八轮。各轮沿用访问间隔和站点停止状态。
+- 每次继续前保留一份可复核的中间报告。若任务中断，核对 `rounds/01`、`rounds/02` 等目录并选取最后完成的一轮，使用 `explore --from` 在新目录中继续。主机与限额需要重新指定。
+- 在“自动补查”核对网页和 PDF 中的关键词。可跳到具体摘录和页码，多次识别同一页只计一页。PDF 下载与本机 OCR 都需要主动开启。
+
+### 离线试用
+
+下载单文件程序，使用 Python 3.10 或更新版本运行。演示用的是虚构站点。打开 `research/round-demo/report.html`，选择“全部轮次汇总”。程序在第三轮用完了已知队列。五篇候选文章中有四篇留下了摘录。
+
+~~~sh
+python wide-web-search.pyz demo --publisher-rounds 5 --out research/round-demo
+python wide-web-search.pyz verify research/round-demo
+~~~
+
+### What a round can add
+
+A field check started from saved search results about the Perseverance rover. With two sitemap files and two article reads per round on `science.nasa.gov`, three passes added 0, 26 and 30 new URLs. The first pass found further maps. A second run with new map reads disabled finished the remaining 52 article paths. In total, 56 pages supplied 161 short excerpts. Five pages contained “Mars Sample Return”. The Chinese term “毅力号” had no direct article quote. The report still listed 73 unchecked sitemap files.
+
+This is one bounded example. A cleared queue cannot establish complete coverage of a website or the web. Check access stops and original documents. Machine readings can disagree or make the same error.
+
+---
+
+## Previous release · 1.11.0
 
 [Skill ZIP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.11.0/downloads/wide-web-search-v1.11.0/wide-web-search-1.11.0.zip) · [Python CLI / MCP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.11.0/downloads/wide-web-search-v1.11.0/wide-web-search.pyz) · [SHA-256](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.11.0/downloads/wide-web-search-v1.11.0/SHA256SUMS.txt) · [GitHub files](https://github.com/hzh6767/ai-trend-portfolio/tree/releases/wide-web-search-v1.11.0/downloads/wide-web-search-v1.11.0)
 

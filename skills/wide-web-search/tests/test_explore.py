@@ -56,7 +56,7 @@ def publisher(host):
     }
 
 
-class Exploration(unittest.TestCase):
+class PublisherCase(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -82,6 +82,8 @@ class Exploration(unittest.TestCase):
             raise resource
         return resource
 
+
+class Exploration(PublisherCase):
     def test_shared_policy_and_homepage_reach_all_routes_on_a_single_pass(self):
         doc = explore(load(self.base), PublisherPlan([HOST], ["Moon", "eclipse"], 3, 3))
         run = summary(doc)["exploration"]

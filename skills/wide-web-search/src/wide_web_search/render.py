@@ -172,7 +172,7 @@ def markdown(doc: Research) -> str:
             "", "## 自动补查汇总", "",
             f"共 {history['passes']} 轮，按请求路径去重后有 {history['quoted_pages']} 页包含摘录。"
             "每轮只统计当时检查的词，合并报告使用输入顺序。", "",
-            "| 关键词 | 检查轮数 | 有线索的轮数 | 正文命中轮数 | 有摘录的页数 | 首条摘录 |",
+            "| 关键词 | 检查轮数 | 有线索的轮数 | 正文命中轮数 | 有摘录的网页数 | 首条摘录 |",
             "| --- | ---: | ---: | ---: | ---: | --- |",
         ]
         for item in history["terms"]:
@@ -181,15 +181,36 @@ def markdown(doc: Research) -> str:
             values = (item["term"], item["passes"], item["lead_passes"], item["text_passes"],
                       item["quoted_pages"], where)
             lines.append("| " + " | ".join(escape(str(x)) for x in values) + " |")
+        if "quoted_pdf_pages" in history:
+            lines += [
+                "", f"同一份 PDF 的同一页只计一次。共有 {history['quoted_pdf_pages']} 页 PDF 有摘录。"
+                f"网页与 PDF 合计覆盖 {history['with_any_excerpt']} 个词，"
+                f"另有 {history['without_any_excerpt']} 个词没有摘录。", "",
+            ]
+            for item in history["terms"]:
+                pdf = item.get("pdf", {})
+                if ref := pdf.get("first_excerpt"):
+                    lines.append(f"- {escape(item['term'])} · PDF 摘录共 {pdf['quoted_pages']} 页 · "
+                                 f"首条见第 {ref['pass']} 轮 · {escape(ref['result_id'])} "
+                                 f"#{ref['hit_id']} 第 {ref['page']} 页" + (" · OCR" if ref.get("ocr") else ""))
     if a.get("explorations"):
         visit = a["explorations"][-1]
+        if seq := visit.get("sequence"):
+            lines += [
+                "", "## 最近一次连续补查", "",
+                f"实际执行 {seq['round']} 轮，上限 {seq['limit']} 轮。"
+                f"共请求 {seq['total_requests']} 次，上限 {seq['request_bound']} 次。"
+                f"从内存复用 PDF {seq['pdf_reused']} 次。"
+                f"本次累计新增 {seq['new_urls']} 个网址、{seq['new_observations']} 条记录。"
+                f"最后状态为 {escape(seq['reason'])}。", "",
+            ]
         scope = " · ".join(visit.get("batches", []))
         lines += [
             "", "## 自动补查记录" + (" · " + scope if scope else ""), "",
             escape(visit["finished"]) + f" · 新增 {visit['new_urls']} 个网址、"
             f"{visit['new_observations']} 条记录。下表保留当轮结束时的状态。", "",
-            "| 主机 | 尝试读页 | 有摘录 | 各阶段错误 | 待查订阅源 | 待查地图 | 待查页面 | 状态 |",
-            "| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
+            "| 主机 | 尝试读页 | 有摘录 | 各阶段错误 | 待查订阅源 | 待查地图 | 待查网页 | 待查 PDF | 状态 |",
+            "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
         ]
         for host in visit["by_host"]:
             state = {
@@ -200,7 +221,7 @@ def markdown(doc: Research) -> str:
                 state += " · 未检查地图声明"
             fields = (
                 host["host"], host["reads"], host["pages_with_excerpts"], host["errors"],
-                host["feeds_left"], host["maps_left"], host["pages_left"], state,
+                host["feeds_left"], host["maps_left"], host["pages_left"], host.get("pdfs_left", "—"), state,
             )
             lines.append("| " + " | ".join(escape(str(x)) for x in fields) + " |")
         if visit.get("term_checks"):
@@ -218,6 +239,15 @@ def markdown(doc: Research) -> str:
                     ) or "—",
                 )
                 lines.append("| " + " | ".join(escape(str(x)) for x in fields) + " |")
+            if any("pdf" in row for row in visit["term_checks"]):
+                lines += ["", "本轮 PDF 核对按文件版本与物理页码去重。", "",
+                          "| 关键词 | 命中页数 | 有摘录的页数 | 摘录来源编号 |", "| --- | ---: | ---: | --- |"]
+                for row in visit["term_checks"]:
+                    if pdf := row.get("pdf"):
+                        refs = " · ".join(f"{r['result_id']} #{r['hit_id']} 第 {r['page']} 页"
+                                          + (" OCR" if r.get("ocr") else "") for r in pdf["excerpts"])
+                        fields = (row["term"], pdf["matched_pages"], pdf["quoted_pages"], refs or "—")
+                        lines.append("| " + " | ".join(escape(str(x)) for x in fields) + " |")
     if a.get("publisher_coverage"):
         groups = a["publisher_coverage"]
         lines += [

@@ -548,19 +548,62 @@
   function visitEvidence(card,term,refs) {
     if (!refs.length) return;
     const actions=node("div",undefined,"visitActions");
-    refs.forEach(({result_id:id,hit_id:hit,pass},i)=>{
-      const label=pass
+    refs.forEach(({result_id:id,hit_id:hit,pass,page,ocr},i)=>{
+      const pdf=page ? (en?"PDF p. "+page:"PDF 第 "+page+" 页")+(ocr?" · OCR":"") : "";
+      const label=pdf ? pdf+(pass?(en?" · pass ":" · 第 ")+pass+(en?"":" 轮"):"") : pass
         ? (en?"First excerpt · pass "+pass:"首条摘录 · 第 "+pass+" 轮")
         : (en?"Page ":"查看原文摘录 ")+(i+1);
       const b=node("button",label);
       b.type="button";
       b.title=id;
       b.setAttribute("aria-label",term+" · "+b.textContent+" · "+id);
-      b.dataset.visitTarget=String($("visitTerms").childElementCount)+"-"+i;
+      b.dataset.visitTarget=String($("visitTerms").childElementCount)+(pdf?"-pdf-":"-")+i;
       b.onclick=()=>openRecord(id,{hit,back:{pass:selectedVisit,key:b.dataset.visitTarget,term}});
       actions.append(b);
     });
     card.append(actions);
+  }
+  function sequenceStatus(visit) {
+    const out=$("visitSequence"), s=visit?.sequence;
+    out.replaceChildren();
+    if (!s) return;
+    const why={
+      queue_empty:en?"Known queue empty":"已知队列已清空",
+      stopped:en?"One or more publishers stopped":"部分或全部站点已停止访问",
+      stage_disabled:en?"Remaining stages are disabled":"其余环节未启用",
+      storage_limit:en?"Record limit reached":"剩余记录空间不足",
+      no_progress:en?"No progress on this queue":"队列没有进展",
+      round_limit:en?"Round limit reached":"达到轮数上限",
+      continue:en?"More work was available":"当时还有待查资料"
+    }[s.reason] || "";
+    const requests=en
+      ? s.total_requests+" publisher requests so far (limit "+s.request_bound+") · "+s.round_requests+" this round"
+      : "本次补查累计请求 "+s.total_requests+" 次，上限 "+s.request_bound+" 次 · 本轮 "+s.round_requests+" 次";
+    out.append(node("strong",(en?"Automatic round ":"自动连续补查 ")+s.round+" / "+s.limit+" · "+why));
+    out.append(node("div",requests,"note"));
+    const reuse=s.pdf_reused ? (en?" · "+s.pdf_reused+" PDF slices from memory":" · "+s.pdf_reused+" 次复用已下载 PDF") : "";
+    out.append(node("div",(en
+      ? "Since the start of this run · "+s.new_urls+" new URLs · "+s.new_observations+" new observations"
+      : "本次连续补查累计新增 "+s.new_urls+" 个网址、"+s.new_observations+" 条记录")+reuse,"meta"));
+  }
+  function visitPdf(card,row,all=false) {
+    const pdf=row.pdf;
+    if (!pdf) return;
+    if (all) {
+      if (!pdf.quoted_pages) return;
+      card.append(node("p",en?"PDF excerpts on "+pdf.quoted_pages+" pages":"PDF 摘录命中 "+pdf.quoted_pages+" 页","note"));
+      visitEvidence(card,row.term,[pdf.first_excerpt]);
+    } else {
+      if (!pdf.matched_pages) return;
+      card.append(node("p",en
+        ? "PDF · "+pdf.matched_pages+" pages matched · "+pdf.quoted_pages+" with excerpts"
+        : "PDF 命中 "+pdf.matched_pages+" 页 · 有摘录 "+pdf.quoted_pages+" 页","note"));
+      const missed=pdf.matched_pages-pdf.quoted_pages;
+      if (missed) card.append(node("div",en
+        ? missed+" PDF pages matched without an excerpt"
+        : "另有 "+missed+" 页 PDF 命中但未收入摘录","warn"));
+      visitEvidence(card,row.term,pdf.excerpts);
+    }
   }
   function allVisits(grid) {
     const log=a.exploration_coverage;
@@ -573,17 +616,29 @@
     $("visitHelp").textContent=en
       ? "Only terms checked in each publisher pass count. Repeated page paths count once. Combined reports use input order."
       : "只统计每轮自动补查时指定的词。按请求路径去重，合并报告使用输入顺序。";
+    if (log.quoted_pdf_pages!==undefined) {
+      $("visitTotals").textContent=en
+        ? log.passes+" publisher passes · "+log.quoted_pages+" HTML pages and "+log.quoted_pdf_pages+" PDF pages with excerpts"
+        : "自动补查共 "+log.passes+" 轮 · "+log.quoted_pages+" 个网页、"+log.quoted_pdf_pages+" 页 PDF 有摘录";
+      $("visitStamp").textContent=en
+        ? log.with_any_excerpt+" terms with excerpts · "+log.without_any_excerpt+" without"
+        : log.with_any_excerpt+" 个词有摘录 · "+log.without_any_excerpt+" 个词尚无摘录";
+      $("visitHelp").textContent=en
+        ? "HTML counts use page paths. PDF counts use the file hash and page number. Several OCR readings of a page count once."
+        : "网页按请求路径去重。PDF 按文件校验值和物理页码去重，同页多次识别只算一页。";
+    }
     for (const row of log.terms) {
       const card=node("div");
-      if (!row.quoted_pages) card.className="unquoted";
+      if (!row.quoted_pages && !row.pdf?.quoted_pages) card.className="unquoted";
       card.append(node("strong",row.term));
       card.append(node("p",en
-        ? row.passes+" passes · leads in "+row.lead_passes+" · text matches in "+row.text_passes+" · "+row.quoted_pages+" pages with excerpts"
-        : "补查 "+row.passes+" 轮 · "+row.lead_passes+" 轮有线索 · "+row.text_passes+" 轮命中正文 · "+row.quoted_pages+" 页有摘录","note"));
+        ? (row.pdf?"HTML · ":"")+row.passes+" passes · leads in "+row.lead_passes+" · text matches in "+row.text_passes+" · "+row.quoted_pages+" pages with excerpts"
+        : (row.pdf?"网页 · ":"")+"补查 "+row.passes+" 轮 · "+row.lead_passes+" 轮有线索 · "+row.text_passes+" 轮命中正文 · "+row.quoted_pages+" 页有摘录","note"));
       if (row.first_excerpt) {
         card.append(node("div",(en?"Passes with excerpts · ":"有摘录的轮次 · ")+row.excerpt_passes.join(", "),"meta"));
         visitEvidence(card,row.term,[row.first_excerpt]);
       }
+      visitPdf(card,row,true);
       grid.append(card);
     }
   }
@@ -610,11 +665,15 @@
     const hosts=$("visitHosts"), grid=$("visitTerms");
     hosts.replaceChildren();
     grid.replaceChildren();
+    sequenceStatus(visit);
     if (selectedVisit===-1) return allVisits(grid);
     const pages=visit.by_host.reduce((n,row)=>n+row.pages_with_excerpts,0);
     $("visitTotals").textContent=en
       ? "Publisher pass "+(selectedVisit+1)+" · "+visit.new_urls+" new URLs · "+pages+" pages with excerpts"
       : "自动补查第 "+(selectedVisit+1)+" 轮 · 新增 "+visit.new_urls+" 个网址 · "+pages+" 页有摘录";
+    const pdfQuotes=visit.by_host.reduce((n,row)=>n+(row.pdf_excerpts || 0),0);
+    if (pdfQuotes) $("visitTotals").textContent+=en
+      ? " · "+pdfQuotes+" PDF excerpts" : " · PDF 摘录 "+pdfQuotes+" 段";
     const scope=visit.batches?.length ? visit.batches.join(" / ")+" · " : "";
     $("visitStamp").textContent=scope+(en?"At the end of this pass · ":"本轮结束时的记录 · ")+visit.finished;
     for (const row of visit.by_host) {
@@ -635,6 +694,11 @@
       card.append(node("div",en
         ? "Left · "+row.feeds_left+" feeds · "+row.maps_left+" maps · "+row.pages_left+" pages"
         : "待查 · "+row.feeds_left+" 个订阅源 · "+row.maps_left+" 份地图 · "+row.pages_left+" 个页面","meta"));
+      if (row.pdf_reads || row.pdfs_left) {
+        card.append(node("div",en
+          ? "PDF · "+row.pdf_reads+" files attempted · "+row.pdf_excerpts+" excerpts · "+row.pdfs_left+" files pending"
+          : "PDF 尝试读取 "+row.pdf_reads+" 份 · 摘录 "+row.pdf_excerpts+" 段 · 待查 "+row.pdfs_left+" 份","meta"));
+      }
       if (row.map_locations_checked===false && !row.stopped) {
         card.append(node("div",en?"Sitemap declarations not checked":"尚未检查站点地图声明","warn"));
       }
@@ -649,15 +713,16 @@
       : " · 另有 "+visit.omitted_terms+" 个词超出上限","warn"));
     for (const row of checks) {
       const card=node("div");
-      if (!row.with_excerpt) card.className="unquoted";
+      if (!row.with_excerpt && !row.pdf?.quoted_pages) card.className="unquoted";
       card.append(node("strong",row.term));
       card.append(node("p",en
-        ? row.leads+" leads · "+row.unopened+" unvisited · "+row.in_text+" page matches · "+row.with_excerpt+" with excerpts"
-        : "线索 "+row.leads+" 页 · 未打开 "+row.unopened+" 页 · 正文命中 "+row.in_text+" 页 · 摘录命中 "+row.with_excerpt+" 页","note"));
+        ? (row.pdf?"HTML · ":"")+row.leads+" leads · "+row.unopened+" unvisited · "+row.in_text+" page matches · "+row.with_excerpt+" with excerpts"
+        : (row.pdf?"网页 · ":"")+"线索 "+row.leads+" 页 · 未打开 "+row.unopened+" 页 · 正文命中 "+row.in_text+" 页 · 摘录命中 "+row.with_excerpt+" 页","note"));
       if (row.outside_excerpts) card.append(node("div",en
         ? row.outside_excerpts+" page matches outside saved excerpts"
         : "另有 "+row.outside_excerpts+" 页正文命中但未收入摘录","warn"));
       visitEvidence(card,row.term,row.excerpts);
+      visitPdf(card,row);
       grid.append(card);
     }
   }

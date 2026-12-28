@@ -4,6 +4,7 @@ import copy
 import json
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -366,6 +367,74 @@ class PublisherChecks(unittest.TestCase):
         doc = explore(doc, self.plan())
         self.assertFalse(preview_continuation(doc, self.plan())["pdf_preview"])
         self.assertEqual(doc.audit["explorations"][-1]["by_host"][0]["next_step"], "queue_empty")
+
+    def test_later_pages_use_the_same_download_across_automatic_rounds(self):
+        doc = explore(demo(), replace(self.plan(), rounds=8))
+        self.assertEqual(self.requests, [HOME+"robots.txt", HOME, HOME+"report", PDF])
+        log = doc.audit["explorations"]
+        self.assertEqual([r["sequence"]["round_requests"] for r in log], [4, 0, 0])
+        self.assertEqual([r["by_host"][0]["pdf_reused"] for r in log], [0, 1, 1])
+        self.assertEqual([r["sequence"]["pdf_reused"] for r in log], [0, 1, 2])
+        self.assertEqual(log[-1]["sequence"]["reason"], "queue_empty")
+        records = doc.audit["pdf_reads"]
+        self.assertEqual([r["first_page"] for r in records], [1, 3, 5])
+        self.assertEqual([r["reused"] for r in records], [False, True, True])
+        stamps = {hit["fetched_at"] for hit in doc.hits if hit["kind"] == "pdf_excerpt"}
+        self.assertEqual(stamps, {records[0]["downloaded_at"]})
+        with tempfile.TemporaryDirectory() as folder:
+            export(doc, Path(folder))
+            reread = load(Path(folder))
+            self.assertEqual(doc.audit["pdf_reads"], reread.audit["pdf_reads"])
+            for file in Path(folder).iterdir():
+                self.assertNotIn(self.files[PDF], file.read_bytes())
+
+    def test_pdf_memory_is_not_shared_with_a_new_invocation(self):
+        result = explore(demo(), replace(self.plan(), rounds=2))
+        self.assertEqual(self.requests.count(PDF), 1)
+        self.files[PDF] += b"\nedition 2"
+        done = explore(result, replace(self.plan(), rounds=8))
+        self.assertEqual(self.requests.count(PDF), 2)
+        logs = done.audit["pdf_reads"]
+        self.assertEqual([x["first_page"] for x in logs], [1, 3, 1, 3, 5])
+        self.assertNotEqual(logs[1]["sha256"], logs[2]["sha256"])
+        self.assertFalse(logs[2]["reused"])
+
+    def test_combined_pdf_term_links_reach_the_correct_passage_after_reindexing(self):
+        source = explore(demo(), replace(self.plan(), rounds=6))
+        first = source.audit["exploration_coverage"]
+        self.assertEqual((first["with_excerpts"], first["with_any_excerpt"]), (1, 3))
+        self.assertEqual((first["quoted_pdf_pages"], first["without_any_excerpt"]), (4, 0))
+        terms = {r["term"]: r for r in first["terms"]}
+        self.assertEqual(terms["HF-99"]["pdf"]["first_excerpt"]["page"], 4)
+        self.assertEqual(terms["HF-27"]["pdf"]["quoted_pages"], 3)
+        combined = combine_documents([(update_demo(), None), (source, None)])
+        rolled = combined.audit["exploration_coverage"]
+        self.assertEqual(rolled["quoted_pdf_pages"], 4)
+        ref = next(r["pdf"]["first_excerpt"] for r in rolled["terms"] if r["term"] == "HF-99")
+        self.assertEqual(ref["page"], 4)
+        hit = combined.hits[ref["hit_id"]-1]
+        self.assertIn("HF-99", hit["quote"])
+        self.assertEqual(hit["batch"], "R2")
+        with tempfile.TemporaryDirectory() as folder:
+            export(combined, Path(folder))
+            reread = load(Path(folder))
+            self.assertEqual(reread.audit["exploration_coverage"], rolled)
+            md = (Path(folder)/"report.md").read_text(encoding="utf-8")
+            self.assertIn("PDF 摘录共 1 页", md)
+            self.assertIn("最近一次连续补查", md)
+
+    def test_reject_inconsistent_page_or_hit_in_a_saved_publisher_pass(self):
+        from wide_web_search.publisher_history import refresh
+
+        source = explore(demo(), replace(self.plan(), rounds=6))
+        for change in [{"page": 2}, {"ocr": True}, {"result_id": "wrong"}, {"hit_id": 0}, {"hit_id": 1}]:
+            with self.subTest(change=change):
+                doc = copy.deepcopy(source)
+                log = doc.audit["explorations"][0]
+                term = next(c for c in log["term_checks"] if c["term"] == "HF-27")
+                term["pdf"]["excerpts"][0].update(change)
+                with self.assertRaisesRegex(ValueError, "publisher PDF"):
+                    refresh(doc)
 
     def test_full_ocr_uses_one_download_for_three_readings(self):
         plan = PublisherPlan((HOST,), ("Harbour", "HF-27", "HF-99", "7.25 mm"), map_files=0,

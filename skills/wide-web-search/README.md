@@ -6,7 +6,7 @@
 
 ## 三分钟上手
 
-下载 [wide-web-search-1.11.0.zip](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.11.0/downloads/wide-web-search-v1.11.0/wide-web-search-1.11.0.zip)，解压后进入 `wide-web-search`。也可以直接进入本仓库的 `skills/wide-web-search`。
+下载 [wide-web-search-1.12.0.zip](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.12.0/downloads/wide-web-search-v1.12.0/wide-web-search-1.12.0.zip)，解压后进入 `wide-web-search`。也可以直接进入本仓库的 `skills/wide-web-search`。
 
 ~~~sh
 python scripts/search.py demo --out research/demo
@@ -15,7 +15,7 @@ python scripts/search.py search "月球探测" --alias "lunar exploration" --sit
 
 第一条命令用虚构数据生成离线示例。第二条会把公开检索词发给所选服务。打开输出目录里的 **report.html**，可以筛选来源、展开原始摘要、查找弱相关线索，或者切换到“搜索记录”看哪些查询失败了。报告自带中英文界面，可以离线打开。
 
-也可以直接使用 [单文件程序 wide-web-search.pyz](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.11.0/downloads/wide-web-search-v1.11.0/wide-web-search.pyz)。下载后建议核对 [SHA-256 校验值](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.11.0/downloads/wide-web-search-v1.11.0/SHA256SUMS.txt)。
+也可以直接使用 [单文件程序 wide-web-search.pyz](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.12.0/downloads/wide-web-search-v1.12.0/wide-web-search.pyz)。下载后建议核对 [SHA-256 校验值](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.12.0/downloads/wide-web-search-v1.12.0/SHA256SUMS.txt)。
 
 ~~~sh
 python wide-web-search.pyz search "詹姆斯·韦伯太空望远镜" --alias "James Webb Space Telescope" --mode exhaustive --out research/webb
@@ -52,6 +52,20 @@ python scripts/search.py explore --from research/mars --publisher science.nasa.g
 - 看 `exploration.by_host` 的 `next_step`。`continue` 表示现有上限下仍有工作，`stage_disabled` 表示待查环节的限额为零。遇到 `stopped` 时停止该站访问。`queue_empty` 只表示已知路径已查完。
 - 用 `exploration.term_checks` 分清链接线索、正文命中和已保留的摘录。跨轮汇总在 `exploration_coverage`。点击摘录即可查看原句和位置，再返回当前词。
 - 每轮都要指定主机，输出写入新目录。首次检索的独立报告保存在 `research/mars/providers`。查漏时先看[续查与记录口径](references/formats.md#自动补查与续查)，另行检查失败、被截断和未收录的内容。
+
+### 让剩余队列自动往下查
+
+指定 `--publisher-rounds 3` 后，程序会在同一批官网上接着查，最多三轮。发现一轮没有新网址也可以继续，例如第一轮只拿到了下一层站点地图。默认只查一轮，范围为 1 至 8 轮。先用下面第一条命令离线试用。演示使用虚构内容，最多五轮，第三轮就会清空已知队列。
+
+~~~sh
+python scripts/search.py demo --publisher-rounds 5 --out research/round-demo
+python scripts/search.py plan "Perseverance rover" --publisher science.nasa.gov --publisher-rounds 3 --term Perseverance --map-files 2 --read-pages 2 --budget 12 --json
+python scripts/search.py explore "Perseverance rover" --publisher science.nasa.gov --publisher-rounds 3 --term Perseverance --map-files 2 --read-pages 2 --budget 12 --out research/rover --verbose
+~~~
+
+- 第三条命令会联网。服务检索只执行一次，上限 12 次请求。官网补查另计，三轮合计最多 22 次请求。文件数和页数是**每轮**限额。实际访问会遵守站点规则和请求间隔。遇到限流会停止访问该站，仍可继续其他已指定的站点。
+- 需要再查一轮时，会先把当前完整报告写到 `research/rover/rounds/01`、`02` 等独立目录。中断后选择最近一份通过 `verify` 的报告，给 `explore --from` 传入该目录，再次指定主机、各项限额和新输出目录。正常结束时直接看 `research/rover/report.html`。
+- 在“自动补查”选择单轮，查看当轮的网页和 PDF 摘录。选择“全部轮次汇总”核对首次找到原句的轮次。完全相同的 PDF 按文件校验值和页码去重，同页的多次 OCR 不会抬高页数。文件可能有未读页，OCR 也可能漏掉小数点。
 
 ## 从 PDF 追到具体页码和原句
 

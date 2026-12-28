@@ -6,7 +6,7 @@ Research public information in several languages, preserve every observation tha
 
 ## Start with a local example
 
-Extract [the 1.11.0 skill ZIP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.11.0/downloads/wide-web-search-v1.11.0/wide-web-search-1.11.0.zip) or enter `skills/wide-web-search` in this repository. Run these commands from that directory.
+Extract [the 1.12.0 skill ZIP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.12.0/downloads/wide-web-search-v1.12.0/wide-web-search-1.12.0.zip) or enter `skills/wide-web-search` in this repository. Run these commands from that directory.
 
 ~~~sh
 python scripts/search.py demo --out research/demo
@@ -25,7 +25,7 @@ python scripts/search.py inspect research/moon --match nasa --json
 python scripts/search.py search --resume research/moon --pages 4 --budget 60 --json
 ~~~
 
-For the [standalone archive](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.11.0/downloads/wide-web-search-v1.11.0/wide-web-search.pyz) replace `python scripts/search.py` with `python wide-web-search.pyz`. A wheel or `python -m pip install .` also installs the `wide-web-search` command.
+For the [standalone archive](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.12.0/downloads/wide-web-search-v1.12.0/wide-web-search.pyz) replace `python scripts/search.py` with `python wide-web-search.pyz`. A wheel or `python -m pip install .` also installs the `wide-web-search` command.
 
 | Mode | Default providers | Request budget | Core pages | Soft deadline |
 | --- | ---: | ---: | ---: | ---: |
@@ -58,6 +58,20 @@ Both `plan` commands stay offline. Both `explore` commands use the network. In t
 - Check `exploration.by_host[].next_step` before continuing. Honor stops and use a new folder for each pass. An empty queue says nothing about unpublished or unindexed material.
 - Compare `exploration.term_checks` with `exploration_coverage`. A lead, a text match and a retained excerpt are separate observations. Select an excerpt to inspect its original wording and location.
 - Repeat the hostname every time. The independent provider run stays in `research/mars/providers`. Review [publisher limits and continuation](references/integration.md#publisher-passes-from-the-cli) before extending either budget.
+
+### Follow the remaining queues automatically
+
+Use `--publisher-rounds 3` to advance the same named publishers for up to three rounds. A round can discover another sitemap without finding an article yet. The default is one round. Choose 1–8. The first command below uses fictional data offline and finishes in three rounds out of five. The second previews costs offline. The third uses the network.
+
+~~~sh
+python scripts/search.py demo --publisher-rounds 5 --out research/round-demo
+python scripts/search.py plan "Perseverance rover" --publisher science.nasa.gov --publisher-rounds 3 --term Perseverance --map-files 2 --read-pages 2 --budget 12 --json
+python scripts/search.py explore "Perseverance rover" --publisher science.nasa.gov --publisher-rounds 3 --term Perseverance --map-files 2 --read-pages 2 --budget 12 --out research/rover --verbose
+~~~
+
+- In this example the provider phase runs once with up to 12 requests. The three publisher rounds allow up to 22 more requests in total. File and page limits apply **per round**. Policy, pacing and host stops persist across these rounds.
+- Before another round begins, the CLI writes a full intermediate report to `research/rover/rounds/01`, `02` and so on. Allow space for these copies. After interruption, use `verify` on the last complete one and pass its directory to `explore --from`. Repeat the hosts and limits and choose a new output directory. When the command finishes normally, open `research/rover/report.html`.
+- Open a publisher pass to see links to both article and PDF excerpts. **All passes** shows where each term first gained a quotation. Identical PDF bytes and physical page numbers count once even when several OCR readings are available.
 
 ## Trace a PDF claim to the page and the passage
 

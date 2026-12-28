@@ -271,8 +271,8 @@ def sitemap_demo():
     ], terms=["海风观测站", "风速"])
 
 
-def exploration_demo():
-    """Two passes over a fictional publisher using only in-memory files."""
+def exploration_demo(rounds=None):
+    """Manual or automatic passes on a fictional site using only in-memory files."""
     from collections import Counter
 
     from .explore import PublisherPlan, explore
@@ -326,6 +326,8 @@ def exploration_demo():
             return files[url].encode()
 
     terms = ["海风观测站", "更正", "风速", "HF-27", "HF-99", "2025-07-03"]
+    if rounds is not None:
+        return explore(demo(), PublisherPlan([host], terms, 1, 2, rounds=rounds), session=LocalFiles)
     first = explore(demo(), PublisherPlan([host], terms, 1, 2), session=LocalFiles)
     return explore(first, PublisherPlan([host], terms, 1, 3), session=LocalFiles)
 

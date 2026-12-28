@@ -174,13 +174,18 @@ def parser():
                 "--term", dest="publisher_terms", action="append",
                 help="Override publisher matching terms only. Repeat for each name or detail",
             )
-            cmd.add_argument("--map-files", type=int, help="Total sitemap file limit, 0–12 (default 4)")
-            cmd.add_argument("--pdf-files", type=int, help="Opt in to 1–4 PDF downloads with Poppler (default 0)")
+            cmd.add_argument(
+                "--publisher-rounds", type=int,
+                help="Advance remaining publisher queues automatically, 1–8 rounds (default 1). "
+                     "File and page limits apply per round. Use plan to see the total upper bound",
+            )
+            cmd.add_argument("--map-files", type=int, help="Sitemap files per round, 0–12 (default 4)")
+            cmd.add_argument("--pdf-files", type=int, help="Opt in to 1–4 PDFs per round with Poppler (default 0)")
             recognition = cmd.add_mutually_exclusive_group()
             recognition.add_argument("--pdf-ocr", metavar="LANG", help="Use local Tesseract on pages with no text, up to 8 pages per PDF")
             recognition.add_argument("--pdf-ocr-all", metavar="LANG", help="Also recognize images on pages that have some text, up to 8 pages per PDF")
             cmd.add_argument("--pdf-pages", type=int, help="Physical pages per PDF, 1–40 (default 12)")
-            cmd.add_argument("--read-pages", type=int, help="Total article read limit, 0–20 (default 6)")
+            cmd.add_argument("--read-pages", type=int, help="Articles per round, 0–20 (default 6)")
             cmd.add_argument(
                 "--publisher-timeout", type=float,
                 help="Publisher socket timeout in seconds, 1–30 (default 10)",
@@ -328,6 +333,8 @@ def parser():
             fixture = cmd.add_mutually_exclusive_group()
             fixture.add_argument("--pdfs", action="store_true",
                                  help="Review PDF page gaps, recovered mentions and a correction offline")
+            fixture.add_argument("--publisher-rounds", type=int, metavar="N",
+                                 help="Run up to N automatic publisher rounds on a fictional site, 1–8")
             fixture.add_argument("--explore", action="store_true",
                                  help="Try two publisher passes and follow exact excerpts offline")
             fixture.add_argument("--sitemaps", action="store_true",
@@ -464,6 +471,7 @@ def publisher_plan(args, audit=None):
     supplied = {
         key: value for key, value in (
             ("terms", args.publisher_terms), ("read_pages", args.read_pages),
+            ("rounds", args.publisher_rounds),
             ("map_files", args.map_files), ("timeout", args.publisher_timeout),
             ("pdf_files", args.pdf_files), ("pdf_pages", args.pdf_pages),
             ("pdf_ocr", args.pdf_ocr if args.pdf_ocr_all is None else args.pdf_ocr_all),
@@ -514,7 +522,22 @@ def explore_command(args, folder):
     def status(stage):
         print("Checking publishers · " + stage, file=sys.stderr, flush=True)
 
-    return explore(base, plan, progress=status if args.verbose else None)
+    def checkpoint(number, current):
+        # Each completed pass remains independently usable if a later one
+        # is interrupted. Never rewrite the input or a previous checkpoint.
+        saved = folder / "rounds" / f"{number:02d}"
+        fresh(saved)
+        export(current, saved)
+        if args.verbose:
+            print(f"Saved publisher round {number} · {saved}", file=sys.stderr, flush=True)
+
+    return explore(base, plan, progress=status if args.verbose else None, checkpoint=checkpoint)
+
+
+def print_rounds(plan):
+    if plan.get("rounds", 1) > 1:
+        print(f"Up to {plan['rounds']} publisher rounds · file and page limits apply per round"
+              f" · up to {plan['max_intermediate_reports']} intermediate reports")
 
 
 def progress(row):
@@ -610,6 +633,7 @@ def execute(args):
         else:
             print(plan["note"])
             print(f"Provider requests · 0 · publisher request bound · {plan['publisher_plan']['request_bound']}")
+            print_rounds(plan["publisher_plan"])
             for host in plan["by_host"]:
                 state = "stopped" if host["stopped"] else "queued"
                 print(f"{host['host']} · {state} · {host['feeds_left']} feeds · "
@@ -638,6 +662,7 @@ def execute(args):
             )
             if publishers:
                 bounds = publishers.preview()
+                print_rounds(bounds)
                 print(f"Additional publisher requests · at most {bounds['request_bound']} · "
                       + ", ".join(publishers.hosts))
             print("\n".join(plan["web_queries"]))
@@ -984,6 +1009,8 @@ def execute(args):
         elif command == "demo":
             if args.pdfs:
                 doc = pdf_demo()
+            elif args.publisher_rounds is not None:
+                doc = exploration_demo(args.publisher_rounds)
             elif args.explore:
                 doc = exploration_demo()
             elif args.sitemaps:
@@ -1020,6 +1047,11 @@ def execute(args):
                 )
         if "exploration" in info:
             visit = info["exploration"]
+            if seq := visit.get("sequence"):
+                print(f"Publisher rounds {seq['round']}/{seq['limit']} · {seq['reason']} · "
+                      f"{seq['total_requests']}/{seq['request_bound']} requests · "
+                      f"{seq['new_urls']} new URLs · {seq['new_observations']} new observations · "
+                      f"{seq['pdf_reused']} PDF slices from memory")
             origin = ", ".join(visit.get("batches", []))
             label = f"Publisher pass ({origin})" if origin else "Publisher pass"
             print(f"{label} · {visit['new_urls']} new URLs · "
@@ -1032,6 +1064,8 @@ def execute(args):
             for check in visit.get("term_checks", []):
                 print(f"  {check['term']} · {check['leads']} leads · {check['unopened']} unopened · "
                       f"{check['in_text']} page matches · {check['with_excerpt']} with excerpts")
+                if pdf := check.get("pdf"):
+                    print(f"    PDF · {pdf['matched_pages']} pages matched · {pdf['quoted_pages']} with excerpts")
         for publisher in info.get("publisher_checks", []):
             print(f"  {publisher['url']} · {publisher.get('reason', publisher['status'])} · "
                   f"{len(publisher['pending'])} pending feeds")
@@ -1093,7 +1127,12 @@ def main(argv=None) -> int:
     try:
         return execute(parser().parse_args(argv))
     except KeyboardInterrupt:
-        print("Interrupted. Completed search pages can be reused with --resume.", file=sys.stderr)
+        if "explore" in argv[:1]:
+            print("Interrupted. For publisher work use explore --from with the last verified "
+                  "rounds/NN report and repeat the host names and limits. "
+                  "Use search --resume only for the providers directory.", file=sys.stderr)
+        else:
+            print("Interrupted. Completed search pages can be reused with --resume.", file=sys.stderr)
         return 130
     except (
         ValueError,

@@ -102,7 +102,11 @@ python scripts/search.py diff research/demo research/combined --json
 
 ## 自动补查与续查
 
-`explore 主题 --publisher 主机 --out RUN` 完成检索后，尝试读取所选主机的访问规则、首页、订阅、站点地图和文章。只用给定的精确主机，最多 4 个。`--site` 只影响检索偏好。检索阶段的 `--budget` 和 `--deadline` 与补查阶段分开。每站至多一次规则检查、一次首页和两个订阅。另有全局 `--map-files` 默认 4 份、上限 12 份，及 `--read-pages` 默认 6 页、上限 20 页。两项均可设为零。`--pdf-files` 另计 0 至 4 份，默认 0。`--pdf-pages` 默认每份 12 页，范围 1 至 40。`--publisher-timeout` 默认 10 秒，可取 1 至 30 秒。超时按单次套接字操作计算，整轮还包括站点间隔、解析和写入时间。
+`explore 主题 --publisher 主机 --out RUN` 完成检索后，尝试读取所选主机的访问规则、首页、订阅、站点地图和文章。只用给定的精确主机，最多 4 个。`--site` 只影响检索偏好。检索阶段的 `--budget` 和 `--deadline` 与补查阶段分开。默认只执行一轮。每站至多一次规则检查，每轮每站至多一次首页和两个订阅。另有全局 `--map-files` 默认 4 份、上限 12 份，及 `--read-pages` 默认 6 页、上限 20 页。两项均可设为零。`--pdf-files` 另计 0 至 4 份，默认 0。`--pdf-pages` 默认每份 12 页，范围 1 至 40。`--publisher-timeout` 默认 10 秒，可取 1 至 30 秒。超时按单次套接字操作计算，整轮还包括站点间隔、解析和写入时间。
+
+`--publisher-rounds` 可以设为 1 至 8 轮。上述各项文件和页数上限按轮计算。`plan` 的 `publisher_plan.request_bound` 给出全部轮次的保守请求上限，按主机数加上轮数乘以每轮额度计算。每轮额度为主机数的三倍，加上站点地图、文章和 PDF 的上限。预览只列出首轮已知的候选。后续轮次复用访问规则、等待间隔和停止记录。
+
+继续下一轮前，命令行版会把完整中间报告保存到 `RUN/rounds/01`、`RUN/rounds/02` 等目录。一次命令最多生成七份额外报告。进程内最多复用四份 PDF，每份最大 12 MiB。`pdf_reads[].reused` 表明是否沿用同一网址已下载的文件，`downloaded_at` 记录该份文件的下载时间。原始 PDF 不会写入中间报告。再次启动需要重新下载。
 
 首次检索的服务端结果单独保存在 `RUN/providers`，可用 `search --resume RUN/providers` 继续。外层报告保留自动补查记录。`plan --from RUN --publisher 主机 --json` 在本地核对核心文件并预览现有候选。`article_preview` 受本轮页数和剩余记录空间限制，`pages_outside_preview` 包含暂缓路径。`explore --from RUN --publisher 主机 --out NEXT` 接着查发布者，不重复检索服务。请保持检索词及次序不变。更换用词可能重读材料。原有订阅检查若未保存首页文章链接，程序会单独读取一次首页。没有自动补查记录的旧报告可能缺少用于比较的词表。
 
@@ -112,6 +116,9 @@ python scripts/search.py diff research/demo research/combined --json
 | --- | --- |
 | `audit.json` 的 `explorations` | 按执行或输入顺序记录每一轮。`plan.request_bound` 为本轮发布者请求上限。`by_host` 记录访问规则检查、内容请求及各环节计数。合并时 `batches` 标明原范围，页数和新增数保留当时的口径 |
 | `exploration` / `exploration_count` | 命令行 JSON 中的最后一轮记录和总轮数。手动补充之后，请用 `plan --from` 再看当前队列 |
+| `exploration.sequence` | 仅在连续补查时出现。`round` 和 `limit` 是本次序号和上限。`round_requests`、`total_requests` 和 `request_bound` 分别为当轮请求数、累计请求数与本次上限。`new_urls`、`new_observations`、`pdf_reused` 为本次累计值。`reason` 可能是 `continue`、`round_limit`、`no_progress` 或下列站点状态。仍需逐站核对 |
+| `term_checks[].pdf` | 当轮涉及 PDF 时，分别列出 `matched_pages` 命中页数、`quoted_pages` 已摘录页数、`excerpts` 每页一条原文引用。文件校验值和物理页码相同的重复读数只计一次。只统计此轮官网补查中的 PDF |
+| `exploration_coverage.quoted_pdf_pages` | 跨轮有摘录的 PDF 页数。`with_any_excerpt` 和 `without_any_excerpt` 合并网页与 PDF 统计关键词覆盖。旧字段 `with_excerpts` 和 `without_excerpts` 只统计网页。以前版本不含这项 PDF 分轮统计 |
 | `by_host[].next_step` | `continue` 表示按当前限额仍有工作。`stage_disabled` 表示待查环节上限为零。`storage_limit` 表示空间不足。`stopped` 表示已停止该站访问。`queue_empty` 表示已知队列已空，另查 `map_locations_checked` 确认是否检查过地图声明 |
 | `term_checks` | `leads` 是当前候选中有线索的页数。`targeted` 为其中已尝试读取的页数，`unopened` 为其余页数。`in_text`、`with_excerpt`、`outside_excerpts` 只统计本轮读取的文章。打开后才发现的词可能没有先前线索 |
 | `excerpts` | `result_id` 指向网址，`hit_id` 指向这份报告中确切的摘录行。`combine` 会重排记录号并更新引用。重建时核对行号、网址编号、词和输入范围 |

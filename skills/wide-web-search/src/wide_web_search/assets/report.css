@@ -177,6 +177,9 @@ article:is([data-headline-ref],[data-sitemap-ref]) .evidence{margin-top:8px}
 #visitPicker:not([hidden]){display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;margin-top:10px}
 #visitPicker select{flex:0 1 16rem;width:100%;max-width:100%;font-variant-numeric:tabular-nums}
 #publisherVisits .note{margin:7px 0}
+#visitSequence:not(:empty){padding:10px 12px;border-radius:8px;background:var(--paper);margin:8px 0 12px;overflow-wrap:anywhere}
+#visitSequence strong{color:var(--sea);font-size:15px}
+.visitActions button{max-width:100%;white-space:normal;overflow-wrap:anywhere}
 .visitGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(245px,100%),1fr));gap:8px}
 .visitGrid>div{overflow-wrap:anywhere;border:1px solid var(--rule);border-radius:7px;padding:9px 11px}
 #visitHosts>div{border-left:3px solid var(--sea);background:var(--paper)}

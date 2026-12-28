@@ -22,7 +22,7 @@ def _publisher_history(audit, labels, offset):
         visit["imported"] = True
         visit["batches"] = [labels[old] for old in original.get("batches", labels)]
         for row in visit["term_checks"]:
-            for reference in row["excerpts"]:
+            for reference in row["excerpts"] + row.get("pdf", {}).get("excerpts", []):
                 reference["hit_id"] += offset
         yield visit
 
