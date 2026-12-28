@@ -12,10 +12,12 @@ from .timeline import compact
 def page(
     doc: Research, limit=10, offset=0, match="", detail="", *,
     batch="", change="", window="", publication="", window_only=False, window_change="",
+    feed="", feed_change="",
 ) -> dict:
     accepts = selection(doc, batch=batch, change=change, window=window,
-                        publication=publication, window_only=window_only, window_change=window_change)
-    filtered = bool(batch or change or window or publication or window_only or window_change)
+                        publication=publication, window_only=window_only, window_change=window_change,
+                        feed=feed, feed_change=feed_change)
+    filtered = bool(batch or change or window or publication or window_only or window_change or feed or feed_change)
     needle = term_key(match)
     selected = term_key(detail)
     if selected and not any(term_key(d["text"]) == selected for d in doc.audit["details"]):
@@ -67,8 +69,9 @@ def page(
     for row in rows[offset : offset + limit]:
         item = {key: row[key] for key in fields}
         item["observations"] = len(row["hits"])
-        if row.get("metadata_only"):
-            item["metadata_only"] = True
+        for key in ("metadata_only", "feed"):
+            if row.get(key):
+                item[key] = row[key]
         if "batches" in row:
             for key in ("collection_id", "batches", "updated_in", "variants"):
                 item[key] = row[key]
@@ -117,6 +120,11 @@ def summary(doc: Research, limit=10) -> dict:
         "gaps": a["gaps"],
         "pending_web_queries": a["pending_web_queries"],
         "weak_web_queries": a["weak_web_queries"],
+        **({"publisher_checks": a["publisher_checks"]} if a.get("publisher_checks") else {}),
+        **({"feed_coverage": a["feed_coverage"]} if a.get("feed_coverage") else {}),
+        **({"feeds": [
+            {k: v for k, v in log.items() if k != "items"} for log in a["feeds"]
+        ]} if a.get("feeds") else {}),
         "reads": a.get("reads", []),
         "read_scope": a.get("read_scope", {}),
         "boundary": a["boundary"],

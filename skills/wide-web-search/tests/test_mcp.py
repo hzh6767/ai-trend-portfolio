@@ -33,7 +33,8 @@ class MCP(unittest.TestCase):
         )
         self.assertEqual(self.session.request(message("ping"))["result"], {})
         info = self.session.request(message("tools/list"))["result"]["tools"]
-        self.assertEqual(len(info), 8)
+        self.assertEqual(len(info), 10)
+        self.assertEqual([t["name"] for t in info if t["annotations"]["openWorldHint"]], ["web_search"])
         combine = next(item for item in info if item["name"] == "search_combine")
         self.assertFalse(combine["annotations"]["openWorldHint"])
         self.assertIn("search_leads", {item["name"] for item in info})
@@ -83,6 +84,58 @@ class MCP(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             self.session.invoke("search_evidence", {"run_id": rid, "result_id": "unknown"})
+
+    def test_supplement_supplied_snapshots_and_review_entries_without_network(self):
+        seed = self.session.invoke("web_search", {"topic": "Moon", "sources": ["wiby"]})
+        rss = """<rss version="2.0"><channel><title>Science</title>
+        <item><link>https://example.org/m</link><title>Moon first report</title></item>
+        <item><link>https://example.org/m</link><title>Moon revision</title></item>
+        <item><link>https://example.org/e</link><title>Earth</title></item>
+        </channel></rss>"""
+        call = self.session.invoke
+        with patch.object(self.session, "runner", side_effect=AssertionError("provider")), \
+                patch("wide_web_search.reader.fetch", side_effect=AssertionError("fetch")):
+            fresh = call("search_feeds", {"run_id": seed["run_id"], "snapshots": [rss]})
+            self.assertNotEqual(seed["run_id"], fresh["run_id"])
+            self.assertEqual(fresh["feed_coverage"]["examined"], 3)
+            self.assertEqual(fresh["feed_coverage"]["additional_urls"], 1)
+            self.assertEqual(call("search_feed_items", {"run_id": seed["run_id"]})["total"], 0)
+            run = {"run_id": fresh["run_id"]}
+            first = call("search_feed_items", {**run, "limit": 2})
+            self.assertEqual(first["next_offset"], 2)
+            skipped = call("search_feed_items", {**run, "offset": first["next_offset"]})
+            self.assertEqual(skipped["items"][0]["status"], "no_match")
+            self.assertIsNone(skipped["next_offset"])
+            scoped = {**run, "feed": "F1#2", "feed_change": "new_url"}
+            page = call("search_page", scoped)["results"][0]
+            self.assertEqual(page["matching_hit"]["title"], "Moon revision")
+            self.assertEqual(page["matching_observations"], 1)
+            record = call("search_evidence", {**scoped, "result_id": page["id"]})
+            self.assertEqual(record["total"], 1)
+            self.assertEqual(record["observations"][0]["feed"]["entry"], 2)
+            self.assertEqual(call("search_mentions", {**scoped, "term": "first"})["total"], 0)
+            self.assertEqual(call("search_mentions", {**scoped, "term": "revision"})["total"], 1)
+            self.assertEqual(call("search_feed_items", {**run, "status": "no_match"})["total"], 1)
+
+    def test_feed_tool_has_no_url_or_file_inputs_and_bounds_use_utf8_bytes(self):
+        seed = self.session.invoke("web_search", {"topic": "Moon", "sources": ["wiby"]})
+        rid = seed["run_id"]
+        with patch("wide_web_search.reader.fetch", side_effect=AssertionError("request")):
+            for bad in (
+                {"snapshots": []}, {"snapshots": ["x"] * 5}, {"snapshots": ["月" * 21846]},
+                {"snapshots": ["a" * 32768, "b" * 32769]}, {"urls": ["https://example.org/rss"]},
+                {"snapshots": ["x"], "file": "feed.xml"}, {"snapshots": ["x"], "keep_all": 1},
+            ):
+                with self.assertRaises(ValueError):
+                    self.session.invoke("search_feeds", {"run_id": rid, **bad})
+            self.assertEqual(list(self.session.runs), [rid])
+            text = ["https://example.org/rss", "feed.xml", "x", "y"]
+            for _ in range(2):
+                new = self.session.invoke("search_feeds", {"run_id": rid, "snapshots": text})
+                rid = new["run_id"]
+            self.assertEqual(new["feed_coverage"]["errors"], 8)
+            with self.assertRaisesRegex(ValueError, "eight"):
+                self.session.invoke("search_feeds", {"run_id": rid, "snapshots": ["another"]})
 
     def test_combine_in_memory_and_page_through_provenance(self):
         ids = [

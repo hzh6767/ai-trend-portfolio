@@ -66,7 +66,8 @@ def publisher_restricts_excerpts(value: str) -> bool:
 
 
 def fetch(
-    spec: RequestSpec, timeout: float, *, types: tuple[str, ...] = (), size=MAX_BYTES
+    spec: RequestSpec, timeout: float, *, types: tuple[str, ...] = (), size=MAX_BYTES,
+    discovery=False,
 ) -> bytes:
     if not spec.url.startswith("https://"):
         raise FetchError("insecure_endpoint", stop=True)
@@ -86,9 +87,11 @@ def fetch(
                 raise FetchError("challenge_or_pending", stop=True)
             if response.status != 200:
                 raise FetchError(f"http_{response.status}")
-            if types and "text/html" in types:
+            if "text/html" in types or "application/rss+xml" in types:
                 options = ",".join(response.headers.get_all("X-Robots-Tag", []))
-                if publisher_restricts_excerpts(options):
+                if publisher_restricts_excerpts(options) or (
+                    discovery and re.search(r"\bnofollow\b", options, re.I)
+                ):
                     raise FetchError("publisher_restriction")
             if types and response.headers.get_content_type().lower() not in types:
                 raise FetchError("unsupported_content_type")

@@ -163,3 +163,38 @@ def calendar_demo():
     doc = analyze(search(cfg, fetcher=fixture))
     doc.audit["demo"] = True
     return doc
+
+
+def feed_demo():
+    """Two offline publisher snapshots, including a correction at an existing URL."""
+    from .feeds import from_snapshots
+
+    url = "https://example.org/wind"
+    items = [
+        {"url": url, "title": "海风观测站首报", "content_text": "仪器 HF-27 的读数为 6.5 m/s。",
+         "date_published": "2025-07-03T13:00:00+08:00"},
+        {"url": url, "title": "海风观测站更正", "content_text": "同一仪器的读数更正为 7.2 m/s。",
+         "date_published": "2025-07-04T10:00:00+08:00"},
+        {"url": "https://example.org/clouds", "title": "云量观测",
+         "content_html": '<p>本周多云。</p><aside><a href="/wind">海风观测站首报</a></aside>'},
+        {"title": "未附网址的风速记录", "content_text": "该条目应回到原始订阅源核查。"},
+        {"url": "https://example.org/maintenance", "title": "维护通知"},
+        {"url": "https://example.org/empty"},
+        {"url": "https://example.org/pier", "title": "海风观测站采样点变更",
+         "date_modified": "2025-07-05T05:00:00Z"},
+        {"url": "https://example.org/birds", "title": "候鸟迁徙"},
+        {"url": "https://example.org/tide", "title": "潮汐时间表"},
+        {"url": "https://example.org/data", "title": "海风观测站数据下载"},
+    ]
+    bulletin = json.dumps({
+        "version": "https://jsonfeed.org/version/1.1", "title": "海岸通讯（演示）",
+        "items": [dict(row, id=f"notice-{i}") for i, row in enumerate(items, 1)],
+    }, ensure_ascii=False).encode()
+    archive = (
+        '<rss version="2.0"><channel><title>校准档案（演示）</title>'
+        '<link>https://example.net/</link><description>演示数据</description>'
+        '<item><title>HF-27 附表</title><link>https://example.net/table</link>'
+        '<description>' + '校准记录。' * 80 + '海风观测站仪器的最后一次校准在七月。</description>'
+        '<pubDate>Sun, 06 Jul 2025 08:00:00 GMT</pubDate></item></channel></rss>'
+    ).encode()
+    return from_snapshots(demo(), [bulletin, archive])

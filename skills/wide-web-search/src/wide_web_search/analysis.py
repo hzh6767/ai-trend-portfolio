@@ -13,6 +13,7 @@ from .batches import reindex, research_context
 from .catalog import SOURCES, settings
 from .details import content, phrase, trace
 from .engine import Run
+from .feed_index import coverage as feed_coverage
 from .leads import summarize as summarize_leads
 from .model import VERSION, Settings, short_id, term_key, unique
 from .urls import canonical, hostname
@@ -100,9 +101,8 @@ def on_site(link: str, site: str) -> bool:
     return host == site or host.endswith("." + site)
 
 
-def rank(cfg: Settings, terms: list[str], hits: list[dict], *, sites=None, originals=None) -> list[dict]:
-    """Reciprocal rank fusion. Each source contributes at most once per URL."""
-    sites = cfg.sites if sites is None else sites
+def _group(cfg: Settings, hits: list[dict], originals):
+    """Assign stable URL keys and observation IDs before indexing provenance."""
     groups = defaultdict(list)
     for number, hit in enumerate(hits, 1):
         value = canonical(hit["url"])
@@ -119,6 +119,11 @@ def rank(cfg: Settings, terms: list[str], hits: list[dict], *, sites=None, origi
         if originals and hit.get("batch") in originals:
             hit["original_time_match"] = period(published, kind, originals[hit["batch"]])
         groups[value].append(hit)
+    return groups
+
+
+def _rank(terms: list[str], groups, sites) -> list[dict]:
+    """Reciprocal rank fusion. Each source contributes at most once per URL."""
     results = []
     for link, records in groups.items():
         best_ranks = {}
@@ -177,6 +182,7 @@ def rank(cfg: Settings, terms: list[str], hits: list[dict], *, sites=None, origi
                 "publisher": best.get("publisher", ""),
                 "via": best.get("via", ""),
                 "kind": best["kind"],
+                **({"feed": best["feed"]} if best.get("feed") else {}),
                 **({"metadata_only": True} if best.get("metadata_only") else {}),
                 "website_for": unique(h["via"] for h in candidates),
                 "time_match": times,
@@ -289,7 +295,10 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
     names, checklist, overflow, sites = research_context(originals.values()) if batches else (
         (), None, 0, cfg.sites,
     )
-    results = rank(cfg, [q["text"] for q in terms], hits, sites=sites, originals=originals)
+    groups = _group(cfg, hits, originals)
+    feed_logs = metadata.get("feeds", [])
+    feeds = feed_coverage(feed_logs, hits)
+    results = _rank([q["text"] for q in terms], groups, sites)
     details, detail_overflow = trace(
         cfg, terms, rows, hits, results, checklist=checklist, names=names,
     )
@@ -392,6 +401,32 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
             "detail_limit",
             f"{detail_overflow} further phrases exceeded automatic extraction limits. Add explicit details.",
         )
+    publishers = metadata.get("publisher_checks", [])
+    if any(r["status"] != "found" for r in publishers):
+        gap("publisher_missing", "Some publisher homepages yielded no usable feed links.")
+    if any(r["pending"] or r["omitted"] or r["excluded"] for r in publishers):
+        gap("publisher_pending", "Some advertised links were ineligible or not selected. See publisher_checks.")
+    if any(r["status"] != "checked" for r in feed_logs):
+        gap("feed_unavailable", "Some feeds were unreadable or empty. Check each feed's status.")
+    if any(r.get("remaining") or r.get("has_more") or r.get("omitted_terms") or
+           r.get("limited_snippets") or r.get("omitted_related") or
+           r.get("counts", {}).get("over_limit") for r in feed_logs):
+        gap("feed_limit", "Some feeds have more pages or exceeded entry, term or snippet limits.")
+    if any(r.get("counts", {}).get("no_url") or r.get("counts", {}).get("no_text") or
+           r.get("invalid_dates") for r in feed_logs):
+        gap("feed_fields", "Some entries lack a usable address, readable text or a valid date.")
+    if feeds and feeds["unretained_matches"]:
+        gap("unretained_feed_matches", "Some entries matched but could not be saved. Check feed-items --status unretained.")
+    if feeds and feeds["partial_entries"]:
+        gap("feed_previews", "Some entries have partial text. Rescan the feed when checking new terms.")
+    if feeds and feeds["unread_entries"]:
+        gap("feed_content", "External or unsupported Atom content was not read. Review the publisher directly.")
+    if any(r.get("related_entries") for r in feed_logs):
+        gap("feed_related", "Some terms appear in related links. Review these separately from article text.")
+    if any(r.get("withheld_entries") for r in feed_logs):
+        gap("feed_withheld", "Some feed fields contained redirect code. Check the original publisher.")
+    if any(r.get("counts", {}).get("no_match") for r in feed_logs):
+        gap("feed_skipped", "Review feed entries without a term match or rerun with --all-entries.")
     if metadata.get("reads") and any(item["status"] != "read" for item in metadata["reads"]):
         gap(
             "read_incomplete",
@@ -532,6 +567,10 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
         "unresolved_jobs": [x["key"] for x in partial],
         "boundary": "Counts describe this run. Total web recall is unknown. Search results, extracts and repeated URLs are leads, not proof.",
     }
+    if feeds:
+        audit["feed_coverage"] = feeds
+    else:
+        audit.pop("feed_coverage", None)
     if not date_search:
         audit.pop("date_search", None)
     return Research(audit, hits, results)

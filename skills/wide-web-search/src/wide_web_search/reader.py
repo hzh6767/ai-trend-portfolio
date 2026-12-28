@@ -25,6 +25,7 @@ from .catalog import settings
 from .details import phrase
 from .exchange import MAX_LINES, load, supplementary_count
 from .model import RequestSpec, clean, short_id, term_key, unique, utc
+from .publisher_text import decode
 from .transport import AGENT, FetchError, fetch, publisher_restricts_excerpts
 from .urls import domain, safe_url
 
@@ -368,6 +369,57 @@ def wildcard(pattern, path):
     return path[pos:].endswith(parts[-1]) if exact else parts[-1] in path[pos:]
 
 
+class PublisherSession:
+    """Share publisher rules and pacing across requests on explicitly chosen hosts."""
+
+    def __init__(self, audit, hosts, timeout):
+        self.hosts = frozenset(hosts)
+        self.timeout = timeout
+        self.access = {}
+        self.available = {}
+        self.stopped = {
+            urlsplit(r["url"]).hostname
+            for group in ("reads", "feeds", "publisher_checks")
+            for r in audit.get(group, [])
+            if r.get("host_stopped") and urlsplit(r["url"]).hostname in self.hosts
+        }
+
+    def get(self, url, types, size, *, discovery=False):
+        if not url or allowed_path(url, self.hosts) != url:
+            raise ValueError("A trusted public HTTPS path is required")
+        host = urlsplit(url).hostname
+        if host in self.stopped:
+            raise FetchError("host_stopped", stop=True)
+        try:
+            if host not in self.access:
+                try:
+                    self.access[host] = rules_for(host, self.timeout)
+                    self.available[host] = time.monotonic() + self.access[host][1]
+                except FetchError as exc:
+                    raise FetchError(
+                        "host_stopped/" + exc.reason, stop=True, delay=exc.delay
+                    ) from exc
+            rules, delay, extras = self.access[host]
+            if not rules.can_fetch(AGENT, url) or any(
+                wildcard(rule, urlsplit(url).path) for rule in extras
+            ):
+                raise FetchError("robots_denied")
+            if delay > 10:
+                raise FetchError("publisher_crawl_delay", stop=True)
+            time.sleep(max(0, self.available[host] - time.monotonic()))
+            public_dns(host)
+            try:
+                return fetch(
+                    RequestSpec(url), self.timeout, types=types, size=size, discovery=discovery,
+                )
+            finally:
+                self.available[host] = time.monotonic() + delay
+        except FetchError as exc:
+            if exc.stop or exc.delay:
+                self.stopped.add(host)
+            raise
+
+
 def read_pages(folder: Path, hosts: list[str], *, limit=5, terms=(), timeout=10):
     """Fetch only eligible indexed URLs on the user's exact list of trusted publishers."""
     if not 1 <= len(hosts) <= 8 or not 1 <= limit <= 20 or not 1 <= timeout <= 30:
@@ -390,11 +442,8 @@ def read_pages(folder: Path, hosts: list[str], *, limit=5, terms=(), timeout=10)
         if r.get("status") in ("read", "no_matching_text", "error")
         and {term_key(t) for t in r.get("terms", [])} == fingerprint
     }
-    stopped = {
-        urlsplit(r["url"]).hostname
-        for r in prior
-        if r.get("host_stopped") and urlsplit(r["url"]).hostname in chosen
-    }
+    client = PublisherSession(doc.audit, chosen, timeout)
+    stopped = client.stopped
     queue = {}
     deferred = set()
     for row in doc.results:
@@ -415,8 +464,6 @@ def read_pages(folder: Path, hosts: list[str], *, limit=5, terms=(), timeout=10)
         raise ValueError("too many supplementary records")
     hits = list(doc.hits)
     reads = list(prior)
-    access = {}
-    available = {}
     attempted = set()
     for url, row in queue.items():
         if len(attempted) >= limit:
@@ -429,36 +476,14 @@ def read_pages(folder: Path, hosts: list[str], *, limit=5, terms=(), timeout=10)
         record = {"url": url, "status": "error", "excerpts": 0, "terms": keywords, "started": utc()}
         reads.append(record)
         try:
-            if host not in access:
-                try:
-                    access[host] = rules_for(host, timeout)
-                    available[host] = time.monotonic() + access[host][1]
-                except FetchError as exc:
-                    raise FetchError(
-                        "host_stopped/" + exc.reason, stop=True, delay=exc.delay
-                    ) from exc
-            rules, delay, extras = access[host]
-            if not rules.can_fetch(AGENT, url) or any(
-                wildcard(rule, urlsplit(url).path) for rule in extras
-            ):
-                raise FetchError("robots_denied")
-            if delay > 10:
-                raise FetchError("publisher_crawl_delay", stop=True)
-            time.sleep(max(0, available[host] - time.monotonic()))
-            public_dns(host)
-            try:
-                data = fetch(
-                    RequestSpec(url),
-                    timeout,
-                    types=("text/html", "application/xhtml+xml"),
-                    size=2 * 1024 * 1024,
-                )
-            finally:
-                available[host] = time.monotonic() + delay
+            data = client.get(
+                url, ("text/html", "application/xhtml+xml"), size=2 * 1024 * 1024,
+            )
             article = Article()
-            text = data.decode("utf-8-sig", errors="replace")
-            if text.count("\ufffd") > max(5, len(text) // 1000):
-                raise FetchError("unsupported_encoding")
+            try:
+                text, record["encoding"] = decode(data, html=True, allow_replacements=True)
+            except UnicodeError as exc:
+                raise FetchError("unsupported_encoding") from exc
             article.feed(text)
             article.close()
             snippets = article.passages(keywords)
@@ -503,8 +528,7 @@ def read_pages(folder: Path, hosts: list[str], *, limit=5, terms=(), timeout=10)
                 record["excerpts"] += 1
         except FetchError as exc:
             record["reason"] = exc.reason
-            if exc.stop or exc.delay or exc.reason.startswith("host_stopped/"):
-                stopped.add(host)
+            if host in stopped:
                 record["host_stopped"] = True
                 if exc.delay:
                     record["retry_after_seconds"] = exc.delay

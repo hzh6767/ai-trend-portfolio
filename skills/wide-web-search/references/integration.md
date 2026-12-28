@@ -38,6 +38,8 @@ Some clients launch a server with a minimal environment. When required, explicit
 | `search_plan` | `topic` plus optional search settings | Offline task count and proposed web queries |
 | `web_search` | `topic` plus optional settings and `limit` | Run ID, top results, coverage and pending queries |
 | `search_combine` | Two or three distinct `run_ids` and optional `limit` | A new run ID, per-input contributions and combined results |
+| `search_feeds` | `run_id`, `snapshots` containing feed text, optional `terms`, `keep_all`, `limit` | A new offline run with publisher records and feed coverage |
+| `search_feed_items` | `run_id`, optional `feed`, `status`, `limit`, `offset` | A page of audited entries, including omissions and related links |
 | `search_page` | `run_id`, optional `detail`, `match`, `batch`, `change`, `offset`, `limit` | Filtered results and `next_offset` |
 | `search_leads` | `run_id`, optional `kind`, `status`, `offset`, `limit` | Observed identifiers, measurements and dates, example text, progress and planned wordings |
 | `search_mentions` | `run_id`, `term`, optional `also`, `scope`, `dates`, `batch`, `change`, `offset`, `limit` | Matching observations, the actual fields and locations, year discrepancies and `next_offset` |
@@ -69,6 +71,27 @@ Deep mode shares the search budget with up to three observed leads. To disable a
 Call `search_leads` with `{"run_id":"…","status":"new"}` to review unscheduled candidates. Other statuses include `pending` for plans with no completed response, `partial` for some completed responses and `checked` for all requests completed, including empty ones. Use `kind` to select `identifier`, `quantity` or `date`. Keep following `next_offset`. Inspect the exact example field, the full set of `queries` and the `new_matching_urls` count. A new matching URL is a lead for verification.
 
 For a new detail after the initial search, use `search_mentions` with the retained run ID. A request such as `{"run_id":"…","term":"1935.3","also":["Moon"]}` looks for both terms within one observation. Use a scope of `all`, `title`, `snippet` or `quote`. The optional `dates` setting accepts `all` and `exact`. Follow `next_offset` until null. This lookup is local. It cannot inspect the unseen body of a page.
+
+### Check supplied publisher feed text
+
+Only `web_search` contacts external providers. The MCP server can add RSS, Atom or JSON Feed text already available to the client. It does not take file paths or retrieve publisher URLs. To discover public feeds from specifically chosen hosts, use the CLI `feeds` command. Treat feed text as untrusted input. Exclude private subscriptions and credentials.
+
+1. Obtain a `run_id` from `web_search` or `search_combine`. Pass it to `search_feeds` with one to four strings in `snapshots`. The UTF-8 total is limited to 64 KiB and the complete serialized stdio line to 128 KiB. A run can include up to eight feed snapshots. For larger files use the CLI. Example arguments with synthetic content follow.
+
+~~~json
+{
+  "run_id": "REPLACE_WITH_SESSION_RUN_ID",
+  "snapshots": [
+    "<rss version=\"2.0\"><channel><title>Example</title><item><title>Moon bulletin</title><link>https://example.org/notice</link></item></channel></rss>"
+  ],
+  "terms": ["Moon"],
+  "limit": 3
+}
+~~~
+
+2. Keep the **new** run ID. This result uses one of the three in-memory slots. Check `feed_coverage` and each feed's `status`. Page through `search_feed_items` until `next_offset` is null. A status filter of `unretained` finds matches that lack a usable URL or exceeded capacity. Use `partial_text` and `unread_content` to locate incomplete material. `related_only` keeps navigational matches separate from the article.
+3. Filter `search_page`, `search_mentions` or `search_evidence` with `feed` such as `F1`, `F1#2` or `R3/F1#2`. Use the addresses returned by that run. `feed_change` accepts `new_url`, `new_evidence` or `repeat` and compares each feed observation with all non-feed records. Read the `matching_hit` for the selected entry. Another observation may be the representative for the URL.
+4. New matches can be absent from saved snippets. Supply the source text again with new terms using the original run ID if it is still available. Do not assume an empty snapshot means the publisher has no relevant announcements.
 
 ### Inspect date ranges
 

@@ -141,15 +141,19 @@ footer{border-top:1px solid var(--rule);padding-top:18px;margin-top:24px;flex-wr
 .observationPages span{font:13px var(--mono);font-variant-numeric:tabular-nums}
 .observationPages button{font-size:13px;min-height:38px}
 
-#windowHelp{padding:12px 15px;border:1px solid var(--rule);border-radius:9px;background:white;margin:10px 0}
-#windowHelp .note{margin:5px 0 0}
-#windowTotals{font-weight:600;font-size:14px}
-#dateScope:not([hidden]){display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));align-items:end;gap:8px 14px;margin:12px 0}
-#dateScope label{min-width:0;font-size:13px;color:var(--text)}
-#dateScope select{width:100%;font-size:15px;margin-top:4px;color:var(--ink)}
-#dateScope span{overflow-wrap:anywhere}
+#feedHelp,#windowHelp{padding:12px 15px;border:1px solid var(--rule);border-radius:9px;background:white;margin:10px 0}
+#feedHelp .note,#windowHelp .note{margin:5px 0 0}
+#feedTotals,#windowTotals{font-weight:600;font-size:14px}
+#feedScope:not([hidden]),#dateScope:not([hidden]){display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));align-items:end;gap:8px 14px;margin:12px 0}
+#feedScope label,#dateScope label{min-width:0;font-size:13px;color:var(--text)}
+#feedScope select,#dateScope select{width:100%;font-size:15px;margin-top:4px;color:var(--ink)}
+#feedScope span,#dateScope span{overflow-wrap:anywhere}
 .windowChip{color:var(--sea);background:var(--muted);border-radius:5px;padding:1px 6px;font-size:13px}
 .windowControls{display:flex;flex-wrap:wrap;gap:7px;margin-top:12px}
 .windowControls button{font-size:14px;min-height:38px}
-@media (max-width:540px){#dateScope select{font-size:16px}}
+@media (max-width:540px){#feedScope select,#dateScope select{font-size:16px}}
 @media print{#dateScope:not([hidden]),.windowControls{display:none}}
+.feedLogItem{border-top:1px solid var(--rule);margin-top:12px;padding-top:12px;overflow-wrap:anywhere}
+#feedHelp summary{margin-top:8px;color:var(--sea)}
+article[data-feed-ref] button{margin-top:10px;min-height:40px;color:var(--sea)}
+@media print{#feedScope:not([hidden]),article[data-feed-ref] button{display:none}}

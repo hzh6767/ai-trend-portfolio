@@ -6,7 +6,7 @@
 
 ## 三分钟上手
 
-下载 [wide-web-search-1.5.0.zip](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.5.0/downloads/wide-web-search-v1.5.0/wide-web-search-1.5.0.zip)，解压后进入 `wide-web-search`。也可以直接进入本仓库的 `skills/wide-web-search`。
+下载 [wide-web-search-1.6.0.zip](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.6.0/downloads/wide-web-search-v1.6.0/wide-web-search-1.6.0.zip)，解压后进入 `wide-web-search`。也可以直接进入本仓库的 `skills/wide-web-search`。
 
 ~~~sh
 python scripts/search.py demo --out research/demo
@@ -15,7 +15,7 @@ python scripts/search.py search "月球探测" --alias "lunar exploration" --sit
 
 第一条命令用虚构数据生成离线示例。第二条会把公开检索词发给所选服务。打开输出目录里的 **report.html**，可以筛选来源、展开原始摘要、查找弱相关线索，或者切换到“搜索记录”看哪些查询失败了。报告自带中英文界面，可以离线打开。
 
-也可以直接使用 [单文件程序 wide-web-search.pyz](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.5.0/downloads/wide-web-search-v1.5.0/wide-web-search.pyz)。下载后建议核对 [SHA-256 校验值](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.5.0/downloads/wide-web-search-v1.5.0/SHA256SUMS.txt)。
+也可以直接使用 [单文件程序 wide-web-search.pyz](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.6.0/downloads/wide-web-search-v1.6.0/wide-web-search.pyz)。下载后建议核对 [SHA-256 校验值](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.6.0/downloads/wide-web-search-v1.6.0/SHA256SUMS.txt)。
 
 ~~~sh
 python wide-web-search.pyz search "詹姆斯·韦伯太空望远镜" --alias "James Webb Space Telescope" --mode exhaustive --out research/webb
@@ -32,6 +32,32 @@ python wide-web-search.pyz search "詹姆斯·韦伯太空望远镜" --alias "Ja
 可以向 AI 这样提问。
 
 > 用 $wide-web-search 查 2024 年月球计时标准的进展。先查 NASA 原始公告，再查独立报道和更正。区分原文发布时间与其他网站转载的时间。列出仍有分歧的细节并附链接。
+
+## 从发布者订阅源补查公告
+
+想找刚发布的公告或同一网址上的更正时，可以在已有报告上补查 RSS、Atom 和 JSON Feed。下列示例完全离线，包含两份虚构订阅、同址更正和一条缺少网址的记录。
+
+~~~sh
+python scripts/search.py demo --feeds --out research/feed-demo
+python scripts/search.py feed-items research/feed-demo --status unretained
+python scripts/search.py inspect research/feed-demo --feed "F1#2"
+python scripts/evaluate_feeds.py research/feed-demo --labels examples/feed-labels.json
+~~~
+
+打开 `research/feed-demo/report.html` 的 **订阅条目**。`F1#1` 和 `F1#2` 分别是首报和更正。`F1#3` 的关键词只出现在推荐区。`F1#4` 没有可用网址，仍会出现在检查清单中。
+
+有真实检索目录后，把下方的 `ORIGINAL` 换成该目录。程序先读取所选官网首页，按每站最多两个入口检查同一主机公开列出的订阅源。只联系指定主机，不访问条目链接。该步骤需要联网。
+
+~~~sh
+python scripts/search.py feeds ORIGINAL --publisher www.nasa.gov --publisher global.jaxa.jp --term 月球 --term Moon --term lunar --out research/news --json
+python scripts/search.py inspect research/news --feed-change new_url
+python scripts/search.py inspect research/news --feed-change new_evidence
+python scripts/search.py feed-items research/news --status related_only
+~~~
+
+也可用 `--url` 指定可信的 HTTPS 订阅地址，或用 `--file` 离线读入本地文件。只用文件时不会联网。`--term` 会替换默认名称和细节。加 `--all-entries` 可保留没命中但有可用文字和网址的条目。原始订阅可能只含最近一页，工具也只保存有限片段。换词检索时需重新检查原始文件。
+
+一次月球探测样本从 710 个网址增至 712 个，另外排除了一篇仅在推荐区提到月球的火星车报道。参见[实测边界和离线评测方法](references/feed-evaluation.md)、[编号与字段说明](references/formats.md)及 [MCP 接入](references/integration.md)。
 
 ## 补查被热门结果挤掉的日期
 

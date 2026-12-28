@@ -177,6 +177,56 @@ class Distribution(unittest.TestCase):
         self.assertIn("7.2 m/s", rows["results"][0]["matching_hit"]["snippet"])
         self.assertTrue(json.loads(self.invoke(app, "verify", combined, "--json"))["ok"])
 
+    def test_feed_evaluation_from_extracted_skill_separates_match_and_retention(self):
+        folder = self.root / "feed labels"
+        with ZipFile(self.dist / SKILL) as archive:
+            archive.extractall(self.root / "archive")
+        skill = self.root / "archive/wide-web-search"
+        tool = skill / "scripts/evaluate_feeds.py"
+        self.invoke(self.dist / APP, "demo", "--feeds", "--out", folder)
+        args = (tool, folder, "--labels", skill / "examples/feed-labels.json")
+        data = json.loads(self.invoke(*args, "--json"))
+        self.assertEqual((data["baseline_urls"], data["combined_urls"]), (2, 5))
+        self.assertEqual(data["additional_urls"], 3)
+        self.assertEqual(data["updated_urls"], 1)
+        self.assertEqual(data["additional_with_term_match_and_snippet"], 1)
+        self.assertEqual(data["labels"]["unlabeled"], 0)
+        self.assertEqual(data["labels"]["term_match"]["recall"], 1)
+        self.assertEqual(data["labels"]["retained"]["missed"], ["F1#4"])
+        self.assertIn("Additional URLs 3", self.invoke(*args))
+
+    def test_feed_scores_do_not_guess_missing_labels_or_accept_a_changed_snapshot(self):
+        report = self.root / "label checks"
+        self.invoke(self.dist / APP, "demo", "--feeds", "--out", report)
+        path = self.root / "subset.json"
+        args = (HOME / "scripts/evaluate_feeds.py", report, "--labels", path, "--json")
+        path.write_text(json.dumps({"irrelevant": ["F1#7"]}), encoding="utf-8")
+        scores = json.loads(self.invoke(*args))["labels"]
+        self.assertEqual(scores["unlabeled"], 10)
+        self.assertIsNone(scores["term_match"]["recall"])
+        self.assertEqual(scores["term_match"]["false_positives"], ["F1#7"])
+        for bad in (
+            {}, {"relevant": ["F1#100"]}, {"relevant": ["F1#1", "F1#1"]},
+            {"relevant": ["F1#2"], "irrelevant": ["F1#2"]},
+            {"relevant": ["F1#1"], "sha256": {}},
+            {"relevant": ["F1#1"], "sha256": {"F1": "0" * 64}},
+        ):
+            path.write_text(json.dumps(bad), encoding="utf-8")
+            with self.assertRaises(subprocess.CalledProcessError) as err:
+                self.invoke(*args)
+            self.assertEqual(err.exception.returncode, 2)
+
+    def test_standalone_finds_the_exact_feed_correction_offline(self):
+        app = self.dist / APP
+        folder = self.root / "publisher feeds"
+        info = json.loads(self.invoke(app, "demo", "--feeds", "--out", folder, "--json"))
+        self.assertEqual(info["feed_coverage"]["examined"], 11)
+        entry = json.loads(self.invoke(app, "feed-items", folder, "--feed", "F1#2", "--json"))
+        self.assertEqual(entry["items"][0]["published"], "2025-07-04")
+        detail = json.loads(self.invoke(app, "inspect", folder, "--feed", "F1#2", "--json"))
+        self.assertIn("7.2 m/s", detail["results"][0]["matching_hit"]["snippet"])
+        self.assertTrue(json.loads(self.invoke(app, "verify", folder, "--json"))["ok"])
+
     def test_zipapp_verifies_and_searches_its_own_offline_example(self):
         app = self.dist / APP
         folder = self.root / "wide search"
@@ -190,4 +240,5 @@ class Distribution(unittest.TestCase):
         tools = {item["name"] for item in info["result"]["tools"]}
         self.assertIn("search_mentions", tools)
         self.assertIn("search_leads", tools)
-        self.assertEqual(len(tools), 8)
+        self.assertTrue({"search_feeds", "search_feed_items"} <= tools)
+        self.assertEqual(len(tools), 10)

@@ -96,9 +96,34 @@ python scripts/search.py merge research/demo examples/extra.jsonl --out research
 python scripts/search.py diff research/demo research/combined --json
 ~~~
 
-合并只读本地文件，保留旧目录并重算新目录里的排序和统计。每行最大 256 KiB。每个外部文件最多 20,000 行。外部导入和阅读保存的摘录累计最多 20,000 条，检索来源自身返回的记录不占这个额度。错误会指出出错文件和行号。导入的摘录来自输入文件，程序不会替它背书。
+合并只读本地文件，保留旧目录并重算新目录里的排序和统计。每行最大 256 KiB。每个外部文件最多 20,000 行。外部导入、阅读摘录和订阅补查累计最多 20,000 条，检索来源自身返回的记录不占这个额度。错误会指出出错文件和行号。导入的摘录来自输入文件，程序不会替它背书。
 
 `diff` 将新网址、未再出现的网址和内容有变化的记录分开。搜索排名和网络状态都可能令某网址暂时不再出现。请勿仅凭 `not_seen` 判定页面已被删除。
+
+## 核对发布者订阅
+
+`feeds RUN` 会读取报告并生成新目录。`--file` 对应本地文件，`--url` 对应明确指定的可信公开 HTTPS 订阅地址，`--publisher` 对应可信官网主机名。参数可重复，合计最多 8 个输入，其中官网最多 4 个。只提供文件时不会联网，报告不记录本地文件路径。仅使用可公开的订阅，条目标题和链接会写入报告。
+
+官网发现先检查 `robots.txt` 和首页的访问限制，读取声明了类型的替代链接及符合订阅路径特征的普通链接。仅使用同一精确主机上的 HTTPS 地址，不含查询、用户名、密码或锚点，不跟随重定向。先给每站一个机会，再选第二个。每站最多 2 份，每次连同显式文件和订阅地址最多检查 8 份。`publisher_checks` 记录 `selected`、`already_supplied`、`pending`、`excluded` 和超过候选列表上限的 `omitted`。程序不执行网页脚本，不访问条目链接、图片、附件或后续页。请按访问规则和冷却时间决定能否继续。
+
+每份订阅最多 2 MiB，按源文件顺序检查前 2,000 个条目。支持 RSS 2.0、RSS 1.0/RDF、Atom 和 JSON Feed 1/1.1。优先读取 UTF-8。XML 和 HTML 中明确声明的部分旧编码也可用，包括 GB2312、GBK、GB18030、Big5、Shift_JIS 与 EUC-JP。报告保存实际解码器 `encoding`、内容 SHA-256 和检查时间。XML 文档类型声明会被拒绝。
+
+默认优先使用用户给出的名称和细节，最多 48 个不同的词。`--term` 每个最多 120 字符，并替换这组默认词。程序先查标题和可读字段，再截取最多三个各不超过 300 字符的连续片段。折叠空白后保留最长 500 字符的标题，检查清单预览最长 240 字符。`feed.field`、`start` 和 `length` 对应处理后的文本字段及位置。片段来源是订阅发布的内容，不能当作已读完整原文的引文。`--all-entries` 允许保留未命中但具有网址和可读文字的条目，同样遵守摘要上限。
+
+| `feed-items --status` | 核对内容 |
+| --- | --- |
+| `matched`、`kept_unmatched` | 命中且收录，或因 `--all-entries` 而保留 |
+| `no_match`、`related_only` | 未命中，或仅在推荐区找到相关线索 |
+| `no_url`、`no_text`、`over_limit` | 网址无效、无可读文字或超出记录容量 |
+| `unretained` | 有匹配文字却无法进入结果的条目 |
+| `partial_text`、`unread_content` | 只保留片段，或 Atom 正文需外部读取或格式不支持 |
+| `withheld`、`related` | 排除了跳转代码，或在推荐区发现线索 |
+
+前三行的状态互斥，其余筛选可与原状态重叠。`feed_coverage.term_matches` 包含未能收录的直接匹配，`matched` 只算已收录的直接匹配，`kept` 还包含保留的未匹配条目。`remaining` 统计没检查的条目，`has_more` 记录源文件给出的下一页提示，`unrepresented` 记录超出片段容量的匹配词。最多展示 5 条匹配的推荐链接，`remaining_related` 指其余数量。导航和推荐区识别依赖 HTML 结构，排版复杂时应人工确认。
+
+`F1#2` 表示报告内第一个订阅源的第二个条目。合并后可用 `R2/F1#2`。`feed-items`、`inspect` 和 `mentions` 均接受 `--feed`，后两者还可用 `--feed-change` 筛选。`new_url`、`new_evidence` 和 `repeat` 比较本报告的全部非订阅记录，与按输入顺序比较的 `--change` 分开计算。只改动条目位置不会造成正文变化。`hit_ids` 指向 `hits.jsonl`。多条记录可能共用网址，筛选时请读 `matching_hit`，并用 `inspect --id` 核对其他记录。
+
+参阅[离线评测](feed-evaluation.md)和 [MCP 接入](integration.md)。
 
 ## 读取原文
 
@@ -118,7 +143,7 @@ python scripts/search.py diff research/demo research/combined --json
 
 导出结束时写入 `manifest.json`。清单记录八个输出文件的字节数和 SHA-256。清单不覆盖联网继续检索使用的 `run.json` 和 `.checkpoint/`。运行 `verify RUN --json` 后，`files` 按文件名列出 `ok`、`changed`、`missing`、`missing_entry` 或 `unreadable`。没有清单和清单格式不正确会分别返回 `missing_manifest` 和 `invalid_manifest`。
 
-`inspect`、`mentions`、`leads`、`combine`、`merge`、`read`、`rebuild` 和 `diff` 会先核对 `audit.json` 和 `hits.jsonl`。新版导出缺少清单或这两个文件不匹配时，程序停止重新分析。派生文件有变化时可用 `rebuild RUN --out NEW` 生成新的离线目录。旧版无清单的报告仍会检查命中行数，新清单只从重建的时间开始记录。需要联网续查时请继续使用原检索目录。
+`inspect`、`mentions`、`leads`、`combine`、`merge`、`read`、`feeds`、`feed-items`、`rebuild` 和 `diff` 会先核对 `audit.json` 和 `hits.jsonl`。新版导出缺少清单或这两个文件不匹配时，程序停止重新分析。派生文件有变化时可用 `rebuild RUN --out NEW` 生成新的离线目录。旧版无清单的报告仍会检查命中行数，新清单只从重建的时间开始记录。需要联网续查时请继续使用原检索目录。
 
 ## 覆盖记录与退出码
 

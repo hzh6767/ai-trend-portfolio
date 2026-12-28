@@ -16,9 +16,10 @@ from .storage import read_json
 
 def combine_documents(inputs) -> Research:
     """Consume (Research, verified file measurements or None) pairs in input order."""
-    batches, hits, jobs, reads = [], [], [], []
+    batches, hits, jobs, reads, feeds = [], [], [], [], []
     known = set()
     terms, followups = {}, {}
+    checks = []
     input_count = 0
     for doc, files in inputs:
         input_count += 1
@@ -45,6 +46,8 @@ def combine_documents(inputs) -> Research:
         hits.extend(remap(hit, "task") for hit in doc.hits)
         jobs.extend(remap(job, "key") for job in audit["jobs"])
         reads.extend(remap(read) for read in audit.get("reads", []))
+        feeds.extend(remap(log) for log in audit.get("feeds", []))
+        checks.extend(remap(check) for check in audit.get("publisher_checks", []))
         for group, index in (("terms", terms), ("followups", followups)):
             for item in audit[group]:
                 index.setdefault((item["text"], item["lang"]), item)
@@ -69,6 +72,8 @@ def combine_documents(inputs) -> Research:
         "attempts": sum(r["attempts"] for r in batches),
         "jobs": jobs, "terms": list(terms.values()), "followups": list(followups.values()),
         **({"reads": reads} if reads else {}),
+        **({"feeds": feeds} if feeds else {}),
+        **({"publisher_checks": checks} if checks else {}),
         **({"demo": True} if any(r.get("demo") for r in batches) else {}),
     }
     return assemble(cfg, metadata, hits)

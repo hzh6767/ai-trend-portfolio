@@ -6,7 +6,7 @@ Research public information in several languages, preserve every observation tha
 
 ## Start with a local example
 
-Extract [the 1.5.0 skill ZIP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.5.0/downloads/wide-web-search-v1.5.0/wide-web-search-1.5.0.zip) or enter `skills/wide-web-search` in this repository. Run these commands from that directory.
+Extract [the 1.6.0 skill ZIP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.6.0/downloads/wide-web-search-v1.6.0/wide-web-search-1.6.0.zip) or enter `skills/wide-web-search` in this repository. Run these commands from that directory.
 
 ~~~sh
 python scripts/search.py demo --out research/demo
@@ -25,7 +25,7 @@ python scripts/search.py inspect research/moon --match nasa --json
 python scripts/search.py search --resume research/moon --pages 4 --budget 60 --json
 ~~~
 
-For the [standalone archive](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.5.0/downloads/wide-web-search-v1.5.0/wide-web-search.pyz) replace `python scripts/search.py` with `python wide-web-search.pyz`. A wheel or `python -m pip install .` also installs the `wide-web-search` command.
+For the [standalone archive](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.6.0/downloads/wide-web-search-v1.6.0/wide-web-search.pyz) replace `python scripts/search.py` with `python wide-web-search.pyz`. A wheel or `python -m pip install .` also installs the `wide-web-search` command.
 
 | Mode | Default providers | Request budget | Core pages | Soft deadline |
 | --- | ---: | ---: | ---: | ---: |
@@ -38,6 +38,30 @@ The planner rotates names across providers so a small budget can cover more alia
 Fixed-size feeds and indexes can return more than the requested page size. Up to 100 usable records are kept per such response. Retries count toward the budget. The deadline stops new work. Socket operations in progress can finish later. Pass `--no-expand` to disable automatic follow-ups. Use `--sources` to replace the default source set.
 
 The first pass uses the topic and explicit aliases. The second can add translated labels from matching entity records, terms for official statements, recent coverage, criticism, documents, other perspectives and time windows. Use `--languages en,zh`, with the primary language first. Available languages are Chinese, English, Japanese, French, German and Spanish. Supply your own translations for complex questions. A domain preference adds targeted queries. Date options mark uncertain and out-of-range leads while preserving them for inspection.
+
+## Check publisher feeds for missing announcements
+
+Start with two synthetic feeds, including two different readings at the same URL. The commands below work offline in the extracted skill.
+
+~~~sh
+python scripts/search.py demo --feeds --out research/feed-demo
+python scripts/search.py feed-items research/feed-demo --status unretained
+python scripts/search.py inspect research/feed-demo --feed "F1#2"
+python scripts/evaluate_feeds.py research/feed-demo --labels examples/feed-labels.json
+~~~
+
+Open **Feed entries** in `report.html`. Compare `F1#1` with the correction at `F1#2`. The only match in `F1#3` is a related link. Entry `F1#4` has no usable URL and stays visible in the audit. Six entries matched the sample terms and five could be retained.
+
+For a live check, replace `ORIGINAL` with your search directory. Choose trusted hosts. Each homepage can supply up to two advertised feeds on that same host. Article links are never fetched by this command.
+
+~~~sh
+python scripts/search.py feeds ORIGINAL --publisher www.nasa.gov --publisher global.jaxa.jp --term Moon --term lunar --term 月球 --out research/news --json
+python scripts/search.py inspect research/news --feed-change new_url
+python scripts/search.py inspect research/news --feed-change new_evidence
+python scripts/search.py feed-items research/news --status related_only
+~~~
+
+Supply a trusted HTTPS feed with `--url`, or use `--file` alone for offline RSS, Atom or JSON Feed snapshots. Repeated `--term` flags replace the default names and details. Use `--all-entries` to keep usable entries even when no term matches. Only the returned snapshot is checked. Rescan the original files when saved snippets are incomplete. See [MCP examples](references/integration.md) and [evaluation notes in Chinese](references/feed-evaluation.md).
 
 ## Look for results hidden by date or ranking
 

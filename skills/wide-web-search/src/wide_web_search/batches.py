@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter, defaultdict
 
 from .details import marked, targets
@@ -15,7 +16,12 @@ EVIDENCE_FIELDS = (
 
 def evidence(hit):
     """Changing a query, rank, timestamp of retrieval or provider alone adds no text."""
-    return tuple(hit.get(field, "") for field in EVIDENCE_FIELDS)
+    # A feed's local F-number and entry position can change on every import.
+    # Keep that address for citations without treating it as an article edit.
+    return tuple(
+        "" if field == "locator" and hit.get("kind") == "feed_entry" else hit.get(field, "")
+        for field in EVIDENCE_FIELDS
+    )
 
 
 def contribution(previous, key, version):
@@ -172,17 +178,34 @@ def reindex(batches, jobs, hits, results):
 def provenance(hit):
     fields = ("collection_id", "batch", "original_hit", "contribution",
               "window_id", "window", "window_match", "window_only", "original_time_match",
-              "window_change", "comparison_hit_id", "different_fields", "metadata_only")
+              "window_change", "comparison_hit_id", "different_fields", "metadata_only", "feed")
     result = {key: hit[key] for key in fields if key in hit}
-    if hit.get("window") or hit.get("original_time_match", hit.get("time_match")) not in (None, "any"):
+    when = hit.get("original_time_match", hit.get("time_match"))
+    if hit.get("feed") or hit.get("window") or when not in (None, "any"):
         for key in ("published", "date_kind", "time_match"):
             if key in hit:
                 result[key] = hit[key]
     return result
 
 
+def feed_selection(logs, address):
+    """Accept a complete feed reference or its exact entry, e.g. R2/F1#10."""
+    if not address:
+        return "", None
+    ref, marker, number = address.strip().upper().partition("#")
+    ref = ref.rstrip()
+    log = next((row for row in logs if row["ref"] == ref), None)
+    if log is None:
+        raise ValueError("unknown feed reference. See feed-items for the list")
+    if not marker:
+        return ref, None
+    if not re.fullmatch(r"[1-9][0-9]{0,5}", number) or int(number) > len(log["items"]):
+        raise ValueError("unknown feed entry. Use a checked position such as F1#2")
+    return ref, int(number)
+
+
 def selection(doc, *, batch="", change="", window="", publication="", window_only=False,
-              window_change=""):
+              window_change="", feed="", feed_change=""):
     """Every active filter applies to one observation, never to an entire URL."""
     labels = {b["id"] for b in doc.audit.get("batches", [])}
     if (batch or change) and not labels:
@@ -192,6 +215,9 @@ def selection(doc, *, batch="", change="", window="", publication="", window_onl
     if change and change not in CONTRIBUTIONS:
         raise ValueError("unknown change type")
 
+    feed, entry = feed_selection(doc.audit.get("feeds", []), feed)
+    if feed_change and (not doc.audit.get("feeds") or feed_change not in CONTRIBUTIONS):
+        raise ValueError("choose a feed comparison type in a report containing feeds")
     if (window_only or window_change) and not doc.audit.get("date_search"):
         raise ValueError("window filters require a report with native date searches")
     if window_change and window_change not in CONTRIBUTIONS:
@@ -213,6 +239,9 @@ def selection(doc, *, batch="", change="", window="", publication="", window_onl
         return (
             (not batch or hit.get("batch") == batch)
             and (not change or hit.get("contribution") == change)
+            and (not feed or hit.get("feed", {}).get("ref") == feed)
+            and (not entry or hit.get("feed", {}).get("entry") == entry)
+            and (not feed_change or hit.get("feed", {}).get("change") == feed_change)
             and (not window or hit.get("window_id") == window)
             and (not window_only or hit.get("window_only") is True)
             and (not window_change or hit.get("window_change") == window_change)

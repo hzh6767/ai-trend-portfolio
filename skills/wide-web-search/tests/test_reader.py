@@ -248,6 +248,17 @@ class Reading(unittest.TestCase):
         self.assertNotEqual(rows[0]["url"], rows[1]["url"])
         self.assertIn("read_incomplete", {gap["code"] for gap in second.audit["gaps"]})
 
+    def test_declared_chinese_text_is_quoted_without_guessing_undeclared_bytes(self):
+        body = "<p>月球探测的原始数据。</p>".encode("gb18030")
+        page = b'<meta charset="gb2312">' + body
+        with patch("wide_web_search.reader.fetch", side_effect=[RULES, page]):
+            doc = read_pages(self.path, ["example.org"], terms=["月球"])
+        self.assertEqual(doc.audit["reads"][0]["encoding"], "gb18030")
+        self.assertEqual(doc.hits[-1]["quote"], "月球探测的原始数据。")
+        with patch("wide_web_search.reader.fetch", side_effect=[RULES, body * 5]):
+            doc = read_pages(self.path, ["example.org"], terms=["月球"])
+        self.assertEqual(doc.audit["reads"][0]["reason"], "unsupported_encoding")
+
     def test_a_new_term_allows_a_focused_read(self):
         with patch("wide_web_search.reader.fetch", side_effect=[RULES, MOCK_PAGE]):
             first = read_pages(self.path, ["example.org"], terms=["absent"])

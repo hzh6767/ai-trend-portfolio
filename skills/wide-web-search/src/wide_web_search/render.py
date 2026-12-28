@@ -68,6 +68,36 @@ def markdown(doc: Research) -> str:
                 f"| {row['id']} | {escape(row['topic'])} | {row['urls']} | {row['new_urls']} | "
                 f"{row['updated_urls']} | {row['exclusive_urls']} |"
             )
+    if a.get("feeds") or a.get("publisher_checks"):
+        lines += ["", "## 发布者订阅补查", ""]
+        for site in a.get("publisher_checks", []):
+            row = site["url"] + " · " + site.get("reason", site["status"])
+            lines.append("- " + escape(row) + f" · 待选 {len(site['pending'])} 个入口")
+        if a.get("feed_coverage"):
+            check = a["feed_coverage"]
+            lines += [
+                "",
+                f"检查 {check['examined']} 条，命中检索词 {check['term_matches']} 条，"
+                f"其中 {check['unretained_matches']} 条无法收录。共保留 {check['kept']} 条。"
+                f"相对本报告中的非订阅记录，补到 {check['additional_urls']} 个新网址，"
+                f"另有 {check['updated_urls']} 个旧网址出现不同记录。",
+                "订阅源只反映返回的这一页。推荐链接和被排除的跳转代码与正文分开记录。",
+                f"仅保留部分文字的条目有 {check['partial_entries']} 条，"
+                f"含未读取正文的条目有 {check['unread_entries']} 条。检索新词时请重新检查原始订阅。",
+                "在离线网页的订阅条目页或用 `feed-items` 核对每条记录的出处和遗漏原因。",
+                "",
+                "| 编号 | 来源 | 格式 | 状态 | 已检查 | 命中 | 保留 | 推荐区有匹配 | 摘要含跳转代码 |",
+                "| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |",
+            ]
+            for log in a["feeds"]:
+                fields = (
+                    log["ref"], log.get("label") or log.get("url") or log["input"],
+                    log.get("format", ""), log.get("reason", log["status"]),
+                    *(log.get(k, 0) for k in (
+                        "examined", "matched", "kept", "related_entries", "withheld_entries",
+                    )),
+                )
+                lines.append("| " + " | ".join(escape(str(v)) for v in fields) + " |")
     if a.get("date_search"):
         data = a["date_search"]
         lines += [

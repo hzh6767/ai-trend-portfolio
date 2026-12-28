@@ -14,7 +14,7 @@ from unittest.mock import patch
 from tests.test_collections import PRIMARY, SECONDARY, joined, sample
 from tests.test_export import execute
 from wide_web_search import render
-from wide_web_search.demo import calendar_demo, demo, discovery_demo, update_demo
+from wide_web_search.demo import calendar_demo, demo, discovery_demo, feed_demo, update_demo
 from wide_web_search.exchange import load, merge
 from wide_web_search.mcp import Session
 from wide_web_search.mentions import mentions
@@ -440,6 +440,70 @@ class Mentions(unittest.TestCase):
   } catch (error) { done("Report error "+error.message); }
 })();
 """
+        for width in (320, 768, 1280):
+            with self.subTest(width=width):
+                self.exercise_report(doc, exercise, width)
+
+    @unittest.skipUnless(CHROME, "set CHROME_BIN to run the report checks")
+    def test_feed_entries_in_chrome(self):
+        exercise = r"""
+;(() => {
+  const done=text=>window.parent.document.body.textContent=text;
+  try {
+    const el=id=>document.getElementById(id);
+    const cards=()=>[...el("cards").querySelectorAll("article")];
+    const check=(ok,name)=>{if(!ok) throw new Error(name);};
+    const fits=()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1;
+    const choose=(id,value)=>{
+      el(id).value=value;
+      el(id).dispatchEvent(new Event(id==="filter"?"input":"change"));
+    };
+    check(!el("feeds").hidden && cards().length===5 && fits(),"distinct original URLs");
+    check(el("cards").textContent.includes("F1 #7"),"entry on representative");
+    el("feeds").click();
+    check(cards().length===11 && !el("feedHelp").hidden && fits(),"all examined entries");
+    const counts=[...el("sourceList").querySelectorAll(".count")].map(x=>x.textContent);
+    check(counts.join(",")==="11,10,1","numbers count entries, not URLs");
+    el("sourceList").querySelectorAll("button")[2].click();
+    check(cards().length===1 && cards()[0].textContent.includes("校准在七月"),"late feed text");
+    el("reset").click();
+    choose("facet","feed_unretained");
+    check(cards().length===1 && cards()[0].dataset.feedRef==="F1 #4","missing URL");
+    choose("facet","feed_preview");
+    check(cards().length===1 && cards()[0].dataset.feedRef==="F2 #1","partial text");
+    choose("facet","feed_related_only");
+    check(cards().length===1 && !cards()[0].querySelector("button"),"recommendation only");
+    check(cards()[0].querySelector(".evidence a").href==="https://example.org/wind","related link");
+    el("reset").click();
+    choose("filter","f1#1");
+    check(cards().length===1 && cards()[0].dataset.feedRef==="F1 #1","exclude entry 10");
+    choose("filter","F1 #2");
+    cards()[0].querySelector("button").click();
+    check(el("results").getAttribute("aria-pressed")==="true","results selected");
+    check(el("filter").value==="F1 #2" && el("feedId").value==="F1","precise position");
+    check(cards().length===1 && cards()[0].querySelector("h3").textContent==="海风观测站更正",
+          "other version must not replace correction");
+    const matched=cards()[0].querySelectorAll(".hit.matchedInput");
+    check(matched.length===1 && matched[0].textContent.includes("7.2 m/s"),"exact observation");
+    el("lang").click();
+    check(el("filter").value==="F1 #2" && cards().length===1 && fits(),"language switch");
+    el("reset").click();
+    choose("feedChange","new_evidence");
+    check(cards().length===1,"old URL, different evidence");
+    choose("feedChange","new_url");
+    check(cards().length===3,"new URLs");
+    el("feeds").click();
+    choose("feedId","F1");
+    check(cards().length===2 && cards()[0].textContent.includes("Updated 2025-07-05"),"updated only");
+    el("jobs").click();
+    check(el("feedScope").hidden,"no accidental feed filter on jobs");
+    el("results").click();
+    check(!el("feedId").value && !el("feedChange").value && cards().length===5 && fits(),"clear");
+    done("Checks complete");
+  } catch (error) { done("Report error "+error.message); }
+})();
+"""
+        doc = feed_demo()
         for width in (320, 768, 1280):
             with self.subTest(width=width):
                 self.exercise_report(doc, exercise, width)
