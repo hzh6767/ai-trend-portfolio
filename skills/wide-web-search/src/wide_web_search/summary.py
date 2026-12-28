@@ -62,7 +62,7 @@ def page(doc: Research, limit=10, offset=0, match="", detail="", *, batch="", ch
         item = {key: row[key] for key in fields}
         item["observations"] = len(row["hits"])
         if "batches" in row:
-            for key in ("batches", "updated_in", "variants"):
+            for key in ("collection_id", "batches", "updated_in", "variants"):
                 item[key] = row[key]
         if batch or change:
             matched = [doc.hits[i - 1] for i in row["hits"] if matching_hit(doc.hits[i - 1])]

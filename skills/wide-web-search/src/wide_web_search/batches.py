@@ -95,6 +95,9 @@ def reindex(batches, jobs, hits, results):
     expected = ["R" + str(i + 1) for i in range(len(batches))]
     if [run["id"] for run in batches] != expected:
         raise ValueError("invalid batch order")
+    # A local label (R2, #4) is ambiguous as soon as another collection is
+    # opened. Identify the ordered snapshots without exposing search terms.
+    collection_id = short_id([run["snapshot"] for run in batches], 64)
     tasks = Counter(job.get("batch") for job in jobs)
     labels = set(expected)
     if set(tasks).difference(labels):
@@ -105,6 +108,8 @@ def reindex(batches, jobs, hits, results):
         batch = hit.get("batch")
         if batch not in labels:
             raise ValueError("unknown batch on observation")
+        hit["collection_id"] = collection_id
+        hit.setdefault("original_time_match", hit["time_match"])
         members[batch].append(hit)
         by_url[hit["result_id"]].add(batch)
     seen, hosts = defaultdict(set), set()
@@ -149,11 +154,12 @@ def reindex(batches, jobs, hits, results):
         hosts.update(batch_hosts)
     for result in results:
         key = result["id"]
+        result["collection_id"] = collection_id
         result["batches"] = [label for label in expected if label in by_url[key]]
         result["updated_in"] = updated[key]
         result["variants"] = len(seen[key])
     return {
-        "runs": rows, "variants": sum(map(len, seen.values())),
+        "id": collection_id, "runs": rows, "variants": sum(map(len, seen.values())),
         "evidence_fields": list(EVIDENCE_FIELDS),
         "shared_urls": sum(len(labels) > 1 for labels in by_url.values()),
         "updated_urls": len({key for key, group in updated.items() if group}),
@@ -167,7 +173,7 @@ def reindex(batches, jobs, hits, results):
 def provenance(hit):
     if "batch" not in hit:
         return {}
-    return {key: hit[key] for key in ("batch", "original_hit", "contribution")}
+    return {key: hit[key] for key in ("collection_id", "batch", "original_hit", "contribution")}
 
 
 def selection(doc, *, batch="", change=""):

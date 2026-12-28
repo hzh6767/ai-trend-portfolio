@@ -47,6 +47,8 @@
 | `hits.jsonl` | `batch` 和 `original_hit` 定位原始输入与行号。`id` 是合并后的行号。任务编号带轮次前缀，避免不同轮次相同查询的记录串在一起 |
 | `hits.jsonl → contribution` | `new_url` 为前面几轮从未出现的网址。旧网址的记录分为 `new_evidence` 和 `repeat`，分别表示前几轮没有、已有相同内容 |
 
+导入知识库时，用 `collection_id`、`batch` 和 `original_hit` 一起定位记录。`collection_id` 与 `audit.json` 里的 `collection.id` 一致，根据各轮快照及其顺序生成。相同输入按原顺序重建后保持一致。增加或调换输入会得到新编号。它便于区分不同报告里的同名轮次，不能用来验证来源。
+
 内容比较使用 `title`、`snippet`、`quote`、`locator`、`publisher`、`published`、`date_kind` 和 `via`，字段清单见 `collection.evidence_fields`。仅检索服务、查询词、采集时间或排名不同不产生新的内容。首轮所有记录都标为 `new_url`。同轮的相同网址只对照此前各轮，统计新增网址时仍只计一次。`new_variants` 统计本轮首次出现的不同内容，包含新网址和旧网址。报告中的两条对照样例优先选同一来源、同一查询的记录。对照结果不能证明网页曾被修改，也不能证明转载互相独立。
 
 - `inspect TOTAL --batch R2 --change new_evidence --json` 按网址翻页。`matching_hit`、`matching_observations` 给出第一条匹配记录和符合条件的记录数。代表网址的标题和摘要可能来自其他轮次。`--id` 可以搭配 `--batch`、`--change` 查看原始记录，不能同时使用 `--detail` 或 `--match`。

@@ -146,6 +146,22 @@ class Collections(unittest.TestCase):
         self.assertEqual(code, 0, raw)
         self.assertEqual(load(self.root / "new").hits, nested.hits)
 
+    def test_exported_row_addresses_are_scoped_to_an_ordered_collection(self):
+        doc = combine([self.a, self.b])
+        key = doc.audit["collection"]["id"]
+        self.assertRegex(key, r"^[0-9a-f]{64}$")
+        self.assertEqual(combine([self.a, self.b]).audit["collection"]["id"], key)
+        self.assertNotEqual(combine([self.b, self.a]).audit["collection"]["id"], key)
+        self.assertTrue(all(row["collection_id"] == key for row in doc.hits + doc.results))
+        export(doc, self.out)
+        self.assertEqual(load(self.out).audit["collection"]["id"], key)
+        self.assertEqual(mentions(doc, "HF-27")["observations"][0]["collection_id"], key)
+        code, raw, _ = execute("inspect", self.out, "--batch", "R2", "--json")
+        self.assertEqual(code, 0)
+        for row in json.loads(raw)["results"]:
+            self.assertEqual(row["collection_id"], key)
+            self.assertEqual(row["matching_hit"]["collection_id"], key)
+
     def test_conflicting_windows_preserve_original_date_decisions(self):
         item = Item(SITE + "dated", "Observation", published="2024-01-02")
         early = sample([item], until="2024-01-31")
