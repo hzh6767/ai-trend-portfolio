@@ -59,7 +59,7 @@ def combine_documents(inputs) -> Research:
         options[key] = unique(name for cfg in originals for name in cfg[key])
     mixed_dates = len({(cfg["since"], cfg["until"]) for cfg in originals}) > 1
     if mixed_dates:
-        options.update(since="", until="")
+        options.update(since="", until="", date_windows="auto")
     cfg = settings(**options)
     metadata = {
         "version": VERSION, "settings": asdict(cfg), "batches": batches,

@@ -22,6 +22,8 @@ from .planner import preview
 from .render import export
 from .storage import encoded, fresh, read_json
 from .summary import page, summary
+from .timeline import LABELS, window_page
+from .windows import DATE_WINDOWS
 
 
 class UsageError(ValueError):
@@ -62,6 +64,7 @@ def parser():
         ("merge", "Add native-search results or excerpts from JSONL offline"),
         ("combine", "Unify saved searches offline, retaining evidence from every run"),
         ("inspect", "Filter saved results or inspect the complete provenance for one ID offline"),
+        ("windows", "Check date-filtered searches and returned metadata offline"),
         ("leads", "Inspect dates, measurements and identifiers in saved observations offline"),
         ("mentions", "Find a detail in saved observations, including new words or dates"),
         ("verify", "Verify the eight local report files against the export manifest"),
@@ -115,6 +118,10 @@ def parser():
             )
             cmd.add_argument("--since", help="First day of interest, YYYY-MM-DD")
             cmd.add_argument("--until", help="Last day of interest, YYYY-MM-DD")
+            cmd.add_argument(
+                "--date-windows", choices=DATE_WINDOWS,
+                help="Extra native date lookups for selected sources. Defaults to auto",
+            )
             for key, kind, label in (
                 ("budget", int, "Maximum requests this invocation, including retries (1–400)"),
                 ("pages", int, "Maximum pages for each base term (1–8)"),
@@ -176,6 +183,10 @@ def parser():
                 type=Path,
                 help="JSON Lines files with url, title and optional metadata",
             )
+        if operation == "windows":
+            cmd.add_argument("run", type=Path)
+            cmd.add_argument("--top", type=int, default=30)
+            cmd.add_argument("--offset", type=int, default=0)
         if operation == "leads":
             cmd.add_argument("run", type=Path)
             cmd.add_argument("--kind", choices=("all", *KINDS), default="all")
@@ -183,6 +194,11 @@ def parser():
             cmd.add_argument("--top", type=int, default=10)
             cmd.add_argument("--offset", type=int, default=0)
         if operation in ("mentions", "inspect"):
+            cmd.add_argument("--window", default="", help="Native date window ID such as D1")
+            cmd.add_argument("--window-only", action="store_true",
+                             help="Only URLs found by native date searches and absent in other search jobs")
+            cmd.add_argument("--publication", default="", choices=LABELS,
+                             help="Publication date relative to the original requested date range")
             cmd.add_argument("--batch", default="", help="Select a combined input such as R2")
             cmd.add_argument("--change", default="", choices=CONTRIBUTIONS,
                              help="New URL, additional evidence on an earlier URL or repeated evidence")
@@ -239,6 +255,7 @@ def search_settings(args):
         "retries",
         "since",
         "until",
+        "date_windows",
     )
     supplied = {k: getattr(args, k) for k in keys if getattr(args, k) is not None}
     if "topic" not in supplied and not saved:
@@ -247,9 +264,11 @@ def search_settings(args):
 
 
 def progress(row):
+    window = row.get("window")
+    bounds = (window["since"] or "*") + ".." + (window["until"] or "*") if window else ""
     print(
         row["source"],
-        row["angle"],
+        row["angle"] + ("/" + bounds if bounds else ""),
         "p" + str(row["page"]),
         row["status"],
         row.get("reason", ""),
@@ -288,6 +307,31 @@ def execute(args):
                 f"{plan['jobs_before_live_expansion']} tasks before live expansion, request budget {plan['budget']}"
             )
             print("\n".join(plan["web_queries"]))
+            if "date_windows" in plan:
+                for source, windows in plan["date_windows"]["providers"].items():
+                    parts = [f"{w['since'] or '*'}..{w['until'] or '*'}" for w in windows]
+                    print(f"{source} · {windows[0]['field']} · {', '.join(parts)}")
+                unfiltered = plan["date_windows"]["without_native_filter"]
+                if unfiltered:
+                    print("Without native filter · " + ", ".join(unfiltered))
+        return 0
+    if command == "windows":
+        result = window_page(load(args.run).audit, args.offset, args.top)
+        if args.json:
+            print(encoded(result))
+        else:
+            print(f"{result['total']} date windows · {result['additional_urls']} additional URLs")
+            print(result["boundary"])
+            for row in result["windows"]:
+                label = row["batch"] + " · " if row.get("batch") else ""
+                print(
+                    f"[{row['id']}] {label}{row['source']} · {row['field']} · "
+                    f"{row['since'] or '*'}..{row['until'] or '*'} · {row['status']} · "
+                    f"{row['urls']} URLs · {row['unresolved']} unresolved · "
+                    f"{row['capped']} capped"
+                )
+            if result["next_offset"] is not None:
+                print(f"Continue with --offset {result['next_offset']}")
         return 0
     if command == "leads":
         result = lead_page(
@@ -313,6 +357,7 @@ def execute(args):
         result = mentions(
             load(args.run), args.term, also=args.also, scope=args.scope, dates=args.dates,
             limit=args.top, offset=args.offset, batch=args.batch, change=args.change,
+            window=args.window, publication=args.publication, window_only=args.window_only,
         )
         if args.json:
             print(encoded(result))
@@ -337,7 +382,10 @@ def execute(args):
         if args.result_id and (args.detail or args.match):
             raise UsageError("use either --id or the filtering options")
         if args.result_id:
-            accepts = selection(doc, batch=args.batch, change=args.change)
+            accepts = selection(
+                doc, batch=args.batch, change=args.change,
+                window=args.window, publication=args.publication, window_only=args.window_only,
+            )
             found = [h for h in doc.hits if h["result_id"] == args.result_id]
             if not found:
                 raise UsageError("unknown result ID")
@@ -347,6 +395,7 @@ def execute(args):
             result = page(
                 doc, args.top, args.offset, args.match, args.detail,
                 batch=args.batch, change=args.change,
+                window=args.window, publication=args.publication, window_only=args.window_only,
             )
             if args.json:
                 print(encoded(result))
@@ -356,7 +405,10 @@ def execute(args):
                     print(f"[{item['id']}] {item['title']}\n  {item['url']}")
                     if item.get("matching_hit"):
                         h = item["matching_hit"]
-                        print(f"  {h['batch']} #{h['original_hit']} · {h['source']} · {h['title']}")
+                        address = f"{h['batch']} #{h['original_hit']}" if h.get("batch") else f"#{h['hit_id']}"
+                        if h.get("window_id"):
+                            address += " · " + h["window_id"]
+                        print(f"  {address} · {h['source']} · {h['title']}")
                         print("  " + (h["quote"] or h["snippet"] or h["url"]))
                     if item.get("evidence"):
                         e = item["evidence"]

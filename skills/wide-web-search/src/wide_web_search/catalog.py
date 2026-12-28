@@ -7,6 +7,7 @@ import os
 
 from .model import LANGUAGES, MODES, Settings, Source, check_date, clean, language, term_key, unique
 from .urls import domain, safe_url
+from .windows import RULES, intervals
 
 SOURCES = {
     "duckduckgo": Source(
@@ -90,6 +91,10 @@ def source_list() -> list[dict]:
             "configured": configured(name),
             "modes": [mode for mode, (names, *_) in DEFAULTS.items() if name in names],
             "pagination": entry.pages,
+            **({"date_filter": {
+                "field": RULES[name].field, "date_kind": RULES[name].date_kind,
+                "precision": RULES[name].precision, "both_required": RULES[name].both_required,
+            }} if name in RULES else {}),
             "note": entry.note,
         }
         for name, entry in SOURCES.items()
@@ -115,6 +120,7 @@ def settings(
     since="",
     until="",
     expand=True,
+    date_windows="auto",
 ) -> Settings:
     if mode not in MODES:
         raise ValueError("mode must be quick, deep or exhaustive")
@@ -156,6 +162,7 @@ def settings(
     check_date(until)
     if since and until and since > until:
         raise ValueError("since cannot be later than until")
+    intervals(since, until, date_windows, mode, expand)
     pages = npages if pages is None else pages
     budget = nbudget if budget is None else budget
     deadline = seconds if deadline is None else deadline
@@ -200,4 +207,5 @@ def settings(
         until,
         expand,
         tuple(targets.values()),
+        date_windows,
     )

@@ -19,6 +19,8 @@ from .model import LANGUAGES
 from .planner import preview
 from .storage import encoded
 from .summary import page, summary
+from .timeline import LABELS, window_page
+from .windows import DATE_WINDOWS
 
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 MAX_LINE = 128 * 1024
@@ -61,11 +63,16 @@ def tools(allowed):
         "sites": array(string(253), 12),
         "since": string(10),
         "until": string(10),
+        "date_windows": {"type": "string", "enum": list(DATE_WINDOWS)},
         "budget": number(1, 32),
         "expand": {"type": "boolean"},
     }
     run = {"run_id": string(32)}
-    filters = {"batch": string(12), "change": {"type": "string", "enum": list(CONTRIBUTIONS)}}
+    filters = {
+        "batch": string(12), "change": {"type": "string", "enum": list(CONTRIBUTIONS)},
+        "window": string(12), "publication": {"type": "string", "enum": list(LABELS)},
+        "window_only": {"type": "boolean"},
+    }
     return [
         tool(
             "search_plan",
@@ -138,8 +145,10 @@ def tools(allowed):
         ),
         tool(
             "search_audit",
-            "Read per-source status and failed, skipped or capped query details.",
-            {**run, "offset": number(0, 1000000)},
+            "Read failed, skipped or capped queries. Use section=windows to inspect "
+            "date-filtered searches. Pass a window ID to search_page, search_evidence or search_mentions.",
+            {**run, "offset": number(0, 1000000),
+             "section": {"type": "string", "enum": ["jobs", "windows"]}},
             ["run_id"],
         ),
     ]
@@ -239,6 +248,8 @@ class Session:
             return {"run_id": run_id, **page(doc, limit, **args)}
         if name == "search_audit":
             a = doc.audit
+            if args.get("section") == "windows":
+                return {"run_id": run_id, **window_page(a, args.get("offset", 0))}
             ids = set(a["unresolved_jobs"] + a["capped_jobs"])
             rows = [x for x in a["jobs"] if x["key"] in ids]
             start = args.get("offset", 0)
@@ -256,7 +267,11 @@ class Session:
         if not evidence:
             raise ValueError("result ID is not present in this run")
         start = args.get("offset", 0)
-        accepts = selection(doc, batch=args.get("batch", ""), change=args.get("change", ""))
+        accepts = selection(
+            doc, batch=args.get("batch", ""), change=args.get("change", ""),
+            window=args.get("window", ""), publication=args.get("publication", ""),
+            window_only=args.get("window_only", False),
+        )
         rows = [item for item in evidence if accepts(item)]
         return {
             "run_id": run_id, "observations": rows[start : start + limit],

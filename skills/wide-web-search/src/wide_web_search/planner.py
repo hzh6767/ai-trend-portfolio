@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from dataclasses import replace
 from datetime import date, timedelta
 
+from . import windows
 from .catalog import SOURCES
 from .details import targets
 from .leads import KINDS, LEAD_ANGLES, automatic_limit
@@ -212,6 +214,21 @@ def tasks(cfg: Settings, terms: list[Question], extra: list[Question], priority=
         for q in focused:
             if q.text in priority:
                 add(name, q)
+    dated = windows.jobs(cfg, terms) if any(q.angle == "time" for q in extra) else []
+    if dated:
+        # One pass over providers before repeated probes. Keep user-requested
+        # sites visible even when the interval has dozens of calendar slices.
+        for q in extra:
+            if q.angle == "site":
+                provider = next((s for s in cfg.sources
+                                 if SOURCES[s].category == "web" and s != "wiby"), None)
+                if provider:
+                    add(provider, q)
+        first = set()
+        for job in dated:
+            if job.source not in first:
+                plan.setdefault(job.key, job)
+                first.add(job.source)
     for q in focused:
         if q.text in priority:
             for name in channels[1:]:
@@ -243,6 +260,8 @@ def tasks(cfg: Settings, terms: list[Question], extra: list[Question], priority=
             add(channel(q, 0), q)
 
     base([q for q in terms if q.angle not in ("base", "alias")])
+    for job in dated:
+        plan.setdefault(job.key, job)
     for q in extra:
         if q.angle in LEAD_ANGLES:
             continue
@@ -270,6 +289,9 @@ def tasks(cfg: Settings, terms: list[Question], extra: list[Question], priority=
         if q.origin in variants or len(lead_sources) > 1:
             add(channel(q, 1), variants.get(q.origin, q))
     for page in range(2, cfg.pages + 1):
+        for job in dated:
+            later = replace(job, page=page)
+            plan.setdefault(later.key, later)
         for term in terms:
             for name in cfg.sources:
                 if SOURCES[name].pages:
@@ -306,5 +328,6 @@ def preview(cfg: Settings) -> dict:
             dict(text=t.text, origin=t.origin, query=t.query, lang=t.lang) for t in targets(cfg)[0]
         ],
         "web_queries": unique(q.text for q in queries + followups),
+        **windows.preview(cfg),
         "tasks": [task.dump() for task in jobs],
     }

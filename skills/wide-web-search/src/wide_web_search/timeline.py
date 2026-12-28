@@ -1,0 +1,135 @@
+"""Audit provider date filters against returned metadata without discarding leads."""
+
+from __future__ import annotations
+
+import calendar
+import re
+from collections import Counter, defaultdict
+from datetime import date
+
+LABELS = ("inside", "outside", "uncertain", "unknown")
+BOUNDARY = (
+    "Window dates describe the provider field shown. Submission and catalog dates can differ "
+    "from publication dates. Empty or completed requests do not establish full coverage."
+)
+
+
+def position(value: str, since: str, until: str) -> str:
+    """Respect imprecise metadata. A year overlapping one month remains uncertain."""
+    try:
+        if re.fullmatch(r"[0-9]{4}", value):
+            start = date(int(value), 1, 1)
+            end = date(int(value), 12, 31)
+        elif re.fullmatch(r"[0-9]{4}-[0-9]{2}", value):
+            start = date.fromisoformat(value + "-01")
+            end = start.replace(day=calendar.monthrange(start.year, start.month)[1])
+        elif re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+            start = end = date.fromisoformat(value)
+        else:
+            return "unknown"
+    except (TypeError, ValueError):
+        return "unknown"
+    low = (since + "-01-01" if len(since) == 4 else since) or "0001-01-01"
+    high = (until + "-12-31" if len(until) == 4 else until) or "9999-12-31"
+    if end.isoformat() < low or start.isoformat() > high:
+        return "outside"
+    if start.isoformat() >= low and end.isoformat() <= high:
+        return "inside"
+    return "uncertain"
+
+
+def _check(window, hit):
+    kind = hit.get("date_kind", "published")
+    # The arXiv Atom "published" field records the initial submission.
+    if hit["source"] == "arxiv" and kind == "published":
+        kind = "submitted"
+    if kind != window["date_kind"]:
+        return "unknown"
+    return position(hit.get("published", ""), window["since"], window["until"])
+
+
+def coverage(jobs, hits, capped):
+    """Group by original batch, provider and actual bounds sent to the service."""
+    by_task, groups = {}, {}
+    for job in jobs:
+        if not job.get("window"):
+            continue
+        win = job["window"]
+        values = (job.get("batch", ""), job["source"], win["field"], win["since"], win["until"])
+        if values not in groups:
+            groups[values] = {
+                "id": "D" + str(len(groups) + 1), "source": job["source"], **win,
+                **({"batch": job["batch"]} if job.get("batch") else {}),
+                "planned": 0, "attempts": 0, "completed": 0, "empty": 0, "cached": 0,
+                "unresolved": 0, "capped": 0, "exhausted": 0,
+            }
+        group = groups[values]
+        job["window_id"] = group["id"]
+        by_task[job["key"]] = job
+        group["planned"] += 1
+        group["attempts"] += job.get("attempts", 0)
+        group["capped"] += job["key"] in capped
+        if job["status"] in ("ok", "empty"):
+            group["completed"] += 1
+            group["empty"] += job["status"] == "empty"
+            group["cached"] += bool(job.get("cached"))
+        elif job.get("reason") == "no_more":
+            group["exhausted"] += 1
+        else:
+            group["unresolved"] += 1
+    if not groups:
+        return None
+    broad_tasks = {job["key"] for job in jobs if not job.get("window")}
+    # Reading a new URL or attaching another passage later is not a discovery
+    # by an unfiltered search. Only original search jobs enter the baseline.
+    plain = {h["result_id"] for h in hits if h.get("task") in broad_tasks}
+    dated = set()
+    records = defaultdict(list)
+    for hit in hits:
+        task = by_task.get(hit.get("task"))
+        if not task:
+            continue
+        win = task["window"]
+        hit["window"] = win
+        hit["window_id"] = task["window_id"]
+        hit["window_match"] = _check(win, hit)
+        hit["window_only"] = hit["result_id"] not in plain
+        dated.add(hit["result_id"])
+        records[task["window_id"]].append(hit)
+    for group in groups.values():
+        matching = records[group["id"]]
+        urls = {h["result_id"] for h in matching}
+        group.update(
+            hits=len(matching), urls=len(urls), additional_urls=len(urls - plain),
+            returned_dates=dict(Counter(h["window_match"] for h in matching)),
+        )
+        if not group["completed"]:
+            group["status"] = "unchecked"
+        elif group["unresolved"] or group["capped"]:
+            group["status"] = "partial"
+        else:
+            group["status"] = "results" if matching else "empty"
+    return {
+        "total": len(groups),
+        "status": dict(Counter(g["status"] for g in groups.values())),
+        "urls": len(dated), "additional_urls": len(dated - plain),
+        "returned_dates": dict(Counter(h["window_match"] for rows in records.values() for h in rows)),
+        "windows": list(groups.values()), "boundary": BOUNDARY,
+    }
+
+
+def compact(report):
+    return {key: value for key, value in report.items() if key != "windows"}
+
+
+def window_page(audit, offset=0, limit=30):
+    if not 1 <= limit <= 100 or offset < 0:
+        raise ValueError("use a nonnegative offset and a limit in 1..100")
+    data = audit.get("date_search") or {
+        "total": 0, "status": {}, "urls": 0, "additional_urls": 0, "returned_dates": {},
+        "windows": [], "boundary": BOUNDARY,
+    }
+    return {
+        **compact(data), "offset": offset, "windows": data["windows"][offset:offset + limit],
+        "next_offset": offset + limit if offset + limit < data["total"] else None,
+    }

@@ -272,7 +272,10 @@ def early_queries(cfg, initial, opening, scheduler):
             or scheduler.available.get(service(job.source), 0) >= scheduler.deadline
         ):
             continue
-        by_angle[q.angle].setdefault((q.text, q.lang), []).append(job)
+        # One shared time slot in the opening phase. The full plan still
+        # contains all date intervals, aliases and free-text time hints.
+        group = ("time", "") if q.angle == "time" else (q.text, q.lang)
+        by_angle[q.angle].setdefault(group, []).append(job)
     # Alternate the user's requested angles. If an engine has already
     # stopped, keep other eligible providers in play without changing scope.
     leads = by_angle.pop("lead")

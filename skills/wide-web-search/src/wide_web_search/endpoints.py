@@ -10,6 +10,7 @@ from .catalog import SOURCES, configured
 from .model import RequestSpec, Task
 from .transport import FetchError
 from .urls import safe_url
+from .windows import parameters
 
 REGIONS = {
     "en": ("en-US", "US", "en"),
@@ -132,6 +133,10 @@ def request_for(task: Task, languages: tuple[str, ...]) -> RequestSpec:
         return get(
             "https://news.google.com/rss/search", q=q, hl=hl, gl=region, ceid=f"{region}:{code}"
         )
+    if name == "arxiv":
+        term = q.replace('"', " ").strip()
+        q = f'all:"{term}"'
+    q, date_params = parameters(name, q, task.window)
     if name == "crossref":
         return get(
             "https://api.crossref.org/works",
@@ -139,12 +144,12 @@ def request_for(task: Task, languages: tuple[str, ...]) -> RequestSpec:
             offset=offset,
             select="URL,title,published,DOI,publisher",
             **{"query.bibliographic": q},
+            **date_params,
         )
     if name == "arxiv":
-        term = q.replace('"', " ").strip()
         return get(
             "https://export.arxiv.org/api/query",
-            search_query=f'all:"{term}"',
+            search_query=q,
             start=offset,
             max_results=n,
         )
@@ -159,6 +164,7 @@ def request_for(task: Task, languages: tuple[str, ...]) -> RequestSpec:
             per_page=n,
             page=page,
             select="title,doi,publication_date,id,primary_location",
+            **date_params,
         )
     if name == "archive":
         fields = ["identifier", "title", "date", "creator"]
@@ -191,6 +197,7 @@ def request_for(task: Task, languages: tuple[str, ...]) -> RequestSpec:
             tags="story",
             hitsPerPage=n,
             page=page - 1,
+            **date_params,
         )
     if name == "stackoverflow":
         return get(
@@ -201,6 +208,7 @@ def request_for(task: Task, languages: tuple[str, ...]) -> RequestSpec:
             q=q,
             pagesize=n,
             page=page,
+            **date_params,
         )
     if name == "gdelt":
         return get(

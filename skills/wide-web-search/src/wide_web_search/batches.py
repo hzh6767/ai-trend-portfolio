@@ -7,6 +7,7 @@ from collections import Counter, defaultdict
 from .catalog import settings
 from .details import marked, targets
 from .model import short_id, unique
+from .timeline import LABELS as PUBLICATION
 
 CONTRIBUTIONS = ("new_url", "new_evidence", "repeat")
 EVIDENCE_FIELDS = (
@@ -171,12 +172,17 @@ def reindex(batches, jobs, hits, results):
 
 
 def provenance(hit):
-    if "batch" not in hit:
-        return {}
-    return {key: hit[key] for key in ("collection_id", "batch", "original_hit", "contribution")}
+    fields = ("collection_id", "batch", "original_hit", "contribution",
+              "window_id", "window", "window_match", "window_only", "original_time_match")
+    result = {key: hit[key] for key in fields if key in hit}
+    if hit.get("window") or hit.get("time_match") not in (None, "any"):
+        for key in ("published", "date_kind", "time_match"):
+            if key in hit:
+                result[key] = hit[key]
+    return result
 
 
-def selection(doc, *, batch="", change=""):
+def selection(doc, *, batch="", change="", window="", publication="", window_only=False):
     """Every active filter applies to one observation, never to an entire URL."""
     labels = {b["id"] for b in doc.audit.get("batches", [])}
     if (batch or change) and not labels:
@@ -186,9 +192,26 @@ def selection(doc, *, batch="", change=""):
     if change and change not in CONTRIBUTIONS:
         raise ValueError("unknown change type")
 
+    if window_only and not doc.audit.get("date_search"):
+        raise ValueError("window_only requires a report with native date searches")
+    if window and window not in {
+        w["id"] for w in doc.audit.get("date_search", {}).get("windows", [])
+    }:
+        raise ValueError("unknown date window. Choose an ID in this report's window list")
+    if publication:
+        if publication not in PUBLICATION:
+            raise ValueError("unknown publication date status")
+        runs = [doc.audit["settings"], *(row.get("settings", {}) for row in doc.audit.get("batches", []))]
+        if not any(cfg.get("since") or cfg.get("until") for cfg in runs):
+            raise ValueError("publication filters require a search with dates")
+
     def accepts(hit):
-        return (not batch or hit.get("batch") == batch) and (
-            not change or hit.get("contribution") == change
+        return (
+            (not batch or hit.get("batch") == batch)
+            and (not change or hit.get("contribution") == change)
+            and (not window or hit.get("window_id") == window)
+            and (not window_only or hit.get("window_only") is True)
+            and (not publication or hit.get("original_time_match", hit.get("time_match")) == publication)
         )
 
     return accepts

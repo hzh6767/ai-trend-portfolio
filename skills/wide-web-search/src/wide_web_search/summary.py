@@ -6,10 +6,16 @@ from .analysis import Research
 from .batches import provenance, selection
 from .mentions import preview_evidence
 from .model import term_key
+from .timeline import compact
 
 
-def page(doc: Research, limit=10, offset=0, match="", detail="", *, batch="", change="") -> dict:
-    accepts = selection(doc, batch=batch, change=change)
+def page(
+    doc: Research, limit=10, offset=0, match="", detail="", *,
+    batch="", change="", window="", publication="", window_only=False,
+) -> dict:
+    accepts = selection(doc, batch=batch, change=change, window=window,
+                        publication=publication, window_only=window_only)
+    filtered = bool(batch or change or window or publication or window_only)
     needle = term_key(match)
     selected = term_key(detail)
     if selected and not any(term_key(d["text"]) == selected for d in doc.audit["details"]):
@@ -36,7 +42,7 @@ def page(doc: Research, limit=10, offset=0, match="", detail="", *, batch="", ch
             for v in [*row.get("detail_matches", []), *row.get("date_review", {})]
         ):
             return False
-        if not needle and not batch and not change:
+        if not needle and not filtered:
             return True
         return any(matching_hit(doc.hits[index - 1]) for index in row["hits"])
 
@@ -64,7 +70,7 @@ def page(doc: Research, limit=10, offset=0, match="", detail="", *, batch="", ch
         if "batches" in row:
             for key in ("collection_id", "batches", "updated_in", "variants"):
                 item[key] = row[key]
-        if batch or change:
+        if filtered:
             matched = [doc.hits[i - 1] for i in row["hits"] if matching_hit(doc.hits[i - 1])]
             item["matching_observations"] = len(matched)
             # The highest-ranked representative may have come from a different batch.
@@ -100,6 +106,7 @@ def summary(doc: Research, limit=10) -> dict:
         "finished": a["finished"],
         "counts": a["counts"],
         **({"collection": a["collection"]} if a.get("collection") else {}),
+        **({"date_search": compact(a["date_search"])} if a.get("date_search") else {}),
         "terms": a["terms"],
         "term_coverage": a["term_coverage"],
         "details": a["details"],

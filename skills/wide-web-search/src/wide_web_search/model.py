@@ -85,9 +85,12 @@ class Settings:
     until: str = ""
     expand: bool = True
     details: tuple[str, ...] = ()
+    date_windows: str = "auto"
 
     def identity(self) -> str:
         obj = asdict(self)
+        if self.date_windows == "auto":
+            del obj["date_windows"]  # Reuse earlier broad lookups on resume.
         if not self.details:
             del obj["details"]  # Keep 1.0 checkpoints compatible.
         for key in ("budget", "timeout", "deadline", "retries", "workers", "pages"):
@@ -122,6 +125,17 @@ class Entity:
 
 
 @dataclass(frozen=True)
+class Window:
+    """Inclusive bounds and the exact date field requested from an index."""
+
+    since: str
+    until: str
+    field: str
+    date_kind: str
+    precision: str
+
+
+@dataclass(frozen=True)
 class Task:
     source: str
     question: Question
@@ -129,12 +143,16 @@ class Task:
     size: int
     entity: Entity | None = None
     cursor: str = ""
+    window: Window | None = None
 
     @property
     def key(self) -> str:
         if self.entity:
             return short_id([self.source, "P856", self.entity.qid, self.size])
-        return short_id([self.source, self.question.text, self.question.lang, self.page, self.size])
+        parts = [self.source, self.question.text, self.question.lang, self.page, self.size]
+        if self.window:
+            parts.append(asdict(self.window))
+        return short_id(parts)
 
     def dump(self) -> dict:
         return {
@@ -144,6 +162,7 @@ class Task:
             "size": self.size,
             **asdict(self.question),
             **({"entity": asdict(self.entity)} if self.entity else {}),
+            **({"window": asdict(self.window)} if self.window else {}),
             **({"requested_cursor": self.cursor} if self.cursor else {}),
         }
 

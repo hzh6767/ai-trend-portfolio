@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import calendar
 import math
 import re
 from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass
-from datetime import date
 from urllib.parse import urlsplit
 
+from . import timeline
 from .batches import reindex, research_context
 from .catalog import SOURCES
 from .details import content, phrase, trace
@@ -34,25 +33,7 @@ def period(published: str, kind: str, cfg: Settings) -> str:
         return "any"
     if kind not in ("published", "first_published"):
         return "unknown"
-    try:
-        if re.fullmatch(r"\d{4}", published):
-            start = date(int(published), 1, 1)
-            end = date(int(published), 12, 31)
-        elif re.fullmatch(r"\d{4}-\d{2}", published):
-            start = date.fromisoformat(published + "-01")
-            end = start.replace(day=calendar.monthrange(start.year, start.month)[1])
-        elif re.fullmatch(r"\d{4}-\d{2}-\d{2}", published):
-            start = end = date.fromisoformat(published)
-        else:
-            return "unknown"
-    except ValueError:
-        return "unknown"
-    low, high = cfg.since or "0001-01-01", cfg.until or "9999-12-31"
-    if end.isoformat() < low or start.isoformat() > high:
-        return "outside"
-    if start.isoformat() >= low and end.isoformat() <= high:
-        return "inside"
-    return "uncertain"
+    return timeline.position(published, cfg.since, cfg.until)
 
 
 def observations(run: Run) -> list[dict]:
@@ -266,7 +247,7 @@ def coverage_by_term(terms, rows, hits):
     jobs = defaultdict(list)
     urls = defaultdict(set)
     for row in rows:
-        if not row.get("entity"):
+        if not row.get("entity") and not row.get("window"):
             jobs[(row["text"], row["lang"])].append(row)
     for hit in hits:
         if hit.get("task"):
@@ -315,17 +296,20 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
         for x in rows
         if x["status"] == "error" or (x["status"] == "skipped" and x["reason"] != "no_more")
     ]
-    done = {
-        (x.get("batch"), x["source"], x["text"], x["lang"], x["page"])
-        for x in rows
-        if x["status"] in ("ok", "empty")
-    }
+    def page_key(row, offset=0):
+        # A successful broad search cannot fill a gap in a particular interval.
+        window = row.get("window") or {}
+        return (
+            row.get("batch"), row["source"], row["text"], row["lang"], row["page"] + offset,
+            window.get("field"), window.get("since"), window.get("until"),
+        )
+
+    done = {page_key(x) for x in rows if x["status"] in ("ok", "empty")}
     limits = [
-        x["key"]
-        for x in rows
-        if x.get("more")
-        and (x.get("entity") or (x.get("batch"), x["source"], x["text"], x["lang"], x["page"] + 1) not in done)
+        x["key"] for x in rows
+        if x.get("more") and (x.get("entity") or page_key(x, 1) not in done)
     ]
+    date_search = timeline.coverage(rows, hits, set(limits))
     web_hits = [h for h in hits if h["category"] in ("web", "external")]
     web_requests = {h["query"] for h in web_hits}
     patterns = [phrase(q["text"]) for q in terms]
@@ -346,6 +330,8 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
     def gap(code, detail):
         gaps.append({"code": code, "detail": detail})
 
+    if date_search and date_search["returned_dates"].get("outside"):
+        gap("window_mismatch", "Some returned dates fall outside the requested provider field range. Check date sources and boundaries.")
     if metadata.get("mixed_dates"):
         gap(
             "mixed_dates",
@@ -510,6 +496,7 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
     audit = {
         **metadata,
         **({"collection": collection} if collection else {}),
+        **({"date_search": date_search} if date_search else {}),
         "counts": counts,
         "details": details,
         "leads": leads,
