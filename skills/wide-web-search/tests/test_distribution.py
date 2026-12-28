@@ -85,6 +85,24 @@ class Distribution(unittest.TestCase):
         self.assertEqual(values["matched_urls"], 2)
         self.assertTrue(json.loads(self.invoke(app, "verify", folder, "--json"))["ok"])
 
+    def test_offline_date_evaluator_from_the_extracted_skill(self):
+        report = self.root / "sample with dates"
+        destination = self.root / "date evaluator"
+        with ZipFile(self.dist / SKILL) as archive:
+            archive.extractall(destination)
+        scripts = destination / "wide-web-search" / "scripts"
+        self.invoke(scripts / "search.py", "demo", "--calendar", "--out", report)
+        data = json.loads(self.invoke(scripts / "evaluate_dates.py", report, "--json"))
+        overall = data["overall"]
+        self.assertEqual(overall["ordinary"]["urls"], 2)
+        self.assertEqual(overall["native"]["urls"], 4)
+        self.assertEqual(overall["union"]["urls"], 5)
+        self.assertEqual(overall["additional_urls"], 3)
+        self.assertEqual(overall["known_urls_with_different_records"], 1)
+        self.assertEqual(overall["additional_with_inside_date"], 1)
+        self.assertEqual(data["by_source"]["hn"]["union"]["with_inside_date"], 0)
+        self.assertIn("Additional URLs 3", self.invoke(scripts / "evaluate_dates.py", report))
+
     def test_standalone_calendar_walkthrough(self):
         app = self.dist / APP
         report = self.root / "日期 核对"

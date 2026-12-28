@@ -59,6 +59,7 @@ def build(dest: Path, *, stored=False):
                 "examples/extra.jsonl",
                 "examples/website-targets.json",
                 "scripts/evaluate_websites.py",
+                "scripts/evaluate_dates.py",
                 "references/website-test.md",
                 "references/formats.md",
                 "references/integration.md",
