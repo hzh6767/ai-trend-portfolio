@@ -4,6 +4,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from tests.test_feeds import command
+from tests.test_reader import RULES
+from tests.test_syndication import ATOM, RSS
 from wide_web_search.combine import combine
 from wide_web_search.demo import demo, update_demo
 from wide_web_search.exchange import load
@@ -12,10 +15,6 @@ from wide_web_search.feed_index import item_page
 from wide_web_search.feeds import read_feeds
 from wide_web_search.render import export
 from wide_web_search.transport import FetchError
-
-from .test_feeds import command
-from .test_reader import RULES
-from .test_syndication import ATOM, RSS
 
 HOST = "example.org"
 HOME = "https://" + HOST + "/"

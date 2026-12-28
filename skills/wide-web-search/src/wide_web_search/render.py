@@ -36,6 +36,9 @@ def pdf_notes(audit):
         f"保留 {index['excerpts']} 条摘录，读取失败 {index['failed']} 次。"
         "按文件的物理页码计数，与印刷页码可能有差异。导入的文字需要对照原件。",
     ]
+    if index.get("ocr_attempts"):
+        lines += ["", f"**OCR 识别** · {index['ocr_attempts']} 次识别中有 {index['ocr_recognized']} 次读到文字，"
+                  f"保留 {index['ocr_excerpts']} 条机器识别摘录。请对照原页核实人名、编号、数字和单位。"]
     if index.get("omitted_links"):
         lines += ["", f"历次附件检查有 {index['omitted_links']} 处链接超过当时的上限。后续检查可能已找回。"]
     labels = {
@@ -94,6 +97,22 @@ def pdf_notes(audit):
             "", title+f" · 第 {record['first_page']}–{record['last_page']} 页 · "
             f"输入校验值前 12 位 {record['sha256'][:12]}",
         ]
+        if "ocr" in record:
+            scan = record["ocr"]
+            kind = "整页 OCR" if scan["full_page"] else "OCR"
+            lines.append(f"- {kind} · Tesseract · {escape(scan['languages'])}")
+            if scan.get("compared_to"):
+                lines.append("  - 同一文件第二次识别，只列出该页命中次数增加的词。")
+            for attempt in scan["pages"]:
+                page = attempt["page"]
+                link = f"[第 {page} 页](<{md_url(record['url'])}#page={page}>)"
+                if attempt["status"] == "text":
+                    msg = (f"读出 {attempt['characters']} 个字符，"
+                           f"{attempt['words']} 个词元中有 {attempt['low_confidence']} 个置信度较低")
+                else:
+                    msg = "未识别出文字" if attempt["status"] == "empty" else "识别失败 · " + escape(attempt["reason"])
+                change = " · 两次识别的数字有差异" if attempt.get("disagreement") == "numbers" else ""
+                lines.append(f"  - {link} · {attempt['edge']} px · {msg}{change}")
         for term, pages in record["matches"].items():
             lines.append(f"- {escape(term)} · 第 "+ "、".join(map(str, pages))+" 页")
         for field, name in (("blank_pages", "无文字页"), ("shortened_pages", "文字截短的页"),
@@ -357,6 +376,8 @@ def markdown(doc: Research) -> str:
                 f"| {escape(row['text'])} | {row['urls']} | {row['with_topic']} | {row['quoted_urls']} | {sample} |"
             )
         for row in a["details"]:
+            if row.get("ocr_only_urls"):
+                lines += ["", f"{escape(row['text'])} · {row['ocr_only_urls']} 个网址仅在 OCR 中命中，需核对原页。"]
             if row.get("dates"):
                 values = ", ".join(f"{k} × {v}" for k, v in row["dates"].items())
                 lines += ["", f"文中日期 · {escape(row['text'])} · {values}。???? 表示未写明年份。"]
@@ -374,6 +395,8 @@ def markdown(doc: Research) -> str:
         for item in leads[:30]:
             sample = doc.hits[item["example"]["hit_id"] - 1]
             link = f"[{escape(sample['source'])} #{sample['id']}](<{md_url(sample['url'])}>)"
+            if item.get("ocr_only"):
+                link += "（仅 OCR）"
             lines.append(
                 f"| {escape(item['term'])} | {item['urls']} | {state[item['status']]} | "
                 f"{item['new_matching_urls']} | {link} |"
@@ -422,6 +445,12 @@ def markdown(doc: Research) -> str:
         for index in x["hits"]:
             hit = doc.hits[index - 1]
             if hit.get("quote"):
+                marker = hit.get("pdf", {}).get("ocr")
+                if marker:
+                    url = md_url(hit["url"])
+                    warning = "两次识别的数字有差异 · " if marker.get("disagreement") == "numbers" else ""
+                    lines += ["", f"**OCR 识别** · {escape(marker['languages'])} · {marker['edge']} px · {warning}"
+                              f"[请核对第 {hit['page']} 页原图](<{url}#page={hit['page']}>)"]
                 lines += [
                     "",
                     (f"PDF 摘录 · {hit['pdf']['ref']} · " if hit.get("pdf") else

@@ -18,6 +18,12 @@
     pdf_publisher:["在线读取","Publisher download"],pdf_local_text:["导入的分页文字","Supplied page text"],
     pdf_local_pdf:["本地 PDF","Local PDF"],pdf_versions:["同一链接的文件内容不同，页码分开计算。"],
     pdf_unread:["有 PDF 链接或页码尚未核对，请在 PDF 文档中查看。"],
+    pdf_ocr_filter:["含 OCR 文字","With OCR text"],pdf_blank_filter:["仍有无文字页","Pages without text"],
+    pdf_ocr_numbers:["同一页在两次 OCR 中出现了不同的数字，请打开标出的原页核实。"],
+    onlyOCR:["仅 OCR 摘录","Only OCR excerpts"],excludeOCR:["排除 OCR 摘录","Exclude OCR excerpts"],
+    pdf_numbers_filter:["OCR 数字有分歧","Conflicting OCR numbers"],
+    pdf_ocr_review:["OCR 可能读错人名、编号、日期或单位，请打开原页核对。"],
+    pdf_ocr_failed:["部分页面的本地 OCR 失败，请在「PDF 文档」中查看页码和原因。"],
     pdf_text:["部分 PDF 页没有可提取的文字或超过长度上限，请对照原件。"],
     pdf_links_limited:["部分页面的附件链接未完整收集。可查看该页面的读取记录。"],
     pdf_unquoted:["部分 PDF 关键词命中没有保留摘录，建议单独按词复查。"],
@@ -404,6 +410,7 @@
       side.append(node("strong",origin(item)||"#"+item.id),node("div",[item.source,item.publisher,day(item)].filter(Boolean).join(" · "),"meta"));
       side.append(node("div",item.query,"meta"),link(item.url,item.title));
       if (item.snippet && item.snippet!==item.quote) side.append(node("p",item.snippet));
+      if (item.pdf?.ocr) side.append(ocrNote(item));
       if (item.quote) side.append(node("blockquote",item.quote));
       if (item.locator) side.append(node("div",item.locator,"meta"));
       if (item.via) side.append(node("div",item.via,"mono"));
@@ -482,9 +489,11 @@
       if (!row.urls) b.className="missing";
       b.setAttribute("aria-pressed",String(detail===row.text));
       const bar=node("div",undefined,"bar");
-      bar.dataset.level=row.quoted_urls ? "quote" : row.urls ? "mention" : "none";
+      bar.dataset.level=row.ocr_only_urls===row.urls && row.urls ? "ocr" : row.quoted_urls ? "quote" : row.urls ? "mention" : "none";
       const info=row.urls ? [row.urls+" "+t("urls"),row.with_topic+" "+t("withTopic"),row.quoted_urls+" "+t("quoted")].join(" · ") : t("missing");
       b.append(bar,node("strong",row.text),node("span",info));
+      if (row.ocr_only_urls) b.append(node("span",en?
+        row.ocr_only_urls+" URL(s) match only in OCR":row.ocr_only_urls+" 个网址仅在 OCR 中命中","warn"));
       if (row.dates && Object.keys(row.dates).length) b.append(node("span",Object.entries(row.dates).map(([k,n])=>printedDate(k)+" × "+n).join(" · ")));
       if (row.review_urls) b.append(node("span",t("relatedYear")+" · "+row.review_urls,"warn"));
       b.addEventListener("click",()=>{
@@ -965,6 +974,7 @@
         const first=hits[x.first_excerpt-1];
         const passage=node("div",undefined,"evidence");
         if (x.excerpt_url) passage.append(node("p",t("sharedPageHelp"),"warn"),link(x.excerpt_url,x.excerpt_url));
+        if (first.pdf?.ocr) passage.append(ocrNote(first));
         passage.append(node("strong",t("field_quote")+" · #"+first.id+" · "+first.locator),
           node("blockquote",first.quote));
         card.append(passage);
@@ -978,6 +988,43 @@
     return card;
   }
 
+  function ocrNote(hit) {
+    const data=hit.pdf.ocr;
+    const note=node("div",undefined,"ocrNote");
+    const label=node("strong",en?"Machine-read · OCR":"OCR 识别");
+    const page=en?"Verify page "+hit.page:"核对第 "+hit.page+" 页原图";
+    note.append(label,node("span",data.languages+" · "+data.edge+" px"),link(hit.url+"#page="+hit.page,page+" ↗"));
+    if (data.disagreement==="numbers") note.append(node("strong",en?
+      "Two readings differ on numbers on this page.":"本页两次识别的数字有差异。","warn"));
+    else if (data.disagreement) note.append(node("span",en?
+      "The readings of this page differ.":"本页两次识别的文字有差异。"));
+    if (data.low_confidence) note.append(node("span",en?
+      data.low_confidence+" low-confidence tokens on this page":
+      "本页有 "+data.low_confidence+" 个识别把握较低的词"));
+    return note;
+  }
+  function ocrPages(log) {
+    const list=node("div",undefined,"ocrPages");
+    const scan=log.ocr;
+    list.append(node("strong","OCR · Tesseract · "+scan.languages));
+    list.append(node("p",en?"Compare names, dates, numbers and units with the original. Confidence is per token, not a guarantee.":
+      "请对照原图核实名称、日期、数字和单位。低置信度按词统计，其余内容也可能有误。","note"));
+    if (scan.compared_to) list.append(node("p",en?
+      "Second rendering. Only terms with more occurrences on a page are listed. The two readings share one source.":
+      "同一文件第二次识别。只列出该页命中次数增加的词，两次识别共用一个来源。","note"));
+    for (const r of scan.pages) {
+      const row=node("div");
+      const key=en?"Page "+r.page:"第 "+r.page+" 页";
+      const value=r.status==="error" ? (en?"Failed · ":"识别失败 · ")+r.reason :
+        r.status==="empty" ? (en?"No recognized text":"未识别出文字") : en?
+        r.characters+" characters · "+r.low_confidence+" of "+r.words+" tokens below 60":
+        r.characters+" 个字符 · "+r.words+" 个词中有 "+r.low_confidence+" 个置信度低于 60";
+      row.append(link(log.url+"#page="+r.page,key+" ↗"),node("span",r.edge+" px · "+value));
+      if (r.disagreement==="numbers") row.append(node("strong",en?"Numbers differ":"两次识别的数字有差异","warn"));
+      list.append(row);
+    }
+    return list;
+  }
   function pdfControls() {
     const info=a.pdf_coverage;
     $("pdfs").hidden=!pdfRows.length;
@@ -988,6 +1035,12 @@
     $("pdfTotals").textContent=en
       ? info.documents+" files · "+left+" pending or incomplete · "+info.excerpts+" saved excerpts · "+info.failed+" failed reads"
       : info.documents+" 份文档 · "+left+" 份未查或未查完 · "+info.excerpts+" 条摘录 · "+info.failed+" 次读取失败";
+    if (info.ocr_attempts) $("pdfTotals").textContent+=en
+      ? " · "+info.ocr_excerpts+" OCR excerpts to verify"
+      : " · "+info.ocr_excerpts+" 条 OCR 摘录需核对";
+    if (info.ocr_new_excerpts) $("pdfTotals").textContent+=en
+      ? " · "+info.ocr_new_excerpts+" excerpts from a second rendering"
+      : " · 其中 "+info.ocr_new_excerpts+" 条来自第二次识别";
     if (info.missing_occurrences) $("pdfTotals").textContent+=en
       ? " · "+info.missing_occurrences+" mentions outside excerpts"
       : " · "+info.missing_occurrences+" 处命中尚未摘录";
@@ -1003,6 +1056,9 @@
     if (facet==="pdf_multiple" ? row.versions<2 :
         facet==="pdf_has_quotes" ? !row.reads.some(ref=>pdfChecks.get(ref)?.excerpts) :
         facet==="pdf_context_filter" ? !row.next_context :
+        facet==="pdf_ocr_filter" ? !row.ocr_pages :
+        facet==="pdf_blank_filter" ? !row.blank_pages :
+        facet==="pdf_numbers_filter" ? !row.ocr_number_pages?.length :
         facet==="pdf_unquoted_filter" ? !row.unquoted_terms?.length && !row.missing_occurrences :
         facet && facet!=="pdf_"+row.state) return false;
     const contains=x=>fold(x).includes(q);
@@ -1010,7 +1066,7 @@
       || row.origins.some(o=>[o.ref,o.via,o.title,o.source,o.batch].some(contains))
       || row.reads.some(ref=>{
         const r=pdfChecks.get(ref);
-        return [ref,r.sha256,r.reason,t("pdf_"+r.method),...r.terms].some(contains)
+        return [ref,r.sha256,r.reason,t("pdf_"+r.method),r.ocr?.languages,...r.terms].some(contains)
           || Object.values(r.matches||{}).some(list=>list.some(n=>contains("page "+n)||contains("第 "+n+" 页")))
           || r.hit_ids.some(id=>contains(hits[id-1].quote));
       });
@@ -1018,6 +1074,8 @@
   function pdfPass(log,q) {
     const box=node("details",undefined,"pdfPass");
     let label=log.ref+" · "+t("pdf_"+log.method);
+    if (log.ocr) label+=(log.ocr.full_page?(en?" · Full-page OCR ":" · 整页 OCR "):" · OCR ")+log.ocr.languages;
+    if (log.ocr?.compared_to) label+=en?" · Additional matches":" · 补充命中";
     if (log.recovery_limit) label+=en?" · Recovery":" · 批量补查";
     if (log.requested_occurrence) label+=en?" · Occurrence #"+log.requested_occurrence:" · 第 "+log.requested_occurrence+" 次出现";
     const span=log.first_page===log.last_page?String(log.first_page):log.first_page+"–"+log.last_page;
@@ -1032,6 +1090,7 @@
     }
     const timing=node("p",(log.checked_at||log.started)+" · SHA-256 · "+log.sha256,"mono");
     box.append(timing);
+    if (log.ocr) box.append(ocrPages(log));
     for (const [term,indices] of Object.entries(log.matches)) {
       const pages=en?term+(indices.length===1?" · page ":" · pages ")+indices.join(", "):term+" · 第 "+indices.join("、")+" 页";
       const rows=log.occurrences?.[term];
@@ -1041,7 +1100,8 @@
       const label=total?(en?" · Quoted this pass "+saved+"/"+total:" · 本次摘录 "+saved+"/"+total+" 处"):"";
       box.append(node("p",pages+label));
     }
-    if (log.status==="no_match") box.append(node("p",en?"No term found in this slice.":"这组页面没有命中。"));
+    if (log.status==="no_match") box.append(node("p",log.ocr?.compared_to?
+      (en?"No additional matches.":"未发现新增命中。"):(en?"No term found in this slice.":"这组页面没有命中。")));
     for (const [values,cn,english] of [
       [log.blank_pages,"无可提取文字","No extracted text"],
       [log.shortened_pages,"只检查了开头","Text shortened on pages"],
@@ -1057,14 +1117,16 @@
       shortcut.dataset.pdfHit=String(id);
       shortcut.onclick=()=>openRecord(hit.result_id,{hit:id,back:{pdf:id,term:log.ref+" · "+key}});
       const actions=node("div",undefined,"meta");
-      actions.append(link(log.url+"#page="+page,key+" ↗"),shortcut);
+      actions.append(hit.pdf.ocr?node("span",key):link(log.url+"#page="+page,key+" ↗"),shortcut);
       const positions=hit.pdf.terms.map(term=>{
         const span=hit.pdf.ordinals?.[term];
         if (!span) return term;
         const range=span[0]===span[1]?span[0]:span.join("–");
         return en?term+" · #"+range:term+" · 第 "+range+" 处";
       });
-      row.append(actions,node("blockquote",hit.quote),node("p",positions.join(" / "),"note"));
+      row.append(actions);
+      if (hit.pdf.ocr) row.append(ocrNote(hit));
+      row.append(node("blockquote",hit.quote),node("p",positions.join(" / "),"note"));
       box.append(row);
       if (q && fold(hit.quote).includes(q)) box.open=true;
     }
@@ -1139,6 +1201,17 @@
       if (row.blank_pages || row.shortened_pages) el.append(node("p",en?
         row.blank_pages+" pages without text · "+row.shortened_pages+" shortened pages":
         row.blank_pages+" 页无文字 · "+row.shortened_pages+" 页未完整提取","warn"));
+    }
+    if (row.ocr_attempts) el.append(node("p",en?
+      row.ocr_pages+" pages with OCR text · "+row.ocr_weak_pages+" with low confidence · "+row.ocr_failed+" failed attempts":
+      "OCR 读出 "+row.ocr_pages+" 页文字 · "+row.ocr_weak_pages+" 页含低置信度词 · "+row.ocr_failed+" 次识别失败","warn"));
+    if (row.ocr_number_pages?.length) {
+      const mismatch=node("p",en?"Verify numbers on these pages · ":"两次 OCR 的数字有差异，请核对原页 · ","warn");
+      for (const n of row.ocr_number_pages.slice(0,12)) {
+        mismatch.append(link(row.url+"#page="+n,en?"Page "+n:"第 "+n+" 页"),document.createTextNode(" "));
+      }
+      if (row.ocr_number_pages.length>12) mismatch.append(document.createTextNode(en?"See each check for all pages.":"完整页码见各次检查。"));
+      el.append(mismatch);
     }
     if (row.matched_occurrences) el.append(pdfMentions(row));
     if (row.versions>1) el.append(node("p",en?"Different input versions. Progress covers the latest successful version and term set.":
@@ -1377,7 +1450,7 @@
     $("filter").placeholder=searchLabel;
     $("filter").setAttribute("aria-label",searchLabel);
     const options=tab==="pdfs" ? ["pdf_pending","pdf_partial","pdf_read","pdf_no_match",
-      "pdf_needs_text","pdf_deferred","pdf_error","pdf_has_quotes","pdf_multiple","pdf_unquoted_filter","pdf_context_filter"]
+      "pdf_needs_text","pdf_deferred","pdf_error","pdf_has_quotes","pdf_multiple","pdf_unquoted_filter","pdf_context_filter","pdf_ocr_filter","pdf_blank_filter","pdf_numbers_filter"]
       : tab==="leads"
       ? ["leadIdentifier","leadQuantity","leadDate","leadNew","leadPending","leadPartial","leadChecked"]
       : listTab(tab) ? [
@@ -1394,7 +1467,7 @@
         "feed_preview","feed_unread"]
       : tab==="windows" ? ["spanAdditional","spanOutside","spanPartial","spanUnchecked","spanResults","spanEmpty"]
       : tab==="jobs" ? ["unresolvedOnly","error","empty","skipped","ok","cached","limited"] :
-      ["multiple","duplicate","linked","websites","excerpt","weak","partial",...(cfg.since||cfg.until ? ["conflict"] : [])];
+      ["multiple","duplicate","linked","websites","excerpt",...(a.pdf_coverage?.ocr_excerpts?["onlyOCR","excludeOCR"]:[]),"weak","partial",...(cfg.since||cfg.until ? ["conflict"] : [])];
     if ((c.metadata_only_hits && tab==="results") || (tab==="jobs" && a.jobs.some(j=>j.metadata_only && j.count))) {
       options.push("metadataTag");
     }
@@ -1424,6 +1497,7 @@
     if (facet==="linked" && !hit.via) return false;
     if (facet==="websites" && hit.kind!=="website_candidate") return false;
     if (facet==="excerpt" && !hit.quote) return false;
+    if (facet==="onlyOCR" && !hit.pdf?.ocr || facet==="excludeOCR" && hit.pdf?.ocr) return false;
     if (/^w[0-9a-f]{16}$/.test(query)) return fold(row.id)===query;
     if ((listings.length || maps.length) && isLabelAddress(query)) {
       const origin=hit.headline || hit.sitemap;
@@ -1440,7 +1514,7 @@
     const candidates=[];
     for (const hit of entries) {
       for (const item of selectedFields(hit)) {
-        const quality=(item.status==="match" ? 0 : 3) + ["quote","snippet","title"].indexOf(item.field);
+        const quality=(item.status==="match" ? 0 : 6) + 2*["quote","snippet","title"].indexOf(item.field) + (hit.pdf?.ocr?1:0);
         candidates.push({hit,item,quality});
       }
     }
@@ -1452,6 +1526,7 @@
     const box=node("div",undefined,"evidence");
     const status=item.status==="match" ? (en?"Match":"命中") : t("relatedYear");
     box.append(node("div",[status,names[item.field],hit.source,"#"+hit.id,origin(hit)].filter(Boolean).join(" · "),"meta"));
+    if (hit.pdf?.ocr) box.append(ocrNote(hit));
     box.append(node("p",hit[item.field]));
     if (item.field==="quote" && hit.locator) box.append(node("div",hit.locator,"meta"));
     box.append(link(hit.url,en?"Open this source":"打开这条记录的原始链接"));
@@ -1465,7 +1540,7 @@
       ? passageLink : null;
     if (highlight) entries.sort((a,b)=>Number(b.id===highlight.hit)-Number(a.id===highlight.hit));
     const best=(leadTerm || detail) ? bestEvidence(entries) : null;
-    const filtered=batch || change || source || query || feedId || feedChange || windowId || windowChange || publication || ["websites","linked","excerpt","metadataTag"].includes(facet);
+    const filtered=batch || change || source || query || feedId || feedChange || windowId || windowChange || publication || ["websites","linked","excerpt","onlyOCR","excludeOCR","metadataTag"].includes(facet);
     const lead=best?.hit || (filtered ? entries[0] : x);
     meta.append(node("span","#"+x.position,"position"),node("span",x.host),node("span",day(lead)));
     if (["weak","partial","link_only"].includes(x.match_type)) meta.append(node("span",t(x.match_type),"tag skipped"));
@@ -1482,33 +1557,39 @@
     if (lead.batch) meta.append(node("span",origin(lead),"tag ok"));
     if (x.same_title_as) meta.append(node("span",t("mirror")+" "+x.same_title_as,"tag"));
     const h=node("h3"); h.append(link(lead.url,lead.title)); el.append(meta,h);
+    if (!best && lead.pdf?.ocr) el.append(ocrNote(lead));
     if (best) el.append(detailBlock(best));
     else if (lead.snippet) el.append(node("p",(lead.kind==="website_candidate" ? (en ? "Entity description · " : "条目说明 · ") : "")+lead.snippet));
     if (lead.via) {
       const via=node("p",t("via")+" "); via.append(link(lead.via,lead.via));el.append(via);
     }
-    for (const [target,found] of Object.entries(x.detail_dates||{})) {
+    const strict=facet==="onlyOCR" || facet==="excludeOCR";
+    for (const [target,found] of Object.entries(strict?{}:x.detail_dates||{})) {
       const needsReview=x.date_review?.[target]?.length;
       el.append(node("p",[target,t(needsReview?"relatedYear":"dateForms"),found.map(printedDate).join(", ")].join(" · "),needsReview?"warn":"meta"));
     }
-    if (intervals.length) {
+    if (!strict && intervals.length) {
       const version=compareDate(entries);
       if (version) el.append(version);
     }
-    if (x.updated_in?.length) {
+    if (!strict && x.updated_in?.length) {
       const version=compareEvidence(x,entries);
       if (version) el.append(version);
     }
     const tags=node("div",undefined,"meta");
-    for (const name of x.sources) tags.append(node("span",name,"tag"));
-    for (const key of x.detail_matches||[]) tags.append(node("span",key,"tag ok"));
+    const sources=strict ? new Set(entries.map(hit=>hit.source)) : x.sources;
+    for (const name of sources) tags.append(node("span",name,"tag"));
+    for (const key of x.detail_matches||[]) {
+      if (strict && !entries.some(h=>h.detail_evidence?.[key]?.some?.(item=>item.status==="match"))) continue;
+      tags.append(node("span",key,"tag ok"));
+    }
     tags.append(node("span",x.id,"mono")); el.append(tags);
     const details=node("details");
-    details.append(node("summary",t("from")+" ("+x.hits.length+")"));
+    details.append(node("summary",t("from")+" ("+(strict?entries.length:x.hits.length)+")"));
     const included=new Set(entries.map(v=>v.id));
     // Bring filtered observations to the front without renumbering any record.
     details.open=!!highlight;
-    const indices=!highlight && entries.length===x.hits.length ? x.hits :
+    const indices=strict ? [...included] : !highlight && entries.length===x.hits.length ? x.hits :
       [...included,...x.hits.filter(id=>!included.has(id))];
     const records=node("div",undefined,"observations");
     const step=20;
@@ -1560,8 +1641,12 @@
             hit.append(button);
           }
         }
+        if (v.pdf?.ocr) hit.append(ocrNote(v));
         if (v.quote) hit.append(node("blockquote",v.quote),node("p",v.locator));
-        if (v.pdf) hit.append(link(v.url+"#page="+v.page,(en?"Open PDF page ":"打开 PDF 第 ")+v.page+(en?"":" 页")),node("p",t("pdf_"+v.pdf.method)+" · "+v.pdf.ref,"note"));
+        if (v.pdf) {
+          if (!v.pdf.ocr) hit.append(link(v.url+"#page="+v.page,(en?"Open PDF page ":"打开 PDF 第 ")+v.page+(en?"":" 页")));
+          hit.append(node("p",t("pdf_"+v.pdf.method)+" · "+v.pdf.ref,"note"));
+        }
         if (v.via) hit.append(link(v.via,t("via")+" "+v.via),node("br"));
         hit.append(link(v.url,v.url),node("p",t("visited")+" "+v.fetched_at,"meta"));
         records.append(hit);
@@ -1582,6 +1667,7 @@
     meta.append(node("span",t(leadKey(x.kind)),"position"),
       node("span",t(leadKey(x.status)),x.status==="checked" ? "tag ok" : "tag skipped"),
       node("span",x.urls+" "+t("urls")+" · "+x.hosts+" "+t("hosts")));
+    if (x.ocr_only) meta.append(node("span",en?"OCR only · check the page":"仅有 OCR 线索，请核对原页","tag skipped"));
     el.append(meta,node("h3",x.term));
     const entries=leadHits(x,query);
     const {hit,field}=entries.find(v=>v.hit.id===x.example.hit_id) || entries[0];
@@ -1660,7 +1746,7 @@
     if (source && !x.sources.includes(source)) return false;
     if (detail && !x.detail_matches?.includes(detail) && !Object.hasOwn(x.date_review||{},detail)) return false;
     if (["weak","partial"].includes(facet) && x.match_type!==facet) return false;
-    if (facet==="multiple" && x.sources.filter(s=>s!=="page").length<2) return false;
+    if (facet==="multiple" && x.sources.filter(s=>s!=="page" && s!=="pdf").length<2) return false;
     if (facet==="duplicate" && !x.same_title_as) return false;
     if (["inside","outside","uncertain","unknown","conflict"].includes(facet) && x.time_match!==facet) return false;
     return x.hits.some(id=>accepts(hits[id-1],x,query));

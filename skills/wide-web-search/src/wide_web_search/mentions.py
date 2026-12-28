@@ -7,6 +7,7 @@ from .batches import provenance, selection
 from .details import content_fields, locate, phrase
 from .model import clean, term_key, unique
 
+OCR_FILTERS = ("any", "only", "exclude")
 SCOPES = ("all", "title", "snippet", "quote")
 FIELD_ORDER = {"quote": 0, "snippet": 1, "title": 2}
 
@@ -40,7 +41,9 @@ def preview_evidence(doc: Research, result: dict, detail: str, accepts):
                 candidates.extend((hit, field) for field in fields)
     if not candidates:
         return None
-    hit, field = min(candidates, key=lambda pair: (field_order(pair[1]), pair[0]["id"]))
+    hit, field = min(candidates, key=lambda pair: (
+        field_order(pair[1]), bool(pair[0].get("pdf", {}).get("ocr")), pair[0]["id"],
+    ))
     return describe(hit, field)
 
 
@@ -53,10 +56,12 @@ def _term(text):
 def mentions(
     doc: Research, term: str, *, also=(), scope="all", dates="all", limit=10, offset=0,
     batch="", change="", window="", publication="", window_only=False, window_change="",
-    feed="", feed_change="", publisher_group="",
+    feed="", feed_change="", publisher_group="", ocr="any",
 ) -> dict:
     """One row per observation. Co-terms cannot come from other versions of a URL."""
     term = _term(term)
+    if ocr not in OCR_FILTERS:
+        raise ValueError("unknown OCR evidence filter")
     if not isinstance(also, (tuple, list)) or len(also) > 6:
         raise ValueError("provide up to six additional terms")
     if scope not in SCOPES or dates not in ("all", "exact"):
@@ -71,8 +76,10 @@ def mentions(
     positions = {row["id"]: row["position"] for row in doc.results}
     exact_urls, review_urls, quoted_urls = set(), set(), set()
     matches = []
+    ocr_urls, other_urls = set(), set()
     for hit in doc.hits:
-        if not accepts(hit):
+        image = bool(hit.get("pdf", {}).get("ocr"))
+        if (ocr == "only" and not image) or (ocr == "exclude" and image) or not accepts(hit):
             continue
         parts = content_fields(hit, scope)
         fields = locate(pattern, parts)
@@ -91,6 +98,7 @@ def mentions(
         status = fields[0]["status"]
         if status == "match":
             exact_urls.add(key)
+            (ocr_urls if image else other_urls).add(key)
         if fields[0]["field"] == "quote" and status == "match":
             quoted_urls.add(key)
         if any(
@@ -99,7 +107,7 @@ def mentions(
             for item in fields
         ):
             review_urls.add(key)
-        order = (field_order(fields[0]), positions[key], hit["id"])
+        order = (field_order(fields[0]), image, positions[key], hit["id"])
         matches.append((order, hit, fields, together))
 
     matches.sort(key=lambda row: row[0])
@@ -138,6 +146,8 @@ def mentions(
         **({"window_only": True} if window_only else {}),
         **({"window_change": window_change} if window_change else {}),
         "scope": scope,
+        **({"ocr": ocr} if ocr != "any" else {}),
+        **({"ocr_urls": len(ocr_urls), "ocr_only_urls": len(ocr_urls - other_urls)} if ocr_urls else {}),
         "dates": dates,
         "also": list(required),
         "total": len(matches),

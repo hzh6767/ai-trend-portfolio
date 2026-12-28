@@ -1,9 +1,11 @@
 """Exercise optional PDF conversion, bounded pipes and cleanup without a network."""
 
+import json
 import shutil
 import subprocess
 import sys
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from wide_web_search.pdf_extract import _convert, extract
@@ -71,6 +73,23 @@ class Converter(unittest.TestCase):
         ]:
             with self.subTest(reason=reason), self.assertRaisesRegex(FetchError, reason):
                 _convert("test", ["-c", code], payload, size=128, timeout=timeout)
+
+    @patch("wide_web_search.pdf_extract._program", return_value=sys.executable)
+    def test_converter_scratch_files_do_not_land_in_the_search_folder(self, program):
+        source = (
+            "import json,os,pathlib\n"
+            "cwd=pathlib.Path.cwd()\n"
+            "path=cwd.parent.parent/'var'/'cache'/'fontconfig'\n"
+            "path.mkdir(parents=True,exist_ok=True)\n"
+            "(path/'generated').write_text('test')\n"
+            "print(json.dumps([str(cwd),str(path),os.environ['TESSDATA_PREFIX']]))"
+        )
+        with patch.dict("os.environ", {"TESSDATA_PREFIX": "local-models"}):
+            scratch, cache, models = json.loads(_convert("test", ["-c", source], b"", size=8192))
+        self.assertNotEqual(Path(scratch), Path.cwd())
+        self.assertFalse(Path(scratch).exists())
+        self.assertFalse(Path(cache).exists())
+        self.assertEqual(Path(models), Path.cwd() / "local-models")
 
     def test_failed_thread_start_releases_the_child_and_streams(self):
         spawn = subprocess.Popen

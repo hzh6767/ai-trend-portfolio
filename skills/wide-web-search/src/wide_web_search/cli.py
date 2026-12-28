@@ -31,7 +31,7 @@ from .headline_index import item_page as headline_page
 from .headline_parser import MAX_MATCHES
 from .integrity import verify
 from .leads import KINDS, STATES, lead_page
-from .mentions import SCOPES, mentions
+from .mentions import OCR_FILTERS, SCOPES, mentions
 from .model import MODES, PUBLICATION
 from .pdf_index import STATES as PDF_STATES
 from .pdf_index import items_page as pdf_page
@@ -176,6 +176,9 @@ def parser():
             )
             cmd.add_argument("--map-files", type=int, help="Total sitemap file limit, 0–12 (default 4)")
             cmd.add_argument("--pdf-files", type=int, help="Opt in to 1–4 PDF downloads with Poppler (default 0)")
+            recognition = cmd.add_mutually_exclusive_group()
+            recognition.add_argument("--pdf-ocr", metavar="LANG", help="Use local Tesseract on pages with no text, up to 8 pages per PDF")
+            recognition.add_argument("--pdf-ocr-all", metavar="LANG", help="Also recognize images on pages that have some text, up to 8 pages per PDF")
             cmd.add_argument("--pdf-pages", type=int, help="Physical pages per PDF, 1–40 (default 12)")
             cmd.add_argument("--read-pages", type=int, help="Total article read limit, 0–20 (default 6)")
             cmd.add_argument(
@@ -202,12 +205,17 @@ def parser():
             cmd.add_argument("--id", dest="document", default="", help="D… ID for the per-page audit")
             cmd.add_argument("--matched-term", default="", help="Only actual recorded page matches for this checked term")
             cmd.add_argument("--unquoted", action="store_true", help="Show gaps outside excerpts in the current edition")
+            cmd.add_argument("--needs-ocr", action="store_true", help="Show PDFs with pages still missing text")
+            cmd.add_argument("--has-ocr", action="store_true", help="Show PDFs with recognized text in this edition")
             cmd.add_argument("--needs-context", action="store_true", help="Include mentions near excerpt edges as gaps")
             cmd.add_argument("--status", choices=PDF_STATES, default="")
             cmd.add_argument("--top", type=int, default=20)
             cmd.add_argument("--offset", type=int, default=0)
         if operation == "pdfs":
             cmd.add_argument("--url", default="", help="Single original public HTTPS .pdf URL")
+            recognition = cmd.add_mutually_exclusive_group()
+            recognition.add_argument("--ocr", metavar="LANG", help="Use local Tesseract on pages with no text, e.g. chi_sim+eng, up to 8 pages per PDF")
+            recognition.add_argument("--ocr-all", metavar="LANG", help="Check both the original text and the page image, up to 8 pages per PDF")
             group = cmd.add_mutually_exclusive_group()
             group.add_argument("--file", type=Path, help="Read a local PDF offline with Poppler")
             group.add_argument("--text", type=Path, help="Offline UTF-8 transcript with form-feed page breaks")
@@ -389,6 +397,7 @@ def parser():
             cmd.add_argument("term", help="A name, value, phrase or calendar date")
             cmd.add_argument("--also", action="append", default=[], help="Require another term in the same observation")
             cmd.add_argument("--scope", choices=SCOPES, default="all")
+            cmd.add_argument("--ocr", choices=OCR_FILTERS, default="any", help="Show any, only OCR, or exclude OCR text")
             cmd.add_argument("--dates", choices=("all", "exact"), default="all")
             cmd.add_argument("--top", type=int, default=10)
             cmd.add_argument("--offset", type=int, default=0)
@@ -457,6 +466,8 @@ def publisher_plan(args, audit=None):
             ("terms", args.publisher_terms), ("read_pages", args.read_pages),
             ("map_files", args.map_files), ("timeout", args.publisher_timeout),
             ("pdf_files", args.pdf_files), ("pdf_pages", args.pdf_pages),
+            ("pdf_ocr", args.pdf_ocr if args.pdf_ocr_all is None else args.pdf_ocr_all),
+            ("pdf_ocr_all", True if args.pdf_ocr_all is not None else None),
         ) if value is not None
     }
     if not args.publishers:
@@ -485,7 +496,7 @@ def explore_command(args, folder):
     if args.pdf_files:
         from .pdfs import check_converter
 
-        check_converter()
+        check_converter(args.pdf_ocr if args.pdf_ocr_all is None else args.pdf_ocr_all)
     if args.previous:
         base, plan = continuation(args)
         fresh(folder)
@@ -644,6 +655,7 @@ def execute(args):
         data = pdf_page(
             load(args.run), document=args.document, hosts=[trusted_host(h) for h in args.hosts],
             matched_term=args.matched_term, unquoted=args.unquoted, needs_context=args.needs_context,
+            needs_ocr=args.needs_ocr, has_ocr=args.has_ocr,
             status=args.status, limit=args.top, offset=args.offset,
         )
         if args.json:
@@ -653,11 +665,20 @@ def execute(args):
         for item in data["items"]:
             pages = f"{item['checked_pages']}/{item.get('pages', '?')}"
             print(f"  {item['id']} · {item['state']} · {pages} pages · {item['url']}")
+            if item.get("blank_pages"):
+                print(f"    No text on {item['blank_pages']} pages · first pages " + ", ".join(map(str, item["blank_examples"])))
+            if item.get("ocr_attempts"):
+                print(f"    OCR · {item['ocr_pages']} pages · {item['ocr_weak_pages']} with uncertain words"
+                      f" · {item['ocr_failed']} failed attempts · verify against original pages")
+            if item.get("ocr_number_pages"):
+                print("    OCR numbers differ on pages " + ", ".join(map(str, item["ocr_number_pages"])))
             if item.get("next_context"):
                 gap = item["next_context"]
                 print(f"    {item['missing_occurrences']} uncovered · {item['edge_occurrences']} near edges"
                       f" · {gap['term']} · page {gap['page']}"
                       f" · #{gap['ordinal']} · use pdfs --recover N with the same source")
+                if gap.get("ocr_languages"):
+                    print("    OCR languages for this reading · " + " or ".join(gap["ocr_languages"]))
             for origin in item["origins"]:
                 print(f"    {origin.get('ref') or origin['source']} · {origin['title']}")
             for check in item.get("term_pages", []):
@@ -667,6 +688,11 @@ def execute(args):
                 print(f"    {check['term']} · page {check['page']} · {check['quoted']}/{check['total']} in excerpts{tail}")
         for record in data.get("pdf_reads", []):
             print(f"  {record['ref']} · {record['method']} · {record.get('reason', record['status'])}")
+            if "ocr" in record:
+                scan = record["ocr"]
+                for attempt in scan["pages"]:
+                    print(f"    OCR {scan['languages']} · {attempt['edge']} px · page {attempt['page']} · {attempt.get('reason', attempt['status'])}"
+                          f" · {attempt.get('low_confidence', 0)} uncertain words")
             for term, pages in record.get("matches", {}).items():
                 print(f"    {term} · pages " + ", ".join(map(str, pages)))
         if data["next_offset"] is not None:
@@ -777,6 +803,8 @@ def execute(args):
             for row in result["leads"]:
                 example = row["example"]
                 print(f"[{row['kind']} · {row['status']}] {row['term']} · {row['hosts']} hosts")
+                if example.get("pdf", {}).get("ocr"):
+                    print(f"  OCR · check the original page {example['page']}")
                 print(f"  {example['field']} · {example['url']}\n  {example['text']}")
                 for text in row["queries"]:
                     print(f"  Query · {text}")
@@ -787,7 +815,7 @@ def execute(args):
         return 0
     if command == "mentions":
         result = mentions(
-            load(args.run), args.term, also=args.also, scope=args.scope, dates=args.dates,
+            load(args.run), args.term, also=args.also, scope=args.scope, dates=args.dates, ocr=args.ocr,
             limit=args.top, offset=args.offset, batch=args.batch, change=args.change,
             window=args.window, publication=args.publication, window_only=args.window_only,
             window_change=args.window_change, feed=args.feed, feed_change=args.feed_change,
@@ -803,6 +831,8 @@ def execute(args):
             for row in result["observations"]:
                 origin = f" · {row['batch']} #{row['original_hit']}" if row.get("batch") else ""
                 print(f"[{row['result_id']} / {row['hit_id']}{origin}] {row['source']} · {row['url']}")
+                if row.get("pdf", {}).get("ocr"):
+                    print(f"  OCR · check the original page {row['page']}")
                 for field in row["fields"]:
                     location = " · " + field["locator"] if field.get("locator") else ""
                     print(f"  {field['field']} · {field['status']}{location}\n  {field['text']}")
@@ -853,9 +883,13 @@ def execute(args):
                         if h.get("window_id"):
                             address += " · " + h["window_id"]
                         print(f"  {address} · {h['source']} · {h['title']}")
+                        if h.get("pdf", {}).get("ocr"):
+                            print(f"  OCR · check the original page {h['page']}")
                         print("  " + (h["quote"] or h["snippet"] or h["url"]))
                     if item.get("evidence"):
                         e = item["evidence"]
+                        if e.get("pdf", {}).get("ocr"):
+                            print(f"  OCR · check the original page {e['page']}")
                         print(f"  {e['source']} · {e['field']} · {e['status']} · {e['text']}")
         return 0
     if command == "verify":
@@ -915,6 +949,7 @@ def execute(args):
                 load(args.run), file=args.file, text=args.text, hosts=args.hosts, url=args.url,
                 terms=args.terms, pages=args.pages, first=args.first, limit=args.limit, timeout=args.timeout,
                 occurrence=args.occurrence, recover=args.recover,
+                ocr=args.ocr if args.ocr_all is None else args.ocr_all, ocr_all=args.ocr_all is not None,
             )
         elif command == "sitemaps":
             from .sitemaps import read_sitemaps
@@ -1013,6 +1048,11 @@ def execute(args):
         if "pdf_coverage" in info:
             pdfs = info["pdf_coverage"]
             print(f"PDF · {pdfs['documents']} files · {pdfs['excerpts']} excerpts · {pdfs['failed']} failed checks")
+            if pdfs.get("ocr_attempts"):
+                print(f"  OCR · {pdfs['ocr_recognized']}/{pdfs['ocr_attempts']} attempts returned text"
+                      f" · {pdfs['ocr_excerpts']} machine-read excerpts · verify against the original")
+            if pdfs.get("ocr_number_pages"):
+                print(f"  Verify numbers · {pdfs['ocr_number_pages']} pages differ between OCR readings")
             if pdfs.get("missing_occurrences") or pdfs.get("edge_occurrences"):
                 print(f"  {pdfs['missing_occurrences']} outside excerpts · {pdfs['edge_occurrences']} near edges"
                       " · inspect pdf-items RUN --needs-context")

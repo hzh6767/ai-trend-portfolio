@@ -175,6 +175,10 @@ The limits are 64 KiB of UTF-8 snapshot content per call, 128 KiB per protocol l
 
 Filter by `publisher_group` in `search_page`, `search_evidence` or `search_mentions`. Use `additional` for the net additions beyond non-publisher sources, or `known` for the overlap with them. The mutually exclusive groups for new URLs are `feed_only`, `headline_only`, `sitemap_only`, `both` (feeds and list pages only), `feed_sitemap`, `headline_sitemap` and `all_three`. Reading an article leaves its discovery group unchanged. Use `publisher_coverage` for totals. The comparison for each channel has a different baseline.
 
+### Check a scanned attachment
+
+Use the [local OCR workflow](ocr.md) in the CLI when page images are available. The MCP server cannot open a local PDF, download a publisher attachment or start an OCR process. For runs held in memory, `search_pdf_items` accepts `needs_ocr` for remaining pages without text and `has_ocr` for documents with OCR text. `search_mentions` accepts `ocr` set to `any`, `only` or `exclude`. A supplied transcript remains labeled `local_text` and may itself contain transcription errors. Retain that provenance.
+
 ### Check supplied PDF text
 
 Use the current `run_id` for `search_pdf_items`. It lists eligible document links and previously supplied inputs. A lead does not indicate that the file has been opened. Use `document` with an actual D… ID for all page receipts, including older input editions. Use `matched_term` to request the per-page occurrence totals for a term that was checked.

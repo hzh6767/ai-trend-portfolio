@@ -367,6 +367,30 @@ class PublisherChecks(unittest.TestCase):
         self.assertFalse(preview_continuation(doc, self.plan())["pdf_preview"])
         self.assertEqual(doc.audit["explorations"][-1]["by_host"][0]["next_step"], "queue_empty")
 
+    def test_full_ocr_uses_one_download_for_three_readings(self):
+        plan = PublisherPlan((HOST,), ("Harbour", "HF-27", "HF-99", "7.25 mm"), map_files=0,
+                             read_pages=1, pdf_files=1, pdf_pages=2, pdf_ocr="chi_tra+eng", pdf_ocr_all=True)
+
+        def image(data, number, spec, edge):
+            self.assertEqual(spec, "chi_tra+eng")
+            if number == 2:
+                return "", 0, 0
+            return ("HF-99 report" if edge == 1600 else "HF-99 report 7.25 mm"), 4, 0
+
+        with patch("wide_web_search.pdf_ocr._recognize", side_effect=image):
+            doc = explore(demo(), plan)
+        self.assertEqual(self.requests, [HOME+"robots.txt", HOME, HOME+"report", PDF])
+        self.assertEqual(len(doc.audit["pdf_reads"]), 3)
+        run = doc.audit["explorations"][-1]
+        self.assertEqual([t["with_excerpt"] for t in run["term_checks"]], [1, 0, 0, 0])
+        self.assertEqual(run["by_host"][0]["pdf_reads"], 1)
+        self.assertEqual(run["by_host"][0]["pdf_excerpts"], 3)
+        self.assertLessEqual(len(self.requests), run["plan"]["request_bound"])
+        with tempfile.TemporaryDirectory() as folder:
+            export(doc, Path(folder))
+            saved = load(Path(folder), require_manifest=True)
+        self.assertEqual(preview_continuation(saved, plan)["pdf_preview"], [{"url": PDF, "first_page": 3}])
+
     def test_no_binary_download_by_default(self):
         doc = explore(demo(), self.plan(0))
         self.assertNotIn(PDF, self.requests)

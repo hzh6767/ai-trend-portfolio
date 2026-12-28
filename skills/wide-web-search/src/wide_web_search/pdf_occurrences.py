@@ -39,6 +39,8 @@ def occurrence_coverage(logs, *, digest="", term="", intervals=False):
     for log in logs:
         if log["status"] == "error" or (digest and log["sha256"] != digest):
             continue
+        scan = log.get("ocr", {})
+        images = {r["page"]: r for r in scan.get("pages", []) if r["status"] == "text"}
         for name, positions in log.get("occurrences", {}).items():
             key = term_key(name)
             if wanted and key != wanted:
@@ -56,6 +58,19 @@ def occurrence_coverage(logs, *, digest="", term="", intervals=False):
                 item["ranges"].extend(row["quoted"])
                 item["context_ranges"].extend(row["with_context"])
                 item["refs"].append(log["ref"])
+                if row["page"] in images:
+                    specs = item.setdefault("ocr_languages", [])
+                    if scan["languages"] not in specs:
+                        specs.append(scan["languages"])
+                    scales = item.setdefault("ocr_scales", {}).setdefault(scan["languages"], [])
+                    image = images[row["page"]]
+                    if image["edge"] not in scales:
+                        scales.append(image["edge"])
+                    change = image.get("disagreement")
+                    if change and item.get("ocr_disagreement") != "numbers":
+                        item["ocr_disagreement"] = change
+                elif intervals:
+                    item["native"] = True
     for item in grouped.values():
         count, missing = _covered(item["ranges"], item["total"])
         inner, next_context = _covered(item["context_ranges"], item["total"])
@@ -127,7 +142,7 @@ class Recovery:
     omitted: int
 
 
-def plan_recovery(history, terms, pages, limit):
+def plan_recovery(history, terms, pages, limit, *, ocr=None):
     """Use only stored receipts to choose a single page interval before any download."""
     digest = next((row["sha256"] for row in reversed(history) if row["status"] != "error"), "")
     wanted = {term_key(name) for name in terms}
@@ -137,13 +152,28 @@ def plan_recovery(history, terms, pages, limit):
     ]
     if not remaining:
         raise ValueError("no unquoted or edge-clipped PDF occurrences for this URL, edition and term selection")
-    first = remaining[0]["page"]
+    def layer(row):
+        if row.get("native"):
+            return 0
+        scales = row.get("ocr_scales", {}).get(ocr, [])
+        return scales[0] if scales else None
+
+    # Keep each page on one reproducible layer per pass. The next invocation
+    # will see the updated context ranges and can move to the next reading.
+    eligible = [item for item in remaining if layer(item) is not None]
+    if not eligible:
+        raise ValueError("recover these OCR excerpts with --ocr " + remaining[0]["ocr_languages"][0])
+    eligible.sort(key=lambda item: (item["page"], layer(item)))
+    first = eligible[0]["page"]
+    layers = {}
     names, targets, omitted = {}, {}, set()
     last = first
-    for item in remaining:
+    for item in eligible:
         page = item["page"]
         if page >= first + pages:
             break
+        if layers.setdefault(page, layer(item)) != layer(item):
+            continue
         key = term_key(item["term"])
         if key not in names and len(names) == MAX_TERMS:
             omitted.add(key)

@@ -140,6 +140,7 @@ def _rank(terms: list[str], groups, sites) -> list[dict]:
             records,
             key=lambda h: (
                 bool(h.get("quote")),
+                not h.get("pdf", {}).get("ocr"),
                 h["kind"] not in LINK_TYPES,
                 h["time_match"] == "inside",
                 relevance(h, terms),
@@ -188,6 +189,7 @@ def _rank(terms: list[str], groups, sites) -> list[dict]:
                 "publisher": best.get("publisher", ""),
                 "via": best.get("via", ""),
                 "kind": best["kind"],
+                **({"pdf": best["pdf"], "page": best["page"]} if best.get("pdf") else {}),
                 **({"feed": best["feed"]} if best.get("feed") else {}),
                 **({"headline": best["headline"]} if best.get("headline") else {}),
                 **({"sitemap": best["sitemap"]} if best.get("sitemap") else {}),
@@ -497,6 +499,12 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
             gap("pdf_unread", "Some PDF links have unchecked pages. Inspect pdf-items before continuing.")
         if any(r.get("blank_pages") or r.get("shortened_pages") for r in pdfs["items"]):
             gap("pdf_text", "Some PDF pages lack extracted text or exceed the text limit. Check the original pages.")
+        if pdfs.get("ocr_recognized"):
+            gap("pdf_ocr_review", "OCR can misread words, identifiers, dates and units. Verify against the original page image.")
+        if pdfs.get("ocr_number_pages"):
+            gap("pdf_ocr_numbers", "Two OCR readings disagree on numbers. Check the flagged physical pages before using a figure.")
+        if pdfs.get("ocr_failed"):
+            gap("pdf_ocr_failed", "Local OCR failed on some pages. Inspect the affected page numbers in pdf-items.")
         if any(r.get("missing_occurrences") for r in pdfs["items"]):
             gap("pdf_occurrences", "Some PDF mentions fall outside the retained excerpts. Check term_pages for missing ordinals.")
         if pdfs.get("edge_occurrences"):

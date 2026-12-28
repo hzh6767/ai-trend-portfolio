@@ -210,6 +210,7 @@ def trace(
         review = defaultdict(set)
         mentions = defaultdict(set)
         ids, quoted, context, sources = set(), set(), set(), set()
+        from_ocr, outside_ocr = set(), set()
         for hit, parts, has_subject in observations:
             value = hit["result_id"]
             fields = locate(pattern, parts)
@@ -225,6 +226,7 @@ def trace(
             if not any(item["status"] == "match" for item in fields):
                 continue
             ids.add(value)
+            (from_ocr if hit.get("pdf", {}).get("ocr") else outside_ocr).add(value)
             sources.add(hit["source"])
             if has_subject:
                 context.add(value)
@@ -264,6 +266,7 @@ def trace(
                 "hosts": len(hosts),
                 "with_topic": len(context),
                 "quoted_urls": len(quoted),
+                **({"ocr_urls": len(from_ocr), "ocr_only_urls": len(from_ocr - outside_ocr)} if from_ocr else {}),
                 "sources": sorted(sources),
                 "sample_ids": sample,
                 "completed_tasks": sum(j["status"] in ("ok", "empty") for j in jobs),

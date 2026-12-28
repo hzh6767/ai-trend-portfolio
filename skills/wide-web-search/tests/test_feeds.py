@@ -8,6 +8,9 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
+from tests.test_collections import PRIMARY, SECONDARY, sample
+from tests.test_reader import RULES
+from tests.test_syndication import ATOM, RSS, feed_json
 from wide_web_search.cli import main
 from wide_web_search.combine import combine
 from wide_web_search.demo import demo, update_demo
@@ -21,10 +24,6 @@ from wide_web_search.render import export
 from wide_web_search.summary import page, summary
 from wide_web_search.syndication import MAX_BYTES
 from wide_web_search.transport import FetchError
-
-from .test_collections import PRIMARY, SECONDARY, sample
-from .test_reader import RULES
-from .test_syndication import ATOM, RSS, feed_json
 
 FIRST = "https://example.org/feed.xml"
 

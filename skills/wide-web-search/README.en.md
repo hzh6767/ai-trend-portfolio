@@ -6,7 +6,7 @@ Research public information in several languages, preserve every observation tha
 
 ## Start with a local example
 
-Extract [the 1.10.0 skill ZIP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.10.0/downloads/wide-web-search-v1.10.0/wide-web-search-1.10.0.zip) or enter `skills/wide-web-search` in this repository. Run these commands from that directory.
+Extract [the 1.11.0 skill ZIP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.11.0/downloads/wide-web-search-v1.11.0/wide-web-search-1.11.0.zip) or enter `skills/wide-web-search` in this repository. Run these commands from that directory.
 
 ~~~sh
 python scripts/search.py demo --out research/demo
@@ -25,7 +25,7 @@ python scripts/search.py inspect research/moon --match nasa --json
 python scripts/search.py search --resume research/moon --pages 4 --budget 60 --json
 ~~~
 
-For the [standalone archive](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.10.0/downloads/wide-web-search-v1.10.0/wide-web-search.pyz) replace `python scripts/search.py` with `python wide-web-search.pyz`. A wheel or `python -m pip install .` also installs the `wide-web-search` command.
+For the [standalone archive](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.11.0/downloads/wide-web-search-v1.11.0/wide-web-search.pyz) replace `python scripts/search.py` with `python wide-web-search.pyz`. A wheel or `python -m pip install .` also installs the `wide-web-search` command.
 
 | Mode | Default providers | Request budget | Core pages | Soft deadline |
 | --- | ---: | ---: | ---: | ---: |
@@ -79,6 +79,22 @@ Open `research/pdf/report.html`, choose **English**, then **PDFs**. All 13 pages
 - **Continue and verify.** Repeating an input with the same terms resumes at the first unchecked physical page. Add `--recover 8` to collect up to eight more passages for missing mentions or ones near excerpt edges. Use `--term HF-27 --first-page 3 --occurrence 2` to inspect the second mention on physical page 3. Compare scans, tables and multi-column text with the original.
 
 [Agent integration and limits](references/integration.md#check-supplied-pdf-text) · [Reproduce the measurements or label your own files](references/pdf-evaluation.md)
+
+## Search printed and mixed PDF pages
+
+The extracted ZIP includes a local demonstration. Install current Poppler utilities, Tesseract 5 and the English model. Run the command below and open `research/scan/review.html` to compare the original pages with recorded passages.
+
+~~~sh
+python scripts/try_ocr.py --out research/scan
+~~~
+
+Page 2 is an image. Page 3 has a selectable header above a scanned correction. Page 4 is blank. The script writes `observations.pdf`, the two runs, a standalone comparison and the observed score, including any misses.
+
+- Add `--ocr eng` to `pdfs` to recognize pages with no text layer. Use `--ocr-all eng` to check every page image and preserve searchable headers separately. Both modes check up to eight physical pages per file per pass. The optional models must already be installed.
+- For automatic attachments on a selected publisher, use `--publisher HOST --pdf-files 1 --pdf-ocr eng` or `--pdf-ocr-all eng` with `plan` and `explore`. Recognition runs locally. Multiple readings of one file use the same downloaded bytes.
+- Compare `mentions RUN TERM --ocr only` with `mentions RUN TERM --ocr exclude` to see which claims rely on OCR. Inspect the original image for decimal points, signs and units even if both readings agree.
+
+See the [OCR exercise and limitations](references/ocr.md) and [record fields](references/formats.md#pdf-文档).
 
 ## Find older material in publisher sitemaps
 

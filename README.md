@@ -10,6 +10,10 @@ The ten projects below are self-contained offline CLIs with unit tests and a Pyt
 
 **[Wide Web Search](skills/wide-web-search)** is a standalone agent skill, command-line research tool and local MCP server. Search public web, news and specialist sources across languages. Follow dates, identifiers and measurements into the original records. The CLI can also check named publishers for missing announcements, links, archived articles and PDF attachments. Compare saved runs, see outstanding work and go directly from a matching term to a passage in its source.
 
+**[扫描件核对示例](skills/wide-web-search/references/releases.md)** · 第 2 页写着 21.75 mm，第 3 页将它更正为 19.50 mm。下载离线对照页即可查看两页原图、可复制文字和识别结果。示例数据为虚构记录。
+
+For mixed text and images, the [local OCR walkthrough](skills/wide-web-search/references/ocr.md) shows how to check the whole page and separate machine readings from searchable text. Two passes can still misread the same decimal point. Check the image before citing a figure.
+
 Try two fictional publisher passes offline.
 
 ~~~sh

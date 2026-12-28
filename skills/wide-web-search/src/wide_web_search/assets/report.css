@@ -41,6 +41,7 @@ a:hover{color:#003b6c;text-decoration:underline}
 #detailList .bar{height:3px;background:var(--muted)}
 #detailList .bar[data-level="quote"]{background:var(--sea)}
 #detailList .bar[data-level="none"]{background:#dfc4b5}
+#detailList .bar[data-level="ocr"]{background:#b66a17}
 #detailList .bar[data-level="mention"]{background:#90b7b1}
 #gaps{border:1px solid #dec9ae;background:#fffbf4;border-radius:8px;padding:12px 16px;overflow-wrap:anywhere}
 #gaps summary{font-size:14px;color:#78401f;font-weight:650}
@@ -197,6 +198,11 @@ article:is([data-headline-ref],[data-sitemap-ref]) .evidence{margin-top:8px}
 .pdfEvidence{border-left:3px solid var(--sea);background:var(--paper);margin:12px 0;padding:12px 14px}
 .pdfEvidence blockquote{margin:8px 0;font-size:14px;white-space:pre-wrap;tab-size:4;overflow-wrap:anywhere}
 .pdfEvidence .pdfJump{padding:6px 10px;font-size:13px}
+.ocrNote,.ocrPages{margin:10px 0;padding:10px 12px;background:#fff6e3;color:#6f4315;border-left:3px solid #c38126;border-radius:3px;font-size:13px;overflow-wrap:anywhere}
+.ocrNote,.ocrPages>div{display:flex;align-items:baseline;gap:3px 12px;flex-wrap:wrap}
+.ocrPages>div{margin-top:5px}
+.ocrNote a,.ocrPages a{color:#5c3714;text-decoration:underline;text-underline-offset:3px}
+.ocrPages .note{color:inherit;margin:4px 0}
 .pdfPass summary{cursor:pointer}
 .pdfMentions{background:var(--paper);margin:12px 0;padding:12px 16px;border-radius:8px;overflow-wrap:anywhere}
 .pdfMentions strong{font-size:14px;font-variant-numeric:tabular-nums}

@@ -14,6 +14,7 @@ from .exchange import MAX_LINES, supplementary_count
 from .feed_discovery import MAX_PER_SITE
 from .model import clean, term_key, utc
 from .page_selection import choose, content_queue, signals
+from .pdf_ocr import MAX_OCR_PAGES, languages
 from .publisher_history import refresh
 from .publisher_terms import keywords
 from .reader import PublisherSession, collect_pages, page_queue, trusted_host
@@ -31,6 +32,8 @@ class PublisherPlan:
     timeout: float = 10
     pdf_files: int = 0
     pdf_pages: int = pdfs.DEFAULT_PAGES
+    pdf_ocr: str | None = None
+    pdf_ocr_all: bool = False
 
     def __post_init__(self):
         if not isinstance(self.hosts, (list, tuple)) or not 1 <= len(self.hosts) <= 4:
@@ -50,6 +53,13 @@ class PublisherPlan:
             raise ValueError(f"choose 0–{pdfs.MAX_FILES} PDF files")
         if type(self.pdf_pages) is not int or not 1 <= self.pdf_pages <= pdfs.MAX_PAGES:
             raise ValueError(f"choose 1–{pdfs.MAX_PAGES} pages per PDF")
+        if type(self.pdf_ocr_all) is not bool or (self.pdf_ocr_all and not self.pdf_ocr):
+            raise ValueError("choose a language for full-page OCR")
+        if self.pdf_ocr is not None:
+            languages(self.pdf_ocr)
+            if not self.pdf_files:
+                raise ValueError("--pdf-ocr requires --pdf-files")
+            object.__setattr__(self, "pdf_pages", min(self.pdf_pages, MAX_OCR_PAGES))
         if type(self.timeout) not in (int, float) or not 1 <= self.timeout <= 30:
             raise ValueError("choose a 1–30 second publisher timeout")
         object.__setattr__(self, "hosts", hosts)
@@ -64,6 +74,7 @@ class PublisherPlan:
             "read_pages": self.read_pages,
             "pdf_files": self.pdf_files,
             "pdf_pages": self.pdf_pages,
+            **({"pdf_ocr": self.pdf_ocr, "pdf_ocr_all": self.pdf_ocr_all} if self.pdf_ocr else {}),
             "timeout": self.timeout,
             "policy_files": count,
             "homepages": count,
@@ -76,7 +87,7 @@ def _host(url):
     return urlsplit(url).hostname
 
 
-def _outstanding(doc, hosts, terms, queue):
+def _outstanding(doc, hosts, terms, queue, plan):
     """Count unique paths once per host, never once for each fragment or label."""
     signature = tuple(map(term_key, terms))
     feeds_left = {
@@ -92,7 +103,9 @@ def _outstanding(doc, hosts, terms, queue):
         "feeds_left": Counter(map(_host, feeds_left)),
         "maps_left": Counter(map(_host, maps_left)),
         "pages_left": Counter(map(_host, queue)),
-        "pdfs_left": Counter(_host(item["url"]) for item in pdfs.queue(doc, hosts, terms)[0]),
+        "pdfs_left": Counter(_host(item["url"]) for item in pdfs.queue(
+            doc, hosts, terms, ocr=plan.pdf_ocr, ocr_all=plan.pdf_ocr_all,
+        )[0]),
     }
 
 
@@ -150,7 +163,7 @@ def preview_continuation(doc: Research, plan: PublisherPlan):
     client = PublisherSession(doc.audit, hosts, plan.timeout)
     fresh, queued_feeds, lists = feeds.planned_inputs(doc, client, hosts, plan.terms)
     articles = _articles(doc, client, terms, plan.read_pages)
-    pending_work = _outstanding(doc, hosts, terms, articles.paths)
+    pending_work = _outstanding(doc, hosts, terms, articles.paths, plan)
     known_maps = {key(row["url"], row["terms"]) for row in doc.audit.get("sitemap_checks", [])}
     overview = []
     for host in hosts:
@@ -165,7 +178,9 @@ def preview_continuation(doc: Research, plan: PublisherPlan):
             "planned_feeds": [u for u in queued_feeds if _host(u) == host],
             **{name: counts[host] for name, counts in pending_work.items()},
         })
-    pdf_files, pdf_stopped, pdf_errors = pdfs.queue(doc, hosts, terms, stopped=client.stopped)
+    pdf_files, pdf_stopped, pdf_errors = pdfs.queue(
+        doc, hosts, terms, stopped=client.stopped, ocr=plan.pdf_ocr, ocr_all=plan.pdf_ocr_all,
+    )
     sample = []
     for url, context in choose(doc, client, articles.leads, terms, articles.capacity):
         row = articles.paths[url]
@@ -194,7 +209,8 @@ def _next_step(plan, work, stopped, space):
     if work["pages_left"] and plan.read_pages:
         return "continue" if space >= 3 else "storage_limit"
     if work.get("pdfs_left") and plan.pdf_files:
-        return "continue" if space >= pdfs.MAX_EXCERPTS else "storage_limit"
+        required = pdfs.MAX_EXCERPTS * (1 + int(bool(plan.pdf_ocr)) + int(plan.pdf_ocr_all))
+        return "continue" if space >= required else "storage_limit"
     return "stage_disabled"
 
 
@@ -204,7 +220,7 @@ def _report(before, doc, client, plan, terms, omitted, started, articles):
     for name in ("feeds", "headlines", "sitemaps", "reads", "publisher_checks", "sitemap_checks", "pdf_reads"):
         scope[name] = doc.audit.get(name, [])[len(before.audit.get(name, [])):]
     attempted = {row["url"] for row in scope["reads"]}
-    left = _outstanding(doc, hosts, terms, articles.paths.keys() - attempted)
+    left = _outstanding(doc, hosts, terms, articles.paths.keys() - attempted, plan)
     failed_homes = {r["url"] for r in scope["publisher_checks"] if r["status"] == "error"}
     checked_locations = {key(r["url"], r["terms"]) for r in doc.audit.get("sitemap_checks", [])}
     space = max(0, MAX_LINES - supplementary_count(doc.hits))
@@ -222,6 +238,7 @@ def _report(before, doc, client, plan, terms, omitted, started, articles):
             **{name: sum(_host(r["url"]) == host for r in items) for name, items in scope.items()},
             "pages_with_excerpts": sum(r["status"] == "read" for r in readings),
             "excerpts": sum(r["excerpts"] for r in readings),
+            "pdf_reads": len({r["url"] for r in scope["pdf_reads"] if _host(r["url"]) == host}),
             "pdf_excerpts": sum(r["excerpts"] for r in scope["pdf_reads"] if _host(r["url"]) == host),
             "errors": sum(
                 _host(r["url"]) == host and r["status"] == "error"
@@ -253,6 +270,8 @@ def _report(before, doc, client, plan, terms, omitted, started, articles):
 
 def explore(doc: Research, plan: PublisherPlan, *, progress=None, session=PublisherSession) -> Research:
     """Use one client across all stages and preserve the caller's previous report."""
+    if plan.pdf_ocr:
+        pdfs.check_converter(plan.pdf_ocr)
     started = utc()
     # Reindexing updates nested link and feed records as new passages arrive.
     doc = deepcopy(doc)
@@ -275,7 +294,10 @@ def explore(doc: Research, plan: PublisherPlan, *, progress=None, session=Publis
     if plan.pdf_files:
         if progress:
             progress("PDFs")
-        checked = pdfs.visit_publishers(checked, client, plan.terms, plan.pdf_files, plan.pdf_pages)
+        checked = pdfs.visit_publishers(
+            checked, client, plan.terms, plan.pdf_files, plan.pdf_pages,
+            ocr=plan.pdf_ocr, ocr_all=plan.pdf_ocr_all,
+        )
     run = _report(doc, checked, client, plan, terms, omitted, started, articles)
     checked.audit["explorations"] = [*doc.audit.get("explorations", []), run]
     refresh(checked)

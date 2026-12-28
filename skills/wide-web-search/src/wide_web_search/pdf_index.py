@@ -10,6 +10,7 @@ from .details import phrase
 from .link_reads import stopped_hosts
 from .model import short_id, term_key
 from .pdf_occurrences import MAX_EXCERPTS, MAX_RECOVERY, check_occurrences, occurrence_coverage
+from .pdf_ocr import check_comparison, check_ocr
 from .urls import allowed_pdf, canonical
 
 STATES = ("pending", "partial", "read", "no_match", "needs_text", "error", "deferred")
@@ -103,7 +104,7 @@ def _check_receipt(log, quotes):
     ):
         raise ValueError("invalid PDF receipt")
     if log["status"] == "error":
-        if quotes or not log.get("reason"):
+        if quotes or "ocr" in log or not log.get("reason"):
             raise ValueError("inconsistent failed PDF read")
         return
     start, last, pages = (log[k] for k in ("first_page", "last_page", "pages"))
@@ -144,6 +145,7 @@ def _check_receipt(log, quotes):
         covered.update(pdf["terms"])
         pdf["ref"] = log["ref"]
     check_occurrences(log, quotes)
+    check_ocr(log, quotes)
     if log["unquoted_terms"] != [t for t in terms if t in matches and t not in covered]:
         raise ValueError("inconsistent PDF excerpt coverage")
     expected = "matched" if matches else "no_match"
@@ -159,7 +161,7 @@ def _receipts(audit, hits):
         if hit.get("kind") == "pdf_excerpt" or "pdf" in hit:
             index[hit.get("batch"), hit["pdf"]["key"]].append(hit)
     labels = {part["id"] for part in audit.get("batches", [])}
-    counters, seen = Counter(), set()
+    counters, seen, originals = Counter(), set(), {}
     for log in audit.get("pdf_reads", []):
         batch = log.get("batch")
         key = batch, log["key"]
@@ -170,10 +172,64 @@ def _receipts(audit, hits):
         log["ref"] = (batch + "/" if batch else "") + f"P{counters[batch]}"
         quotes = index.pop(key, [])
         _check_receipt(log, quotes)
+        check_comparison(log, originals)
+        if log.get("ocr", {}).get("crosschecked"):
+            originals[key] = log
         log["hit_ids"] = [q["id"] for q in quotes]
         yield log
     if index:
         raise ValueError("PDF excerpt has no corresponding page receipt")
+
+
+def _page_sets(rows):
+    """A successful extraction resolves an earlier blank of the same edition and terms."""
+    checked, readable = set(), set()
+    for row in rows:
+        pages = range(row["first_page"], row["last_page"] + 1)
+        checked.update(pages)
+        readable.update(set(pages).difference(row["blank_pages"]))
+    return checked, checked - readable
+
+
+def next_slice(logs, terms, method, limit, *, digest="", ocr="", ocr_all=False):
+    """Use the same physical interval for a dry run, publisher fetch or local resume."""
+    valid = [r for r in logs if r["status"] != "error" and r["method"] == method]
+    if not digest and valid:
+        digest = valid[-1]["sha256"]
+    keys = term_set(terms)
+    selected = [r for r in valid if r["sha256"] == digest and "recovery_limit" not in r
+                and term_set(r["terms"]) == keys]
+    if not selected:
+        return 1, limit
+    pages = selected[-1]["pages"]
+    if any(row["pages"] != pages for row in selected):
+        raise ValueError("inconsistent PDF page counts for the same bytes")
+    checked, blank = _page_sets(selected)
+    previous = checked
+    if ocr:
+        # Skip both unrecoverable images and truly empty pages after a try with
+        # this language selection. A new model order can change the result.
+        tried = {item["page"] for row in selected if row.get("ocr", {}).get("languages") == ocr
+                 for item in row["ocr"]["pages"]}
+        checked = tried if ocr_all else checked - (blank - tried)
+    start = next((n for n in range(1, len(checked) + 2) if n not in checked), None)
+    if start > pages:
+        return None, 0
+    end = min(pages + 1, start + limit)
+    stop = next((n for n in range(start + 1, end) if n in checked
+                 or (ocr_all and (n in previous) != (start in previous))), end)
+    return start, stop - start
+
+
+def checked_before(history, log, digest, start, count):
+    """A full image pass can reuse existing text layer checks in this interval."""
+    terms = term_set(log["terms"])
+    missing = set(range(start, start + count))
+    for row in history:
+        if (row["status"] != "error" and row["sha256"] == digest and row["method"] == log["method"]
+                and "recovery_limit" not in row and term_set(row["terms"]) == terms):
+            missing.difference_update(range(row["first_page"], row["last_page"] + 1))
+    return not missing
 
 
 def progress(logs, terms=None, *, digest="", method=""):
@@ -196,12 +252,11 @@ def progress(logs, terms=None, *, digest="", method=""):
     pages = latest["pages"]
     language = term_set(latest["terms"])
     selected = [log for log in selected if term_set(log["terms"]) == language]
-    checked, blank, shortened, matched, quoted = set(), set(), set(), set(), set()
+    checked, blank = _page_sets(selected)
+    shortened, matched, quoted = set(), set(), set()
     for log in selected:
         if log["pages"] != pages:
             raise ValueError("inconsistent PDF page counts for the same bytes")
-        checked.update(range(log["first_page"], log["last_page"] + 1))
-        blank.update(log["blank_pages"])
         shortened.update(log["shortened_pages"])
         matched.update(term_set(log["matches"]))
         quoted.update(term_set(log["matches"]) - term_set(log["unquoted_terms"]))
@@ -222,6 +277,7 @@ def progress(logs, terms=None, *, digest="", method=""):
     return {
         "state": state, "pages": pages, "checked_pages": len(checked), "next_page": next_page,
         "blank_pages": len(blank), "shortened_pages": len(shortened),
+        **({"blank_examples": sorted(blank)[:8]} if blank else {}),
         "terms": latest["terms"], "sha256": digest, "method": latest["method"],
         "matched_terms": [t for t in latest["terms"] if term_key(t) in matched],
         "unquoted_terms": [t for t in latest["terms"] if term_key(t) in matched - quoted],
@@ -256,6 +312,16 @@ def coverage(audit, hits):
         logs = by_url[url]
         item.update(progress(logs))
         if item.get("sha256"):
+            attempts = [r for row in logs if row.get("sha256") == item["sha256"]
+                        for r in row.get("ocr", {}).get("pages", [])]
+            if attempts:
+                scanned = {r["page"] for r in attempts if r["status"] == "text"}
+                weak = {r["page"] for r in attempts if r.get("low_confidence")}
+                changed = {r["page"] for r in attempts if r.get("disagreement")}
+                numbers = {r["page"] for r in attempts if r.get("disagreement") == "numbers"}
+                item.update(ocr_changed_pages=len(changed), ocr_number_pages=sorted(numbers),
+                            ocr_pages=len(scanned), ocr_attempts=len(attempts), ocr_weak_pages=len(weak),
+                            ocr_failed=sum(r["status"] == "error" for r in attempts))
             summary = occurrence_coverage(logs, digest=item["sha256"])
             missing = [r for r in summary if r["first_unquoted"]]
             gaps = [r for r in summary if r["first_context_gap"]]
@@ -278,6 +344,7 @@ def coverage(audit, hits):
                     gap = gaps[0]
                     item["next_context"] = {
                         "term": gap["term"], "page": gap["page"], "ordinal": gap["first_context_gap"],
+                        **({"ocr_languages": gap["ocr_languages"]} if gap.get("ocr_languages") else {}),
                     }
                 if missing:
                     gap = missing[0]
@@ -295,7 +362,13 @@ def coverage(audit, hits):
     receipts = audit.get("pdf_reads", [])
     omitted = sum(row.get("pdf_links_omitted", 0)
                   for group in ("headlines", "reads") for row in audit.get(group, []))
+    attempts = [r for row in receipts for r in row.get("ocr", {}).get("pages", [])]
     return {
+        **({"ocr_attempts": len(attempts), "ocr_excerpts": sum("ocr" in h.get("pdf", {}) for h in hits),
+            "ocr_new_excerpts": sum(row["excerpts"] for row in receipts if row.get("ocr", {}).get("compared_to")),
+            "ocr_number_pages": sum(len(item.get("ocr_number_pages", [])) for item in items.values()),
+            "ocr_failed": sum(r["status"] == "error" for r in attempts),
+            "ocr_recognized": sum(r["status"] == "text" for r in attempts)} if attempts else {}),
         "omitted_links": omitted,
         "documents": len(items), "states": dict(Counter(item["state"] for item in items.values())),
         "reads": len(receipts), "failed": sum(log["status"] == "error" for log in receipts),
@@ -306,7 +379,7 @@ def coverage(audit, hits):
     }
 
 def items_page(doc, *, status="", hosts=(), document="", matched_term="", unquoted=False,
-               needs_context=False, limit=20, offset=0):
+               needs_context=False, needs_ocr=False, has_ocr=False, limit=20, offset=0):
     """Inspect saved PDF leads and their per-page records offline."""
     if status and status not in STATES:
         raise ValueError("unknown PDF state")
@@ -324,6 +397,8 @@ def items_page(doc, *, status="", hosts=(), document="", matched_term="", unquot
         if ((document and row["id"] != document) or (status and row["state"] != status)
                 or (unquoted and not row.get("missing_occurrences"))
                 or (needs_context and not row.get("next_context"))
+                or (needs_ocr and not row.get("blank_pages"))
+                or (has_ocr and not row.get("ocr_pages"))
                 or (hosts and row["host"] not in hosts)):
             continue
         if document or matched_term:

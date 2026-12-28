@@ -3,26 +3,16 @@
 from __future__ import annotations
 
 import hashlib
-import re
 from collections import defaultdict
 
 from .calendar_dates import Day, occurrences
 from .details import phrase
-from .model import clean, term_key
+from .model import term_key
 from .offsets import TextOffsets
+from .pdf_extract import MAX_PAGE_CHARS, page_text
 from .pdf_occurrences import CONTEXT, MAX_EXCERPTS, merged_intervals
 from .reader import excerpt
 from .transport import FetchError
-
-MAX_PAGE_CHARS = 200_000
-# Avoid combining adjacent numeric columns into a thousands-grouped amount.
-COLUMNS = re.compile(r"\t+| {3,}|(?<=\d) *\n *(?=\d)")
-
-
-def page_text(value):
-    """Normalize line wrapping and whitespace without crossing page boundaries."""
-    parts = (clean(item, MAX_PAGE_CHARS) for item in COLUMNS.split(value))
-    return "\t".join(part for part in parts if part)
 
 
 def _spans(pattern, text):
@@ -86,12 +76,13 @@ def _sample_spans(pattern, text, focus, *, excluded=(), limit=MAX_EXCERPTS):
     return count, list(dict.fromkeys([*first, *groups.values()]))
 
 
-def inspect_pages(pages, terms, *, occurrence=None, recovery=None):
+def inspect_pages(pages, terms, *, occurrence=None, recovery=None, baseline=None):
     """Record exact page and ordinal coverage even if the excerpt budget runs out."""
     if occurrence is not None and (
         type(occurrence) is not int or occurrence < 1 or len(terms) != 1 or len(pages.text) != 1
     ):
         raise ValueError("choose a single term, page and positive occurrence")
+    earlier = {(r["page"], name): r["total"] for name, rows in (baseline or {}).items() for r in rows}
     limit = recovery.limit if recovery else MAX_EXCERPTS
     targets = dict(recovery.targets) if recovery else {}
     patterns = {term: phrase(term) for term in terms}
@@ -121,7 +112,7 @@ def inspect_pages(pages, terms, *, occurrence=None, recovery=None):
             )
             if previous and total != previous["total"]:
                 raise FetchError("pdf_match_count_changed")
-            if not total:
+            if total <= earlier.get((page, term), 0):
                 continue
             matched[term].append(page)
             counts[term].append({"page": page, "total": total, "text_sha256": fingerprint})

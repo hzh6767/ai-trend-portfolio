@@ -6,7 +6,7 @@
 
 ## 三分钟上手
 
-下载 [wide-web-search-1.10.0.zip](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.10.0/downloads/wide-web-search-v1.10.0/wide-web-search-1.10.0.zip)，解压后进入 `wide-web-search`。也可以直接进入本仓库的 `skills/wide-web-search`。
+下载 [wide-web-search-1.11.0.zip](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.11.0/downloads/wide-web-search-v1.11.0/wide-web-search-1.11.0.zip)，解压后进入 `wide-web-search`。也可以直接进入本仓库的 `skills/wide-web-search`。
 
 ~~~sh
 python scripts/search.py demo --out research/demo
@@ -15,7 +15,7 @@ python scripts/search.py search "月球探测" --alias "lunar exploration" --sit
 
 第一条命令用虚构数据生成离线示例。第二条会把公开检索词发给所选服务。打开输出目录里的 **report.html**，可以筛选来源、展开原始摘要、查找弱相关线索，或者切换到“搜索记录”看哪些查询失败了。报告自带中英文界面，可以离线打开。
 
-也可以直接使用 [单文件程序 wide-web-search.pyz](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.10.0/downloads/wide-web-search-v1.10.0/wide-web-search.pyz)。下载后建议核对 [SHA-256 校验值](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.10.0/downloads/wide-web-search-v1.10.0/SHA256SUMS.txt)。
+也可以直接使用 [单文件程序 wide-web-search.pyz](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.11.0/downloads/wide-web-search-v1.11.0/wide-web-search.pyz)。下载后建议核对 [SHA-256 校验值](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.11.0/downloads/wide-web-search-v1.11.0/SHA256SUMS.txt)。
 
 ~~~sh
 python wide-web-search.pyz search "詹姆斯·韦伯太空望远镜" --alias "James Webb Space Telescope" --mode exhaustive --out research/webb
@@ -73,6 +73,23 @@ python scripts/evaluate_pdfs.py research/pdf-next --labels examples/pdf-labels.j
 - **续查与核对**　重复同一输入和检索词可接着查未读页面。加 `--recover 8` 可补查最多 8 条未摘录或靠近摘录边缘的命中。用 `--term HF-27 --first-page 3 --occurrence 2` 单独核对第 3 页第 2 次出现的位置。页码按文件顺序计算。扫描件、分栏或表格要对照原页。
 
 [数据格式及上限](references/formats.md#pdf-文档) · [MCP 接入](references/integration.md#check-supplied-pdf-text) · [复现实验和自行标注](references/pdf-evaluation.md)
+
+## 检索扫描件和图片里的更正
+
+下载完整 Skill 后，安装带 `pdftoppm` 的 Poppler、Tesseract 5 和所需的语言包。下面的示例只需要英文模型，所有页面都在本机生成。
+
+~~~sh
+python scripts/try_ocr.py --out research/scan
+~~~
+
+打开 `research/scan/review.html`。第 2 页是图像，第 3 页有可复制的页眉，图片正文更正了第 2 页的数据。切换页面可以对照原图、普通提取和机器识别结果。第 4 页特意留白。脚本会把实际得分和漏掉的项目写进 `score.json`。
+
+- **原页没有文字**　给 `pdfs` 加 `--ocr chi_sim+eng`。它会优先补查同一文件和查词组合中没有文字的页面，也会在后续未读页上使用 OCR。
+- **页眉可复制，正文是扫描件**　改用 `--ocr-all chi_sim+eng`。它会单独检索原文字层和整张页面，保留各自的出处。每次最多检查 8 个物理页。识别在本机完成，程序不会下载模型。
+- **自动查附件**　在 `plan` 和 `explore` 中使用 `--publisher HOST --pdf-files 1 --pdf-ocr-all chi_sim+eng`。只想补无文字页时用 `--pdf-ocr`。在线读取沿用指定主机、访问规则和请求上限。
+- **避免把 OCR 当成已核实事实**　在「PDF 文档」筛选“数字有分歧”的页面。对同一个词分别运行 `mentions RUN 关键词 --ocr only` 和 `mentions RUN 关键词 --ocr exclude`，看哪些证据完全依赖机器识别。两次识别也可能同时漏掉小数点。
+
+[可复现示例、识别条件与局限](references/ocr.md) · [文件和检查记录](references/formats.md#pdf-文档)
 
 ## 从站点地图补查旧文章
 

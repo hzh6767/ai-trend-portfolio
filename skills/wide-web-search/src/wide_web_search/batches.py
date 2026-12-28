@@ -183,6 +183,8 @@ def provenance(hit):
               "window_id", "window", "window_match", "window_only", "original_time_match",
               "window_change", "comparison_hit_id", "different_fields", "metadata_only", "feed", "headline", "sitemap")
     result = {key: hit[key] for key in fields if key in hit}
+    if hit.get("pdf"):
+        result.update(pdf=hit["pdf"], page=hit["page"])
     when = hit.get("original_time_match", hit.get("time_match"))
     if hit.get("feed") or hit.get("window") or hit.get("sitemap") or when not in (None, "any"):
         for key in ("published", "date_kind", "time_match"):

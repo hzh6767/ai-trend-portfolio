@@ -72,6 +72,8 @@ def page(
     for row in rows[offset : offset + limit]:
         item = {key: row[key] for key in fields}
         item["observations"] = len(row["hits"])
+        if row.get("pdf"):
+            item.update(pdf=row["pdf"], page=row["page"])
         for key in ("metadata_only", "feed", "headline", "sitemap", "publisher_group"):
             if row.get(key):
                 item[key] = row[key]

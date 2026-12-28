@@ -21,7 +21,7 @@ from .headline_index import PUBLISHER_GROUPS
 from .headline_index import item_page as headline_page
 from .headlines import from_snapshots as headline_snapshots
 from .leads import KINDS, STATES, lead_page
-from .mentions import SCOPES, mentions
+from .mentions import OCR_FILTERS, SCOPES, mentions
 from .model import LANGUAGES, PUBLICATION
 from .pdf_index import STATES as PDF_STATES
 from .pdf_index import items_page as pdf_page
@@ -221,10 +221,11 @@ def tools(allowed):
             "search_pdf_items",
             "List PDF leads from this run. Pass a document D… ID for page receipts, versions, "
             "unquoted terms and hit IDs. Set needs_context for absent or clipped phrases and unquoted for "
-            "absent excerpts only. Empty text can indicate scans. "
+            "absent excerpts only. Use needs_ocr for pages with no text and has_ocr for recognized text. "
             "No network or file access.",
             {
                 **run, "document": string(32), "matched_term": string(120), "unquoted": {"type": "boolean"},
+                "needs_ocr": {"type": "boolean"}, "has_ocr": {"type": "boolean"},
                 "needs_context": {"type": "boolean"}, "status": {"type": "string", "enum": list(PDF_STATES)},
                 "offset": number(0, 1000000), "limit": number(1, 20),
             },
@@ -271,12 +272,14 @@ def tools(allowed):
         ),
         tool(
             "search_mentions",
-            "Find any phrase or date in saved text and quotes. Optional co-terms must occur in the same observation. No network access.",
+            "Find a phrase or date in saved text and quotes. Co-terms share one observation. "
+            "Use ocr=exclude to check for other evidence or ocr=only for machine-read pages. No network access.",
             {
                 **run, **filters,
                 "term": string(120),
                 "also": array(string(120), 6),
                 "scope": {"type": "string", "enum": list(SCOPES)},
+                "ocr": {"type": "string", "enum": list(OCR_FILTERS)},
                 "dates": {"type": "string", "enum": ["all", "exact"]},
                 "limit": number(1, 20),
                 "offset": number(0, 1000000),

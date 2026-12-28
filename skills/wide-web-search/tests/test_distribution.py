@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -34,6 +35,11 @@ class Distribution(unittest.TestCase):
             cwd=cls.root, input=input_text, capture_output=True,
             encoding="utf-8", check=True, timeout=40,
         ).stdout
+
+    def test_pdf_help_separates_input_from_image_options(self):
+        help_text = " ".join(self.invoke(self.dist / APP, "pdfs", "--help").split())
+        self.assertIn("[--ocr LANG | --ocr-all LANG]", help_text)
+        self.assertIn("[--file FILE | --text TEXT]", help_text)
 
     def test_release_files_have_stable_checksums(self):
         lines = []
@@ -265,6 +271,35 @@ class Distribution(unittest.TestCase):
         detail = json.loads(self.invoke(app, "inspect", folder, "--feed", "F1#2", "--json"))
         self.assertIn("7.2 m/s", detail["results"][0]["matching_hit"]["snippet"])
         self.assertTrue(json.loads(self.invoke(app, "verify", folder, "--json"))["ok"])
+
+    @unittest.skipUnless(all(shutil.which(name) for name in ("tesseract", "pdfinfo", "pdftotext", "pdftoppm")),
+                         "install local OCR tools to exercise the generated fixture")
+    def test_printed_fixture_runs_from_the_unpacked_skill(self):
+        from wide_web_search.pdf_ocr import require_ocr
+
+        try:
+            require_ocr("eng")
+        except ValueError as exc:
+            self.skipTest(str(exc))
+        folder = self.root / "printed"
+        with ZipFile(self.dist / SKILL) as archive:
+            archive.extractall(folder)
+        sample = folder / "result"
+        report = json.loads(self.invoke(folder/"wide-web-search/scripts/try_ocr.py", "--out", sample))
+        self.assertEqual(report["before"]["expected"], 9)
+        self.assertEqual(report["before"]["in_excerpts"], 3)
+        self.assertGreater(report["with_ocr"]["in_excerpts"], 3)
+        self.assertIn(4, report["with_ocr"]["pages_without_text"])
+        content = (sample / "observations.pdf").read_bytes()
+        self.assertEqual(hashlib.sha256(content).hexdigest(), report["sha256"])
+        html = (sample / "review.html").read_text(encoding="utf-8")
+        self.assertNotIn("@@", html)
+        self.assertEqual(html.count("data:image/png;base64,"), 4)
+        self.assertIn("data:application/pdf;base64,", html)
+        self.assertNotIn("<script", html)
+        self.assertNotIn("https://", html)
+        checked = json.loads(self.invoke(self.dist / APP, "pdf-items", sample / "with-ocr", "--has-ocr", "--json"))
+        self.assertEqual(checked["total"], 1)
 
     def test_pdf_evaluation_distinguishes_counts_from_contexts(self):
         with ZipFile(self.dist / SKILL) as archive:

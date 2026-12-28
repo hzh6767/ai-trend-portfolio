@@ -95,6 +95,7 @@ class Lead:
     sources: set = field(default_factory=set)
     responses: set = field(default_factory=set)
     count: int = 0
+    ocr_observations: int = 0
 
     def rank(self):
         return (
@@ -151,7 +152,8 @@ def collect(cfg: Settings, hits, *, annotate=False, names=(), checklist=None, ke
                 if index not in candidates and len(candidates) >= MAX_LEADS:
                     overflow += 1
                     continue
-                preference = (key not in topical, {"quote": 0, "title": 1, "snippet": 2}[key])
+                image = bool(hit.get("pdf", {}).get("ocr"))
+                preference = (image, key not in topical, {"quote": 0, "title": 1, "snippet": 2}[key])
                 proof = {"hit_id": hit.get("id", number), "field": key}
                 if index not in candidates:
                     candidates[index] = Lead(kind, token, len(candidates), proof, preference)
@@ -166,6 +168,7 @@ def collect(cfg: Settings, hits, *, annotate=False, names=(), checklist=None, ke
                 if hit.get("angle") in LEAD_ANGLES:
                     entry.responses.add((hit["task"], hit["result_id"]))
                 entry.count += 1
+                entry.ocr_observations += image
             else:
                 continue
             break
@@ -301,6 +304,8 @@ def summarize(cfg, jobs, hits, *, names=(), checklist=None, batches=()):
             "origin": query.origin, "queries": spellings,
             "status": status, "urls": len(lead.links), "hosts": len(lead.hosts),
             "observations": lead.count, "example": lead.proof,
+            **({"ocr_observations": lead.ocr_observations, "ocr_only": lead.count == lead.ocr_observations}
+               if lead.ocr_observations else {}),
             "planned_tasks": len(rows), "completed_tasks": done,
             "returned_urls": len(returned),
             "new_matching_urls": len(matches - baseline),

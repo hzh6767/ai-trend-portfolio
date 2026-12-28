@@ -1,8 +1,34 @@
-# Wide Web Search 1.10.0
+# Wide Web Search 1.11.0
 
-[Skill ZIP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.10.0/downloads/wide-web-search-v1.10.0/wide-web-search-1.10.0.zip) · [Python CLI / MCP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.10.0/downloads/wide-web-search-v1.10.0/wide-web-search.pyz) · [SHA-256](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.10.0/downloads/wide-web-search-v1.10.0/SHA256SUMS.txt) · [GitHub files](https://github.com/hzh6767/ai-trend-portfolio/tree/releases/wide-web-search-v1.10.0/downloads/wide-web-search-v1.10.0)
+[Skill ZIP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.11.0/downloads/wide-web-search-v1.11.0/wide-web-search-1.11.0.zip) · [Python CLI / MCP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.11.0/downloads/wide-web-search-v1.11.0/wide-web-search.pyz) · [SHA-256](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.11.0/downloads/wide-web-search-v1.11.0/SHA256SUMS.txt) · [GitHub files](https://github.com/hzh6767/ai-trend-portfolio/tree/releases/wide-web-search-v1.11.0/downloads/wide-web-search-v1.11.0)
 
-## 按页核对 PDF
+## 检索扫描件，核对数字和更正
+
+[离线对照页](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.11.0/downloads/wide-web-search-v1.11.0/examples/OCR-Review-Demo.html) · [原始示例 PDF](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.11.0/downloads/wide-web-search-v1.11.0/examples/OCR-Observations.pdf) · [示例校验值](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.11.0/downloads/wide-web-search-v1.11.0/examples/SHA256SUMS.txt)
+
+下载 HTML 后用浏览器打开。示例是虚构的观测记录。第 2 页记录了 21.75 mm，第 3 页把它更正为 19.50 mm。普通提取只读到第 3 页页眉。你可以直接对照两页原图和机器摘录。
+
+- `pdfs --ocr chi_sim+eng` 补查缺少文字的页面。`--ocr-all chi_sim+eng` 同时核对整页图像和可复制文字。每次每份文件最多检查 8 页，保留原网址、物理页码和文件校验值。
+- `plan` 和 `explore` 支持 `--pdf-files 1 --pdf-ocr-all chi_sim+eng`。仅访问指定站点，在本机识别，不上传图像。缺省不开启附件下载或 OCR。
+- 在报告里筛选有数字差异的页面。用 `mentions RUN 关键词 --ocr exclude` 查找其他证据。两种识别尺寸仍可能同时读错小数点，请核对原件。
+
+## Try it offline
+
+The full Skill ZIP includes a four-page example generator. Install current Poppler utilities, Tesseract 5 and English model data to reproduce it. The web comparison above works without installing these tools.
+
+~~~sh
+python scripts/try_ocr.py --out research/scan
+python scripts/search.py pdf-items research/scan/with-ocr --has-ocr --json
+python scripts/search.py mentions research/scan/with-ocr "19.50 mm" --ocr only --json
+~~~
+
+Open `research/scan/review.html`. The reference run retained three of nine expected details before OCR and all nine afterwards. A separate test on 80 synthetic pages still missed some terms. See the [reproduction steps, error counts and limitations](ocr.md).
+
+The standalone Python program supports both OCR modes. The stdio MCP server accepts inline text and never opens local PDFs or runs the converters. Keep the source page with every citation. Web coverage and recognition accuracy are both incomplete.
+
+---
+
+## 上一版的 PDF 核对流程
 
 - 在已有检索记录中整理附件链接和出处。`plan` 可预览 PDF 队列，`explore` 可按指定主机和限额继续读取。
 - 在同一文件里追踪关键词出现在第几页、第几处。`pdf-items --needs-context` 会列出未摘录和靠近摘录边缘的命中。`pdfs --recover 8` 可补查上下文。

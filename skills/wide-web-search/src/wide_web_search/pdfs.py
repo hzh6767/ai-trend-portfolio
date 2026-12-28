@@ -13,9 +13,17 @@ from .catalog import settings
 from .details import phrase
 from .exchange import MAX_LINES, supplementary_count
 from .model import short_id, utc
-from .pdf_extract import MAX_FILE_BYTES, MAX_PAGES, extract, require_poppler
-from .pdf_index import address, label_terms, locator, progress, term_set
+from .pdf_extract import (
+    MAX_FILE_BYTES,
+    MAX_PAGE_CHARS,
+    MAX_PAGES,
+    extract,
+    page_text,
+    require_poppler,
+)
+from .pdf_index import address, checked_before, label_terms, locator, next_slice, term_set
 from .pdf_occurrences import MAX_EXCERPTS, MAX_RECOVERY, plan_recovery
+from .pdf_ocr import MAX_OCR_PAGES, compare_images, markers, recognize, replay_scales, require_ocr
 from .pdf_text import inspect_pages
 from .publisher_terms import keywords
 from .reader import PublisherSession, trusted_host
@@ -25,7 +33,7 @@ MAX_FILES = 4
 DEFAULT_PAGES = 12
 
 
-def check_converter():
+def check_converter(ocr=None):
     try:
         require_poppler()
     except FetchError as exc:
@@ -33,6 +41,8 @@ def check_converter():
             "PDF reading needs Poppler's pdfinfo and pdftotext on PATH. "
             "For page-separated UTF-8 text, use pdfs --text instead"
         ) from exc
+    if ocr is not None:
+        require_ocr(ocr)
 
 
 def _bounds(limit, pages):
@@ -49,24 +59,16 @@ def _history(doc):
     return result
 
 
-def _slice(history, terms, method, digest, first, limit):
-    """Auto-resume the first gap, without repeating a later, already checked slice."""
+def _slice(history, terms, method, digest, first, limit, ocr, ocr_all):
     if first is not None:
         return first, limit
-    known = progress(history, terms, digest=digest, method=method)
-    start = known["next_page"]
+    start, limit = next_slice(history, terms, method, limit, digest=digest, ocr=ocr, ocr_all=ocr_all)
     if start is None:
         raise ValueError("these PDF pages were already checked. Use --first-page for an explicit recheck")
-    keys = term_set(terms)
-    for row in history:
-        if (row["status"] != "error" and "recovery_limit" not in row and row["method"] == method
-                and row["sha256"] == digest and term_set(row["terms"]) == keys
-                and row["first_page"] > start):
-            limit = min(limit, row["first_page"] - start)
     return start, limit
 
 
-def queue(doc, hosts, terms, *, stopped=(), url="", first=None):
+def queue(doc, hosts, terms, *, stopped=(), url="", first=None, ocr=None, ocr_all=False):
     """Plan from saved metadata alone. A local source label is not a fetch instruction."""
     by_url = _history(doc)
     candidates = doc.audit.get("pdf_coverage", {}).get("items", [])
@@ -80,8 +82,8 @@ def queue(doc, hosts, terms, *, stopped=(), url="", first=None):
         history = [row for row in by_url[target] if row["method"] == "publisher"]
         if host not in hosts or not (item["origin_count"] or history):
             continue
-        state = progress(history, terms, method="publisher")
-        if not first and state["next_page"] is None:
+        start, _ = next_slice(history, terms, "publisher", 1, ocr=ocr, ocr_all=ocr_all)
+        if not first and start is None:
             continue
         if host in stopped:
             deferred.append(target)
@@ -93,7 +95,7 @@ def queue(doc, hosts, terms, *, stopped=(), url="", first=None):
         labels = [row["title"] for row in item.get("origins", [])]
         hints = label_terms(target, labels, patterns)
         selected.append({
-            "url": target, "first_page": first or state["next_page"],
+            "url": target, "first_page": first or start,
             **({"target_terms": hints} if hints else {}),
         })
     # Prefer relevant names, then a new first page over another slice on a tie.
@@ -113,15 +115,15 @@ def _validate_focus(terms, first, occurrence, recover, url):
         raise ValueError("a positive occurrence requires a single --term and an explicit --first-page")
 
 
-def _prepare(doc, history, terms, pages, recover):
+def _prepare(doc, history, terms, pages, recover, ocr):
     selected, omitted = keywords(doc.audit, terms)
     if recover is None:
         return selected, omitted, None
-    plan = plan_recovery(history, selected if terms else (), pages, recover)
+    plan = plan_recovery(history, selected if terms else (), pages, recover, ocr=ocr)
     return plan.terms, plan.omitted, plan
 
 
-def _read(doc, data, log, history, first, pages, occurrence=None, recovery=None):
+def _read(doc, data, log, history, first, pages, occurrence, recovery, ocr, ocr_all):
     terms, method = log["terms"], log["method"]
     digest = hashlib.sha256(data).hexdigest()
     if recovery:
@@ -130,12 +132,57 @@ def _read(doc, data, log, history, first, pages, occurrence=None, recovery=None)
             raise FetchError("pdf_edition_changed")
         start, count = recovery.first, recovery.pages
     else:
-        start, count = _slice(history, terms, method, digest, first, pages)
+        start, count = _slice(history, terms, method, digest, first, pages, ocr, ocr_all)
     if occurrence:
         count = 1
         log["requested_occurrence"] = occurrence
     part = extract(data, start, count, text=method == "local_text")
-    proof, quotes = inspect_pages(part, terms, occurrence=occurrence, recovery=recovery)
+    receipts, hits = [], []
+    receipt, alternate = {}, None
+    if ocr:
+        if recovery:
+            # A recheck must reproduce the exact marked pages, even if a
+            # readable header previously hid an image containing the body.
+            scales = replay_scales(recovery, ocr)
+            part, receipt = recognize(data, part, ocr, targets=scales, full=bool(scales), scales=scales)
+            changes = {p: t["ocr_disagreement"] for (p, _), t in recovery.targets.items() if t.get("ocr_disagreement")}
+            for record in receipt["pages"]:
+                if record["page"] in changes:
+                    record["disagreement"] = changes[record["page"]]
+        else:
+            if (ocr_all and not occurrence
+                    and any(page_text(t[:MAX_PAGE_CHARS]) for t in part.text)
+                    and not checked_before(history, log, digest, start, len(part.text))):
+                native = {**log, "key": short_id([log["key"], "native"])}
+                hits.extend(_record(doc, part, native, digest, {}))
+                receipts.append(native)
+            part, receipt = recognize(data, part, ocr, full=ocr_all)
+            if receipt["pages"]:
+                alternate = compare_images(data, part, receipt, log["key"])
+    try:
+        hits.extend(_record(doc, part, log, digest, receipt, occurrence, recovery))
+    except ValueError:
+        if not occurrence or not alternate:
+            raise
+        # A focused mention may be absent at the first size.
+        second, extra = alternate
+        extra.pop("compared_to")
+        hits.extend(_record(doc, second, log, digest, extra, occurrence))
+    receipts.append(log)
+    if alternate and not occurrence:
+        second, extra = alternate
+        check = _log(log["url"], terms, log["omitted_terms"], method, [log["key"], "comparison"])
+        hits.extend(_record(doc, second, check, digest, extra, baseline=log["occurrences"]))
+        receipts.append(check)
+    return receipts, hits
+
+
+def _record(doc, part, log, digest, receipt, occurrence=None, recovery=None, baseline=None):
+    terms, method = log["terms"], log["method"]
+    observed = markers(receipt)
+    proof, quotes = inspect_pages(part, terms, occurrence=occurrence, recovery=recovery, baseline=baseline)
+    if receipt.get("pages"):
+        log["ocr"] = receipt
     log.update(proof, sha256=digest, excerpts=len(quotes), checked_at=utc())
     log["status"] = "matched" if proof["matches"] else "no_match"
     if len(part.text) == len(proof["blank_pages"]):
@@ -156,6 +203,7 @@ def _read(doc, data, log, history, first, pages, occurrence=None, recovery=None)
                 "key": log["key"], "offset": q["offset"], "sha256": digest,
                 "terms": q["terms"], "ordinals": q["ordinals"], "method": method,
                 "context_ordinals": q["context_ordinals"],
+                **({"ocr": observed[q["page"]]} if q["page"] in observed else {}),
             },
         })
     return hits
@@ -181,7 +229,7 @@ def _finish(doc, receipts, hits):
 
 
 def local_pages(doc, data: bytes, url: str, *, terms=(), pages=DEFAULT_PAGES, first=None,
-                text=False, occurrence=None, recover=None):
+                text=False, occurrence=None, recover=None, ocr=None, ocr_all=False):
     """Check a caller-supplied document or UTF-8 transcript without any network access."""
     target = address(url)
     if not target:
@@ -190,29 +238,40 @@ def local_pages(doc, data: bytes, url: str, *, terms=(), pages=DEFAULT_PAGES, fi
     _validate_focus(terms, first, occurrence, recover, url)
     if first is not None and (type(first) is not int or first < 1):
         raise ValueError("choose a positive first page")
+    if ocr_all and not ocr:
+        raise ValueError("choose a language for full-page OCR")
+    if ocr is not None:
+        if text:
+            raise ValueError("--ocr requires a PDF, not a --text transcript")
+        check_converter(ocr)
+        pages = min(pages, MAX_OCR_PAGES)
     history = _history(doc)[target]
-    selected, omitted, recovery = _prepare(doc, history, terms, pages, recover)
+    selected, omitted, recovery = _prepare(doc, history, terms, pages, recover, ocr)
     method = "local_text" if text else "local_pdf"
     log = _log(target, selected, omitted, method, len(doc.audit.get("pdf_reads", [])))
     try:
-        hits = _read(doc, data, log, history, first, pages, occurrence, recovery)
+        records, hits = _read(doc, data, log, history, first, pages, occurrence, recovery, ocr, ocr_all)
     except FetchError as exc:
         if exc.reason == "poppler_unavailable":
             raise ValueError("install Poppler or supply page-separated UTF-8 with --text") from exc
         raise ValueError(f"cannot read the supplied file ({exc.reason})") from exc
-    return _finish(doc, [log], hits)
+    return _finish(doc, records, hits)
 
 
 def visit_publishers(doc, client, terms, limit, pages, *, url="", first=None,
-                     require_work=False, occurrence=None, recover=None):
+                     require_work=False, occurrence=None, recover=None, ocr=None, ocr_all=False):
     """One slice per PDF per invocation, through the same paced publisher session."""
     _bounds(limit, pages)
     _validate_focus(terms, first, occurrence, recover, url)
+    if ocr_all and not ocr:
+        raise ValueError("choose a language for full-page OCR")
+    if ocr is not None:
+        pages = min(pages, MAX_OCR_PAGES)
     history = _history(doc)
-    selected, omitted, recovery = _prepare(doc, history.get(url, ()), terms, pages, recover)
+    selected, omitted, recovery = _prepare(doc, history.get(url, ()), terms, pages, recover, ocr)
     planned, deferred, _ = queue(
         doc, client.hosts, selected, stopped=client.stopped,
-        url=url, first=recovery.first if recovery else first,
+        url=url, first=recovery.first if recovery else first, ocr=ocr, ocr_all=ocr_all,
     )
     if not planned:
         if require_work:
@@ -220,10 +279,12 @@ def visit_publishers(doc, client, terms, limit, pages, *, url="", first=None,
                 raise ValueError("the selected PDF host has stopped. Check its publisher log")
             raise ValueError("no pending PDF pages on these publishers. Check pdf-items or specify a PDF URL")
         return doc
-    max_excerpts = recovery.limit if recovery else MAX_EXCERPTS
+    views = 1 + int(bool(ocr)) + int(bool(ocr_all))
+    max_excerpts = recovery.limit if recovery else MAX_EXCERPTS * views
     receipts, hits = [], []
+    downloads = 0
     for entry in planned:
-        if len(receipts) >= limit:
+        if downloads >= limit:
             break
         target = entry["url"]
         host = urlsplit(target).hostname
@@ -235,11 +296,14 @@ def visit_publishers(doc, client, terms, limit, pages, *, url="", first=None,
             break
         number = len(doc.audit.get("pdf_reads", [])) + len(receipts)
         log = _log(target, selected, omitted, "publisher", number)
-        receipts.append(log)
+        downloads += 1
         try:
             data = client.get(target, ("application/pdf",), size=MAX_FILE_BYTES, pdf=True)
-            hits.extend(_read(doc, data, log, history[target], first, pages, occurrence, recovery))
+            records, excerpts = _read(doc, data, dict(log), history[target], first, pages, occurrence, recovery, ocr, ocr_all)
+            receipts.extend(records)
+            hits.extend(excerpts)
         except FetchError as exc:
+            receipts.append(log)
             log["reason"] = exc.reason
             if host in client.stopped:
                 log["host_stopped"] = True
@@ -249,7 +313,7 @@ def visit_publishers(doc, client, terms, limit, pages, *, url="", first=None,
 
 
 def check_pdfs(doc, *, file: Path | None = None, text: Path | None = None, hosts=(), url="",
-               terms=(), pages=DEFAULT_PAGES, first=None, limit=1, timeout=10, occurrence=None, recover=None):
+               terms=(), pages=DEFAULT_PAGES, first=None, limit=1, timeout=10, occurrence=None, recover=None, ocr=None, ocr_all=False):
     """CLI entry. No remote URL from the report can select a local file or program."""
     _bounds(limit, pages)
     _validate_focus(terms, first, occurrence, recover, url)
@@ -266,15 +330,15 @@ def check_pdfs(doc, *, file: Path | None = None, text: Path | None = None, hosts
         with path.open("rb") as stream:
             payload = stream.read(MAX_FILE_BYTES + 1)
         return local_pages(doc, payload, url, terms=terms, first=first, pages=pages,
-                           text=text is not None, occurrence=occurrence, recover=recover)
+                           text=text is not None, occurrence=occurrence, recover=recover, ocr=ocr, ocr_all=ocr_all)
     if not 1 <= len(hosts) <= 4 or not 1 <= timeout <= 30:
         raise ValueError("choose 1–4 exact publishers and a 1–30 second timeout")
     chosen = {trusted_host(h) for h in hosts}
     target = address(url) if url else ""
     if target and urlsplit(target).hostname not in chosen:
         raise ValueError("--url must be on an explicitly chosen PDF publisher")
-    check_converter()
+    check_converter(ocr)
     return visit_publishers(
         doc, PublisherSession(doc.audit, chosen, timeout), terms, limit, pages,
-        url=target, first=first, require_work=True, occurrence=occurrence, recover=recover,
+        url=target, first=first, require_work=True, occurrence=occurrence, recover=recover, ocr=ocr, ocr_all=ocr_all,
     )

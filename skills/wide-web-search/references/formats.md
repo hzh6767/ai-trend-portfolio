@@ -274,7 +274,18 @@ python scripts/search.py sitemap-items research/next-maps --matched-term "lunar 
 | `term_pages` | 对每个文件版本、词、页码和页面文字校验值，给出总数、已摘录数、带相邻文字的数量、首个缺失和首个需补上下文的序号 |
 | `kind=pdf_excerpt` | 引文、物理页码、清理后文字位置和 `pdf` 对象。`offset` 从 0 起算，`ordinals` 与 `context_ordinals` 为页内从 1 开始的闭区间。合并报告后 `ref` 可能变成 `R2/P1` |
 
-二进制读取需要系统路径中的 `pdfinfo` 和 `pdftotext`。请使用更新过的 Poppler，并在适合处理外来文档的受限环境中检查不熟悉的文件。单份文件最多 12 MiB，总页数不超过 100,000。单次提取结果或整份分页文字最多 6 MiB。每页只检查开头 200,000 字符。每个转换程序最长执行 15 秒。工具不会运行 OCR。分栏、表格、连字符、页眉、扫描件和未能提取的图表都可能掩盖信息。详见[离线测试与标注口径](pdf-evaluation.md)。
+二进制读取需要系统路径中的 `pdfinfo` 和 `pdftotext`。请使用更新过的 Poppler，并在适合处理外来文档的受限环境中检查不熟悉的文件。单份文件最多 12 MiB，总页数不超过 100,000。单次提取结果或整份分页文字最多 6 MiB。每页只检查开头 200,000 字符。每次 Poppler 调用最长执行 15 秒。只有显式选择 OCR 时才会在本地调用 Tesseract，单次识别限时 20 秒。分栏、表格、连字符、页眉、扫描件和未能提取的图表都可能掩盖信息。详见[离线测试与标注口径](pdf-evaluation.md)。
+
+### 图片识别
+
+给 `pdfs` 选择 `--ocr LANG` 或 `--ocr-all LANG`，后者会保留原文字层并核对整页图像。`explore` 中的对应参数为 `--pdf-ocr LANG` 和 `--pdf-ocr-all LANG`。两种模式每轮每份文件最多检查 8 个物理页。单次下载可能对应多个 P 编号，分别记录可复制文字和不同分辨率的识别结果。每种读法默认最多保留 8 条摘录，补查沿用 `--recover` 的额度。详见[示例和实测](ocr.md)。
+
+| 字段 | 用途 |
+| --- | --- |
+| `pdf_reads[].ocr` | 引擎、语言模型、是否整页识别和逐页记录。`edge` 是图像长边像素数。逐页状态为 `text`、`empty` 或 `error`。`crosschecked` 表示尝试过另一种尺寸的页码。`compared_to` 指向同批次的首次识别记录，只列出页内命中次数增加的词 |
+| `pdf.ocr` | 机器摘录随附的语言、尺寸、页面文字校验值、全页词元总数与置信度低于 60 的数量。`disagreement` 可为 `text`、`numbers` 或 `empty`，分别表示文字有差异、数字序列不一致或只有一次读到了文字 |
+| `pdf_coverage.items[].ocr_number_pages` | 最近一版中两次读到的数字序列有差异的页码。可能是栏序、页脚或日期变化，需对照原页。两次读法相同也不能证明数字正确 |
+| `ocr_only_urls` | 当前查词范围内，只在机器摘录中找到这个词的网址数。`mentions --ocr exclude` 会排除所有机器摘录。`--ocr only` 只查看机器摘录 |
 
 ## 文件校验与重建
 

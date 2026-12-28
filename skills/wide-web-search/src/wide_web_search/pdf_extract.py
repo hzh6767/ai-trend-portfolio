@@ -6,15 +6,26 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import threading
 from dataclasses import dataclass
 
+from .model import clean
 from .transport import FetchError
 
 MAX_FILE_BYTES = 12 * 1024 * 1024
 MAX_TEXT_BYTES = 6 * 1024 * 1024
 MAX_PAGES = 40
 MAX_LENGTH = 100_000
+MAX_PAGE_CHARS = 200_000
+# Avoid combining adjacent numeric columns into a thousands-grouped amount.
+COLUMNS = re.compile(r"\t+| {3,}|(?<=\d) *\n *(?=\d)")
+
+
+def page_text(value):
+    """Normalize line wrapping and whitespace without crossing page boundaries."""
+    parts = (clean(item, MAX_PAGE_CHARS) for item in COLUMNS.split(value))
+    return "\t".join(part for part in parts if part)
 
 
 @dataclass(frozen=True)
@@ -24,10 +35,14 @@ class Pages:
     text: tuple[str, ...]
 
 
+def _unavailable(name):
+    return "ocr_unavailable" if name == "tesseract" else "poppler_unavailable"
+
+
 def _program(name):
     path = shutil.which(name)
     if not path:
-        raise FetchError("poppler_unavailable")
+        raise FetchError(_unavailable(name))
     return os.path.abspath(path)
 
 
@@ -40,13 +55,28 @@ def require_poppler():
 def _convert(name, options, data, *, size, timeout=15):
     """Pipe bytes to a fixed utility. No file names, shell, stderr or unbounded stdout."""
     binary = _program(name)
+    # Some platform builds write font caches at a path relative to the
+    # converter's working directory, even with all input and output on pipes.
+    try:
+        with tempfile.TemporaryDirectory(prefix="pdf-read-") as root:
+            workdir = os.path.join(root, "run", "worker")
+            os.makedirs(workdir)
+            env = {**os.environ, "LC_ALL": "C", "OMP_THREAD_LIMIT": "1", "XDG_CACHE_HOME": root}
+            if env.get("TESSDATA_PREFIX"):
+                env["TESSDATA_PREFIX"] = os.path.abspath(env["TESSDATA_PREFIX"])
+            return _pipe(binary, name, options, data, size, timeout, workdir, env)
+    except OSError as exc:
+        raise FetchError("pdf_converter_workspace") from exc
+
+
+def _pipe(binary, name, options, data, size, timeout, workdir, env):
     try:
         child = subprocess.Popen(
             [binary, *options], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL, env={**os.environ, "LC_ALL": "C"},
+            stderr=subprocess.DEVNULL, cwd=workdir, env=env,
         )
     except OSError as exc:
-        raise FetchError("poppler_unavailable") from exc
+        raise FetchError(_unavailable(name)) from exc
 
     def write():
         try:
@@ -79,6 +109,8 @@ def _convert(name, options, data, *, size, timeout=15):
         if expired.is_set():
             raise FetchError("pdf_timeout")
         if code:
+            if name == "tesseract":
+                raise FetchError("ocr_failed")
             raise FetchError("pdf_copy_restricted" if code == 3 else "pdf_unreadable")
         return value
     finally:
