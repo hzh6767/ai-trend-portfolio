@@ -54,6 +54,7 @@ def observations(run: Run) -> list[dict]:
                     "page": row["page"],
                     "task": row["key"],
                     "fetched_at": row["fetched_at"],
+                    **({"metadata_only": True} if row.get("metadata_only") else {}),
                     "kind": (
                         "website_candidate"
                         if row.get("entity")
@@ -448,6 +449,12 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
         )
     if site_gaps:
         gap("site_missing", "No direct URL for: " + ", ".join(site_gaps))
+    if warnings["datacite_descriptions_omitted"]:
+        gap(
+            "metadata_only",
+            "DataCite returned oversized descriptions. Some pages were retrieved without "
+            "descriptions. Check the original entries or try a smaller page size in a new run.",
+        )
     if dropped or warnings:
         gap(
             "source_warnings",

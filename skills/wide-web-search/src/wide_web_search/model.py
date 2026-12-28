@@ -146,6 +146,8 @@ class Task:
     entity: Entity | None = None
     cursor: str = ""
     window: Window | None = None
+    # Only changes the response fields on a retry of the same DataCite page.
+    metadata_only: bool = False
 
     @cached_property
     def key(self) -> str:
@@ -165,6 +167,7 @@ class Task:
             **asdict(self.question),
             **({"entity": asdict(self.entity)} if self.entity else {}),
             **({"window": asdict(self.window)} if self.window else {}),
+            **({"metadata_only": True} if self.metadata_only else {}),
             **({"requested_cursor": self.cursor} if self.cursor else {}),
         }
 

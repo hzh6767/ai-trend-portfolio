@@ -197,6 +197,62 @@ class Engine(unittest.TestCase):
         self.assertEqual(doc.audit["counts"]["capped"], 0)
         self.assertEqual([h["rank"] for h in doc.hits], [1, 2, 3])
 
+    def test_large_datacite_response_retries_same_page_without_descriptions(self):
+        cfg = settings(
+            "Moon", sources=["datacite"], mode="quick", since="2023-01-01",
+            until="2023-12-31", page_size=7, budget=3, retries=1,
+        )
+        seen = []
+
+        def upstream(spec, timeout):
+            params = parse_qs(urlsplit(spec.url).query)
+            seen.append(params)
+            if len(seen) == 2:
+                raise FetchError("response_too_large")
+            return EXAMPLES["datacite"]
+
+        with patch.dict(SOURCES, {"datacite": replace(SOURCES["datacite"], interval=0)}):
+            run = search(cfg, fetcher=upstream, folder=self.path)
+            doc = analyze(run)
+            cached = search(cfg, fetcher=upstream, folder=self.path, resume=True)
+        self.assertEqual(run.attempts, 3)
+        self.assertEqual(cached.attempts, 0)
+        self.assertEqual(len(seen), 3)
+        self.assertIn("descriptions", seen[1].pop("fields[dois]")[0])
+        self.assertEqual(seen[2].pop("fields[dois]"), ["titles,publicationYear,publisher"])
+        self.assertEqual(seen[1], seen[2])
+        self.assertEqual(seen[1]["page[size]"], ["7"])
+        self.assertEqual(seen[1]["query"], ["(Moon) AND publicationYear:[2023 TO 2023]"])
+        self.assertNotIn("metadata_only", doc.hits[0])
+        self.assertTrue(doc.hits[1]["metadata_only"])
+        self.assertTrue(cached.rows[1]["metadata_only"])
+        self.assertEqual(doc.audit["warnings"]["datacite_descriptions_omitted"], 1)
+        self.assertIn("metadata_only", {g["code"] for g in doc.audit["gaps"]})
+        self.assertEqual(doc.audit["date_search"]["windows"][0]["attempts"], 2)
+        self.assertEqual(run.rows[1]["previous_failure"]["reason"], "response_too_large")
+
+    def test_compact_retry_respects_the_budget_and_resume_uses_the_known_projection(self):
+        cfg = settings("Moon", sources=["datacite"], mode="quick", budget=1, retries=1)
+        worker = Mock(side_effect=[FetchError("response_too_large"), EXAMPLES["datacite"]])
+        first = search(cfg, folder=self.path, fetcher=worker)
+        self.assertEqual(first.attempts, 1)
+        self.assertEqual(first.rows[0]["status"], "error")
+        self.assertEqual(worker.call_count, 1)
+        second = search(cfg, folder=self.path, fetcher=worker, resume=True)
+        self.assertEqual(second.attempts, 1)
+        self.assertEqual(second.rows[0]["status"], "ok")
+        self.assertTrue(second.rows[0]["metadata_only"])
+        self.assertNotIn("descriptions", worker.call_args.args[0].url)
+
+    def test_size_fallback_cannot_loop_or_override_retry_settings(self):
+        for source, retries, expected in (("datacite", 0, 1), ("datacite", 2, 2), ("hn", 2, 1)):
+            cfg = settings("Moon", sources=[source], mode="quick", budget=3, retries=retries)
+            worker = Mock(side_effect=FetchError("response_too_large"))
+            run = search(cfg, fetcher=worker)
+            self.assertEqual(run.attempts, expected)
+            self.assertEqual(worker.call_count, expected)
+            self.assertEqual(run.rows[0]["status"], "error")
+
     def test_retry_after_temporary_failure(self):
         f = Mock(side_effect=[FetchError("http_503", retryable=True), EXAMPLES["hn"]])
         cfg = settings("Moon", sources=["hn"], mode="quick", budget=2)

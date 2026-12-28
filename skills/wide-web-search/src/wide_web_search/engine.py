@@ -43,13 +43,18 @@ def _attempt(task: Task, cfg: Settings, fetcher, timeout: float):
     try:
         raw = fetcher(request_for(task, cfg.languages), timeout)
         batch = parse(task, raw)
+        if task.metadata_only and batch.items:
+            batch.warnings.append("datacite_descriptions_omitted")
         row = dict(status="ok" if batch.items else "empty", reason="", **asdict(batch))
     except FetchError as exc:
         row = {
             "status": "error",
             "reason": exc.reason,
             "stop": exc.stop,
-            "retryable": exc.retryable,
+            "retryable": exc.retryable or (
+                task.source == "datacite" and not task.metadata_only
+                and exc.reason == "response_too_large"
+            ),
             "backoff": exc.delay,
             "items": [],
         }
@@ -128,6 +133,8 @@ class Scheduler:
                     "reason": old.get("reason"),
                     "fetched_at": old.get("fetched_at"),
                 }
+                if job.source == "datacite" and old.get("metadata_only"):
+                    job = replace(job, metadata_only=True)
             pending.append(job)
         return pending
 
@@ -256,6 +263,13 @@ class Scheduler:
                 if job.page > 1 and job.source in ("wikidata", "wiki-links"):
                     previous = self.rows[replace(job, page=job.page - 1).key]
                     job = replace(job, cursor=previous["cursor"])
+                # Preserve the page and query on size-related retries, including
+                # the first request after resuming an oversized checkpoint.
+                if (
+                    job.source == "datacite"
+                    and self.previous.get(job.key, {}).get("reason") == "response_too_large"
+                ):
+                    job = replace(job, metadata_only=True)
                 future = pool.submit(_attempt, job, self.cfg, self.fetcher, timeout)
                 active[future] = job
             if active:

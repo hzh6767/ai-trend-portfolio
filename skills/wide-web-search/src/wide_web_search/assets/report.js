@@ -84,6 +84,8 @@
     web_queries_pending:[a.pending_web_queries.length+" 个查询尚未得到通用网页或导入结果。"],
     site_missing:["目标站点缺少直接网址。"],
     source_warnings:["有来源返回不完整的数据或超过单页上限。"],
+    metadata_only:["DataCite 的部分响应过大，已改为只取标题、年份和发布者。请核对原始条目，或在新目录中减小每页条数后重查。"],
+    metadataTag:["未取摘要","Description omitted"],
     deferred_pages:["部分站点已暂停读取。请先检查访问规则和冷却时间。"],
     excerpt_limit:["有匹配内容超出摘录上限，请在原文读取记录中核对剩余段落和关键词。"],
     terms_unchecked:[c.terms_unchecked+" 个名称还没有完成查询。请查看名称检索记录。"],
@@ -520,6 +522,7 @@
     if (when && when!=="any") meta.append(node("span",t(when),"tag"));
     if (x.time_match==="conflict" && when!=="conflict") meta.append(node("span",t("conflict"),"tag skipped"));
     if (lead.window) meta.append(windowTag(lead));
+    if (lead.metadata_only) meta.append(node("span",t("metadataTag"),"tag skipped"));
     if (x.batches) meta.append(node("span",x.batches.join(" / "),"tag"));
     if (lead.batch) meta.append(node("span",origin(lead),"tag ok"));
     if (x.same_title_as) meta.append(node("span",t("mirror")+" "+x.same_title_as,"tag"));
@@ -576,6 +579,7 @@
           hit.append(node("strong",origin(v),"meta"));
         }
         if (v.window) hit.append(windowTag(v));
+        if (v.metadata_only) hit.append(node("span",t("metadataTag"),"tag skipped"));
         if ((batch || change || windowId || publication || windowChange) && included.has(index)) {
           hit.classList.add("matchedInput");
         }

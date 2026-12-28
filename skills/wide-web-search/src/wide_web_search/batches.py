@@ -172,7 +172,7 @@ def reindex(batches, jobs, hits, results):
 def provenance(hit):
     fields = ("collection_id", "batch", "original_hit", "contribution",
               "window_id", "window", "window_match", "window_only", "original_time_match",
-              "window_change", "comparison_hit_id", "different_fields")
+              "window_change", "comparison_hit_id", "different_fields", "metadata_only")
     result = {key: hit[key] for key in fields if key in hit}
     if hit.get("window") or hit.get("original_time_match", hit.get("time_match")) not in (None, "any"):
         for key in ("published", "date_kind", "time_match"):

@@ -154,8 +154,12 @@ def request_for(task: Task, languages: tuple[str, ...]) -> RequestSpec:
             max_results=n,
         )
     if name == "datacite":
+        fields = "titles,publicationYear,publisher"
+        if not task.metadata_only:
+            fields += ",descriptions"
         return get(
-            "https://api.datacite.org/dois", query=q, **{"page[size]": n, "page[number]": page}
+            "https://api.datacite.org/dois", query=q,
+            **{"page[size]": n, "page[number]": page, "fields[dois]": fields},
         )
     if name == "openalex":
         return get(
