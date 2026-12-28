@@ -14,10 +14,12 @@ from .catalog import SOURCES, settings
 from .details import content, phrase, trace
 from .engine import Run
 from .feed_index import coverage as feed_coverage
+from .feed_index import reconcile
 from .headline_index import coverage as headline_coverage
 from .headline_index import publisher_coverage
 from .leads import summarize as summarize_leads
 from .model import VERSION, Settings, short_id, term_key, unique
+from .publisher_history import refresh as refresh_publisher_history
 from .sitemap_index import coverage as sitemap_coverage
 from .urls import canonical, hostname
 
@@ -456,11 +458,13 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
             ) for status, count in bucket.items()
         ) or any(k in sitemaps["child_counts"] for k in ("off_host", "query", "same_page", "http", "other_format")):
             gap("sitemap_other", "Some declared files or matched locations were outside the publisher or reading rules.")
-    publishers = metadata.get("publisher_checks", [])
+    publishers = reconcile(metadata.get("publisher_checks", []), feed_logs)
     if any(r["status"] != "found" for r in publishers):
         gap("publisher_missing", "Some publisher homepages yielded no usable feed links.")
     if any(r["pending"] or r["omitted"] or r["excluded"] for r in publishers):
         gap("publisher_pending", "Some advertised links were ineligible or not selected. See publisher_checks.")
+    if any(r.get("namespace_spaces") for r in feed_logs):
+        gap("feed_recovered", "A feed needed spaces between root namespace declarations. Check the original before citing.")
     if any(r["status"] != "checked" for r in feed_logs):
         gap("feed_unavailable", "Some feeds were unreadable or empty. Check each feed's status.")
     if any(r.get("remaining") or r.get("has_more") or r.get("omitted_terms") or
@@ -602,6 +606,7 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
     }
     audit = {
         **metadata,
+        **({"publisher_checks": publishers} if publishers else {}),
         **({"collection": collection} if collection else {}),
         **({"date_search": date_search} if date_search else {}),
         "counts": counts,
@@ -640,7 +645,9 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
         audit.pop("feed_coverage", None)
     if not date_search:
         audit.pop("date_search", None)
-    return Research(audit, hits, results)
+    doc = Research(audit, hits, results)
+    refresh_publisher_history(doc)
+    return doc
 
 
 def analyze(run: Run) -> Research:

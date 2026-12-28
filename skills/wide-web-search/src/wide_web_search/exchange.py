@@ -119,7 +119,7 @@ def _check_windows(audit, cfg):
 def load(folder: Path, *, require_manifest=False) -> Research:
     checked = check_core(folder)
     if require_manifest and not checked:
-        raise ValueError("combine requires a report with a manifest. Check legacy data before rebuilding it")
+        raise ValueError("this operation requires a report with a manifest. Check legacy data before rebuilding it")
     audit = read_json(folder / "audit.json")
     if not isinstance(audit, dict) or audit.get("version") != VERSION:
         raise ValueError("unsupported report version")

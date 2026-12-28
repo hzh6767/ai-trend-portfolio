@@ -6,7 +6,7 @@ Research public information in several languages, preserve every observation tha
 
 ## Start with a local example
 
-Extract [the 1.8.0 skill ZIP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.8.0/downloads/wide-web-search-v1.8.0/wide-web-search-1.8.0.zip) or enter `skills/wide-web-search` in this repository. Run these commands from that directory.
+Extract [the 1.9.0 skill ZIP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.9.0/downloads/wide-web-search-v1.9.0/wide-web-search-1.9.0.zip) or enter `skills/wide-web-search` in this repository. Run these commands from that directory.
 
 ~~~sh
 python scripts/search.py demo --out research/demo
@@ -25,7 +25,7 @@ python scripts/search.py inspect research/moon --match nasa --json
 python scripts/search.py search --resume research/moon --pages 4 --budget 60 --json
 ~~~
 
-For the [standalone archive](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.8.0/downloads/wide-web-search-v1.8.0/wide-web-search.pyz) replace `python scripts/search.py` with `python wide-web-search.pyz`. A wheel or `python -m pip install .` also installs the `wide-web-search` command.
+For the [standalone archive](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.9.0/downloads/wide-web-search-v1.9.0/wide-web-search.pyz) replace `python scripts/search.py` with `python wide-web-search.pyz`. A wheel or `python -m pip install .` also installs the `wide-web-search` command.
 
 | Mode | Default providers | Request budget | Core pages | Soft deadline |
 | --- | ---: | ---: | ---: | ---: |
@@ -38,6 +38,26 @@ The planner rotates names across providers so a small budget can cover more alia
 Fixed-size feeds and indexes can return more than the requested page size. Up to 100 usable records are kept per such response. Retries count toward the budget. The deadline stops new work. Socket operations in progress can finish later. Pass `--no-expand` to disable automatic follow-ups. Use `--sources` to replace the default source set.
 
 The first pass uses the topic and explicit aliases. The second can add translated labels from matching entity records, terms for official statements, recent coverage, criticism, documents, other perspectives and time windows. Use `--languages en,zh`, with the primary language first. Available languages are Chinese, English, Japanese, French, German and Spanish. Supply your own translations for complex questions. A domain preference adds targeted queries. Date options mark uncertain and out-of-range leads while preserving them for inspection.
+
+## Search and read selected publishers in one command
+
+Use `explore` when you already know the relevant official sites. It searches providers, checks feeds, homepage links and sitemaps, then reads a limited set of public articles. `--site` sets a search preference. `--publisher` enables contact with the exact hostname you select. A regular `search` retains its existing scope.
+
+Try the first line offline. Open `research/example/report.html`, choose English, expand **Publisher pass** and select **All passes**. The fictional station has six URLs and four pages with excerpts. A first-pass article mentions `HF-27` even though its label did not. `HF-99` occurs in a link label alone.
+
+~~~sh
+python scripts/search.py demo --explore --out research/example
+python scripts/search.py plan "Perseverance rover" --alias "毅力号" --publisher science.nasa.gov --term Perseverance --term "Mars Sample Return" --term "毅力号" --budget 12 --map-files 3 --read-pages 2 --json
+python scripts/search.py explore "Perseverance rover" --alias "毅力号" --publisher science.nasa.gov --term Perseverance --term "Mars Sample Return" --term "毅力号" --budget 12 --map-files 3 --read-pages 2 --out research/mars --json
+python scripts/search.py plan --from research/mars --publisher science.nasa.gov --map-files 0 --read-pages 3 --json
+python scripts/search.py explore --from research/mars --publisher science.nasa.gov --map-files 0 --read-pages 3 --out research/mars-next --json
+~~~
+
+Both `plan` commands stay offline. Both `explore` commands use the network. In the example the first pass allows up to 12 provider requests plus nine requests to the selected publisher. Repeated `--term` arguments override only local publisher matching. The continuation leaves maps untouched and reads up to three more articles. Newly discovered links and access restrictions may change the order in the preview.
+
+- Check `exploration.by_host[].next_step` before continuing. Honor stops and use a new folder for each pass. An empty queue says nothing about unpublished or unindexed material.
+- Compare `exploration.term_checks` with `exploration_coverage`. A lead, a text match and a retained excerpt are separate observations. Select an excerpt to inspect its original wording and location.
+- Repeat the hostname every time. The independent provider run stays in `research/mars/providers`. Review [publisher limits and continuation](references/integration.md#publisher-passes-from-the-cli) before extending either budget.
 
 ## Find older material in publisher sitemaps
 

@@ -68,6 +68,58 @@ def markdown(doc: Research) -> str:
                 f"| {row['id']} | {escape(row['topic'])} | {row['urls']} | {row['new_urls']} | "
                 f"{row['updated_urls']} | {row['exclusive_urls']} |"
             )
+    if len(a.get("explorations", [])) > 1:
+        history = a["exploration_coverage"]
+        lines += [
+            "", "## 自动补查汇总", "",
+            f"共 {history['passes']} 轮，按请求路径去重后有 {history['quoted_pages']} 页包含摘录。"
+            "每轮只统计当时检查的词，合并报告使用输入顺序。", "",
+            "| 关键词 | 检查轮数 | 有线索的轮数 | 正文命中轮数 | 有摘录的页数 | 首条摘录 |",
+            "| --- | ---: | ---: | ---: | ---: | --- |",
+        ]
+        for item in history["terms"]:
+            ref = item.get("first_excerpt")
+            where = f"第 {ref['pass']} 轮 · {ref['result_id']} #{ref['hit_id']}" if ref else "—"
+            values = (item["term"], item["passes"], item["lead_passes"], item["text_passes"],
+                      item["quoted_pages"], where)
+            lines.append("| " + " | ".join(escape(str(x)) for x in values) + " |")
+    if a.get("explorations"):
+        visit = a["explorations"][-1]
+        scope = " · ".join(visit.get("batches", []))
+        lines += [
+            "", "## 自动补查记录" + (" · " + scope if scope else ""), "",
+            escape(visit["finished"]) + f" · 新增 {visit['new_urls']} 个网址、"
+            f"{visit['new_observations']} 条记录。下表保留当轮结束时的状态。", "",
+            "| 主机 | 尝试读页 | 有摘录 | 各阶段错误 | 待查订阅源 | 待查地图 | 待查页面 | 状态 |",
+            "| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |",
+        ]
+        for host in visit["by_host"]:
+            state = {
+                "stopped": "已停止访问", "continue": "有待查项", "queue_empty": "队列已清空",
+                "storage_limit": "剩余记录空间不足", "stage_disabled": "待查环节的上限为零",
+            }.get(host.get("next_step"), "有待查项" if host["can_continue"] else "查看记录")
+            if host.get("map_locations_checked") is False and not host["stopped"]:
+                state += " · 未检查地图声明"
+            fields = (
+                host["host"], host["reads"], host["pages_with_excerpts"], host["errors"],
+                host["feeds_left"], host["maps_left"], host["pages_left"], state,
+            )
+            lines.append("| " + " | ".join(escape(str(x)) for x in fields) + " |")
+        if visit.get("term_checks"):
+            lines += [
+                "", "线索来自标题、链接和摘要。正文与摘录的命中页数仅统计本轮打开的页面。"
+                "同一页可命中多个词，也可能读完才发现新词。", "",
+                "| 关键词 | 线索页 | 待打开 | 正文命中 | 摘录命中 | 摘录来源编号 |",
+                "| --- | ---: | ---: | ---: | ---: | --- |",
+            ]
+            for row in visit["term_checks"]:
+                fields = (
+                    row["term"], row["leads"], row["unopened"], row["in_text"],
+                    row["with_excerpt"], " · ".join(
+                        f"{item['result_id']} #{item['hit_id']}" for item in row["excerpts"]
+                    ) or "—",
+                )
+                lines.append("| " + " | ".join(escape(str(x)) for x in fields) + " |")
     if a.get("publisher_coverage"):
         groups = a["publisher_coverage"]
         lines += [
@@ -149,6 +201,12 @@ def markdown(doc: Research) -> str:
         for site in a.get("publisher_checks", []):
             row = site["url"] + " · " + site.get("reason", site["status"])
             lines.append("- " + escape(row) + f" · 待选 {len(site['pending'])} 个入口")
+        for log in a.get("feeds", []):
+            if log.get("namespace_spaces"):
+                lines.append(
+                    f"- {escape(log['ref'])} 解析时在根标签的命名空间声明之间补了 "
+                    f"{log['namespace_spaces']} 个空格。文件校验值来自原始字节。"
+                )
         if a.get("feed_coverage"):
             check = a["feed_coverage"]
             lines += [

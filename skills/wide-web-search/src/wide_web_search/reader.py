@@ -13,6 +13,7 @@ import re
 import socket
 import time
 import unicodedata
+from collections import Counter
 from datetime import date
 from html.parser import HTMLParser
 from pathlib import Path
@@ -364,6 +365,8 @@ class PublisherSession:
         self.timeout = timeout
         self.access = {}
         self.available = {}
+        self.policy_checks = set()
+        self.content_requests = Counter()
         self.stopped = stopped_hosts(audit) & self.hosts
 
     def _rules(self, host):
@@ -373,6 +376,7 @@ class PublisherSession:
             raise FetchError("host_stopped", stop=True)
         if host not in self.access:
             try:
+                self.policy_checks.add(host)
                 self.access[host] = rules_for(host, self.timeout)
                 self.available[host] = time.monotonic() + self.access[host][1]
             except FetchError as exc:
@@ -400,6 +404,7 @@ class PublisherSession:
                 raise FetchError("publisher_crawl_delay", stop=True)
             time.sleep(max(0, self.available[host] - time.monotonic()))
             public_dns(host)
+            self.content_requests[host] += 1
             try:
                 return fetch(
                     RequestSpec(url), self.timeout, types=types, size=size, discovery=discovery,
@@ -421,7 +426,6 @@ def read_pages(folder: Path, hosts: list[str], *, limit=5, terms=(), timeout=10,
         raise ValueError("supply up to 12 matching terms of 1–120 characters")
     chosen = {trusted_host(h) for h in hosts}
     doc = load(folder)
-    cfg = settings(**doc.audit["settings"])
     selected = None
     defaults = [x["text"] for x in doc.audit["terms"] + doc.audit["details"]]
     if matched_term and not (headline or sitemap):
@@ -443,6 +447,24 @@ def read_pages(folder: Path, hosts: list[str], *, limit=5, terms=(), timeout=10,
             raise ValueError(f"no eligible article links at that {kind} position")
         defaults = [chosen_term] if chosen_term else log["terms"]
     keywords = unique([clean(t) for t in terms] or defaults)
+    queue = page_queue(doc, chosen, keywords, selected=selected)
+    client = PublisherSession(doc.audit, chosen, timeout)
+    if not any(urlsplit(url).hostname not in client.stopped for url in queue):
+        if client.stopped:
+            raise ValueError("no unread pages on active hosts. Check host stops in the reading log")
+        raise ValueError(
+            "no unread eligible HTTPS result URLs for these terms and exact hosts. Check the reading log, www prefixes, query strings and file types"
+        )
+    scope = {
+        **({"headline": headline} if headline else {}),
+        **({"sitemap": sitemap} if sitemap else {}),
+        **({"matched_term": chosen_term} if matched_term else {}),
+    }
+    return collect_pages(doc, client, keywords, queue, limit, scope)
+
+
+def page_queue(doc, chosen, keywords, *, selected=None):
+    """Deduplicate eligible request paths while keeping the best original result."""
     # An attempted page must not occupy the first slot of every continuation
     # just because it yielded no excerpt. Compare the term set across invocations.
     fingerprint = {term_key(t) for t in keywords}
@@ -453,40 +475,38 @@ def read_pages(folder: Path, hosts: list[str], *, limit=5, terms=(), timeout=10,
         if r.get("status") in ("read", "no_matching_text", "error")
         and {term_key(t) for t in r.get("terms", [])} == fingerprint
     }
-    client = PublisherSession(doc.audit, chosen, timeout)
-    stopped = client.stopped
     queue = {}
-    deferred = set()
     for row in doc.results:
         if selected is not None and row["id"] not in selected:
             continue
         url = allowed_path(row["url"], chosen)
-        if not url or url in done:
-            continue
-        if urlsplit(url).hostname in stopped:
-            deferred.add(url)
-        else:
+        if url and url not in done:
             queue.setdefault(url, row)
-    if not queue:
-        if stopped:
-            raise ValueError("no unread pages on active hosts. Check host stops in the reading log")
-        raise ValueError(
-            "no unread eligible HTTPS result URLs for these terms and exact hosts. Check the reading log, www prefixes, query strings and file types"
-        )
-    if supplementary_count(doc.hits) + min(len(queue), limit) * 3 > MAX_LINES:
+    return queue
+
+
+def collect_pages(doc, client, keywords, queue, limit, scope, *, order=None):
+    """Read a bounded selection. Count all deferred and pending paths in the scope."""
+    cfg = settings(**doc.audit["settings"])
+    prior = doc.audit.get("reads", [])
+    stopped = client.stopped
+    deferred = {url for url in queue if urlsplit(url).hostname in stopped}
+    if supplementary_count(doc.hits) + min(len(queue) - len(deferred), limit) * 3 > MAX_LINES:
         raise ValueError("too many supplementary records")
     hits = list(doc.hits)
     reads = list(prior)
     attempted = set()
-    for url, row in queue.items():
+    sequence = ((url, {}) for url in queue) if order is None else order
+    for url, context in sequence:
         if len(attempted) >= limit:
             break
         host = urlsplit(url).hostname
         if host in stopped:
             deferred.add(url)
             continue
+        row = queue[url]
         attempted.add(url)
-        record = {"url": url, "status": "error", "excerpts": 0, "terms": keywords, "started": utc()}
+        record = {**context, "url": url, "status": "error", "excerpts": 0, "terms": keywords, "started": utc()}
         reads.append(record)
         try:
             data = client.get(
@@ -557,16 +577,15 @@ def read_pages(folder: Path, hosts: list[str], *, limit=5, terms=(), timeout=10,
         "reads": reads,
         "read_at": utc(),
         "read_scope": {
-            "hosts": sorted(chosen),
-            **({"headline": headline} if headline else {}),
-            **({"sitemap": sitemap} if sitemap else {}),
-            **({"matched_term": chosen_term} if matched_term else {}),
-            "eligible": len(set(queue) | deferred),
+            **scope,
+            "hosts": sorted(client.hosts),
+            "eligible": len(queue),
             "attempted": len(attempted),
             "pending": len(queue.keys() - attempted - deferred),
             "deferred": len(deferred),
             "stopped_hosts": sorted(stopped),
         },
     }
-    additional_batch(updated, hits[len(doc.hits):], reads[len(prior):], "read", updated["read_at"])
+    if attempted:
+        additional_batch(updated, hits[len(doc.hits):], reads[len(prior):], "read", updated["read_at"])
     return assemble(cfg, updated, hits)

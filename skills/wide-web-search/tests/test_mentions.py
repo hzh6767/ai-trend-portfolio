@@ -678,6 +678,67 @@ class Mentions(unittest.TestCase):
             with self.subTest(width=width):
                 self.exercise_report(doc, exercise, width)
 
+    @unittest.skipUnless(CHROME, "set CHROME_BIN to run the report checks")
+    def test_publisher_passages_in_chrome(self):
+        from tests.test_explore import HOME, HOST, publisher
+        from wide_web_search.explore import PublisherPlan, explore
+
+        files = publisher(HOST)
+        files[HOME] = b'<a href="/moon1">Moon flight to Mars</a>'
+        files[HOME + "moon1"] = (
+            "<p>First Moon flight.</p><p>Observation PR‑26 at noon.</p>"
+            "<p>New Mars observations.</p>"
+        ).encode()
+        with patch("wide_web_search.reader.public_dns"), patch("wide_web_search.reader.time.sleep"), patch(
+            "wide_web_search.reader.fetch", side_effect=lambda spec, *args, **kw: files[spec.url],
+        ):
+            first = explore(demo(), PublisherPlan([HOST], ["Moon", "PR-26"], 0, 1))
+            doc = explore(first, PublisherPlan([HOST], ["Mars"], 0, 1))
+        exercise = r"""
+;(() => {
+  const done=text=>window.parent.document.body.textContent=text;
+  try {
+    const el=id=>document.getElementById(id);
+    const check=(ok,name)=>{if(!ok) throw new Error(name);};
+    const fits=()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1;
+    const buttons=()=>[...el("visitTerms").querySelectorAll("button")];
+    const pass=el("visitSelect");
+    const filter=el("filter");
+    el("visitTotals").click();
+    check(fits() && pass.value==="1" && buttons().length===1,"latest");
+    pass.value="-1";
+    pass.dispatchEvent(new Event("change"));
+    check(buttons().length===3 && el("visitTotals").textContent.includes("1 页有摘录"),"deduplicate");
+    buttons()[1].click();
+    check(el("cards").querySelector(".chosenPassage").textContent.includes("PR‑26"),"earlier pass");
+    el("cards").querySelector(".visitReturn").click();
+    check(pass.value==="-1" && document.activeElement===buttons()[1],"back to recap");
+    filter.value="my earlier filter";
+    filter.dispatchEvent(new Event("input"));
+    for (const [i,which,term] of [[1,0,"Mars"],[0,1,"PR‑26"],[0,0,"Moon"]]) {
+      pass.value=String(i);
+      pass.dispatchEvent(new Event("change"));
+      const id=buttons()[which].title;
+      buttons()[which].click();
+      const quote=el("cards").querySelector(".chosenPassage blockquote");
+      check(filter.value===id && el("cards").children.length===1,"single result");
+      check(quote && quote.textContent.includes(term),"matching passage");
+      check(quote.closest("details").open && document.activeElement===quote && fits(),"opened");
+      el("lang").click();
+      const goBack=el("cards").querySelector(".visitReturn");
+      check(goBack && fits(),"back after language change");
+      goBack.click();
+      check(pass.value===String(i) && filter.value==="my earlier filter","original filters");
+      check(fits() && document.activeElement===buttons()[which],"focus restored");
+    }
+    done("Checks complete");
+  } catch(error) { done("Report error "+error.message); }
+})();
+"""
+        for width in (320, 768, 1280):
+            with self.subTest(width=width):
+                self.exercise_report(doc, exercise, width)
+
     def exercise_report(self, doc, exercise, width=None):
         original = render.asset
 

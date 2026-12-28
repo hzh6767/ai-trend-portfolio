@@ -128,6 +128,11 @@ def read_headlines(folder: Path, *, urls=(), snapshots=(), terms=(), timeout=10,
     return _supplement(doc, inputs, terms, client, max_matches)
 
 
+def visit_pages(doc, client, pages, terms):
+    """Inspect previously unrecorded homepage labels for an automatic pass."""
+    return _supplement(doc, [("url", url, None) for url in pages], terms, client)
+
+
 def from_snapshots(doc: Research, snapshots, *, terms=()) -> Research:
     """Use base URLs only to resolve relative links. Never contact these publishers."""
     if not 1 <= len(snapshots) <= 4:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import asdict
 from pathlib import Path
 
@@ -14,12 +15,24 @@ from .model import VERSION, short_id, unique, utc
 from .storage import read_json
 
 
+def _publisher_history(audit, labels, offset):
+    """Preserve input-local counts and move passage links into the combined hit list."""
+    for original in audit.get("explorations", []):
+        visit = deepcopy(original)
+        visit["imported"] = True
+        visit["batches"] = [labels[old] for old in original.get("batches", labels)]
+        for row in visit["term_checks"]:
+            for reference in row["excerpts"]:
+                reference["hit_id"] += offset
+        yield visit
+
+
 def combine_documents(inputs) -> Research:
     """Consume (Research, verified file measurements or None) pairs in input order."""
     batches, hits, jobs, reads, feeds = [], [], [], [], []
     known = set()
     terms, followups = {}, {}
-    checks, headlines, map_checks, maps = [], [], [], []
+    checks, headlines, map_checks, maps, visits = [], [], [], [], []
     input_count = 0
     for doc, files in inputs:
         input_count += 1
@@ -43,6 +56,7 @@ def combine_documents(inputs) -> Research:
         def remap(row, field=None, index=labels):
             return scope(row, index[row.get("batch", "R1")], field)
 
+        visits.extend(_publisher_history(audit, labels, len(hits)))
         hits.extend(remap(hit, "task") for hit in doc.hits)
         jobs.extend(remap(job, "key") for job in audit["jobs"])
         reads.extend(remap(read) for read in audit.get("reads", []))
@@ -75,6 +89,7 @@ def combine_documents(inputs) -> Research:
         "attempts": sum(r["attempts"] for r in batches),
         "jobs": jobs, "terms": list(terms.values()), "followups": list(followups.values()),
         **({"reads": reads} if reads else {}),
+        **({"explorations": visits} if visits else {}),
         **({"feeds": feeds} if feeds else {}),
         **({"publisher_checks": checks} if checks else {}),
         **({"headlines": headlines} if headlines else {}),

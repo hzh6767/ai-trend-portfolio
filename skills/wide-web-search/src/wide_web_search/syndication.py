@@ -47,6 +47,7 @@ class Feed:
     total: int
     more: bool = False
     encoding: str = "utf-8"
+    namespace_spaces: int = 0
 
 
 class FeedError(ValueError):
@@ -291,6 +292,51 @@ class _FeedTree(ET.TreeBuilder):
         raise FeedError("unsupported_xml_declaration")
 
 
+_ROOT = re.compile(r"(?:<\?xml\s[^?]*\?>\s*)?<(?:rss|feed|rdf:RDF)(?=\s)")
+_ATTRIBUTE = re.compile(r"""(\s*)([A-Za-z_][\w.:-]*)\s*=\s*(?:"[^"<]*"|'[^'<]*')""")
+
+
+def _separate_namespaces(value):
+    """Handle adjacent xmlns attributes emitted by some RSS templates.
+
+    Inspect only a bounded opening tag, respecting quoted attribute values.
+    Never rewrite text, declarations, nested elements or general attributes.
+    The entire result must still pass the original strict parser.
+    """
+    end = min(len(value), 16384)
+    root = _ROOT.match(value, 0, end)
+    if not root:
+        return value, 0
+    pos = root.end()
+    previous_namespace = False
+    gaps = []
+    while pos < end:
+        attr = _ATTRIBUTE.match(value, pos, end)
+        if not attr:
+            break
+        namespace = attr[2] == "xmlns" or attr[2].startswith("xmlns:")
+        if not attr[1]:
+            if not (previous_namespace and namespace):
+                return value, 0
+            gaps.append(pos)
+        pos = attr.end()
+        previous_namespace = namespace
+    if not gaps or not value[pos:end].lstrip().startswith((">", "/>")):
+        return value, 0
+    parts = [value[left:right] for left, right in zip([0, *gaps], [*gaps, len(value)], strict=True)]
+    return " ".join(parts), len(gaps)
+
+
+def _xml(value):
+    try:
+        return ET.fromstring(value, parser=ET.XMLParser(target=_FeedTree())), 0
+    except ET.ParseError:
+        repaired, spaces = _separate_namespaces(value)
+        if not spaces:
+            raise
+        return ET.fromstring(repaired, parser=ET.XMLParser(target=_FeedTree())), spaces
+
+
 def parse_feed(data: bytes, origin="") -> Feed:
     if len(data) > MAX_BYTES:
         raise FeedError("too_large")
@@ -314,7 +360,7 @@ def parse_feed(data: bytes, origin="") -> Feed:
     if "\0" in value:
         raise FeedError("unsupported_xml_declaration")
     try:
-        root = ET.fromstring(value, parser=ET.XMLParser(target=_FeedTree()))
+        root, spaces = _xml(value)
     except FeedError:
         raise
     except (ET.ParseError, ValueError, RecursionError) as exc:
@@ -340,4 +386,4 @@ def parse_feed(data: bytes, origin="") -> Feed:
         el.get("rel", "").lower() in ("next", "prev-archive") and el.get("href")
         for el in channel.findall(ATOM + "link")
     )
-    return Feed(fmt, xml_text(channel.find(ns + "title"))[:200], items, len(rows), more, encoding)
+    return Feed(fmt, xml_text(channel.find(ns + "title"))[:200], items, len(rows), more, encoding, spaces)

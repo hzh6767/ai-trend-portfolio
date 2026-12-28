@@ -15,6 +15,7 @@ from .demo import (
     calendar_demo,
     demo,
     discovery_demo,
+    exploration_demo,
     feed_demo,
     headline_demo,
     sitemap_demo,
@@ -75,6 +76,7 @@ def parser():
         ("sources", "Show catalog and configuration without making requests"),
         ("plan", "Plan search tasks offline"),
         ("search", "Search public sources and save evidence"),
+        ("explore", "Search and check named publishers, or continue their unfinished work"),
         ("read", "Read public HTML on explicitly trusted result hosts and save short excerpts"),
         ("sitemap-items", "Review sitemap positions, article checks and unvisited files offline"),
         ("sitemaps", "Find article leads in public publisher sitemaps or local files"),
@@ -104,7 +106,7 @@ def parser():
             )
             continue
         cmd.add_argument("--json", action="store_true", help="Print one JSON object")
-        if operation in ("plan", "search"):
+        if operation in ("plan", "search", "explore"):
             cmd.add_argument("topic", nargs="?", help="A public topic or exact entity name")
             cmd.add_argument("--mode", choices=MODES, help="Default deep")
             cmd.add_argument(
@@ -144,7 +146,7 @@ def parser():
                 help="Extra native date lookups for selected sources. Defaults to auto",
             )
             for key, kind, label in (
-                ("budget", int, "Maximum requests this invocation, including retries (1–400)"),
+                ("budget", int, "Maximum search provider requests including retries (1–400)"),
                 ("pages", int, "Maximum pages for each base term (1–8)"),
                 (
                     "page-size",
@@ -154,13 +156,34 @@ def parser():
                 ("retries", int, "Retries on temporary failures (0–2)"),
                 ("workers", int, "Concurrent services (1–8)"),
                 ("timeout", float, "Socket timeout in seconds (1–60)"),
-                ("deadline", float, "Soft wall time limit in seconds (1–1200)"),
+                ("deadline", float, "Soft provider search time limit in seconds (1–1200)"),
             ):
                 cmd.add_argument("--" + key, type=kind, help=label)
+        if operation in ("plan", "explore"):
+            cmd.add_argument(
+                "--publisher", dest="publishers", action="append", default=[],
+                required=operation == "explore",
+                help="Choose 1–4 exact public HTTPS hostnames. Repeat for each publisher",
+            )
+            cmd.add_argument(
+                "--term", dest="publisher_terms", action="append",
+                help="Override publisher matching terms only. Repeat for each name or detail",
+            )
+            cmd.add_argument("--map-files", type=int, help="Total sitemap file limit, 0–12 (default 4)")
+            cmd.add_argument("--read-pages", type=int, help="Total article read limit, 0–20 (default 6)")
+            cmd.add_argument(
+                "--publisher-timeout", type=float,
+                help="Publisher socket timeout in seconds, 1–30 (default 10)",
+            )
+            cmd.add_argument(
+                "--from", dest="previous", type=Path,
+                help="Use saved results. With plan, preview the publisher queue offline",
+            )
         if operation == "search":
             cmd.add_argument(
                 "--resume", type=Path, help="Continue an earlier run, retaining its settings"
             )
+        if operation in ("search", "explore"):
             cmd.add_argument(
                 "--verbose", action="store_true", help="Show per-task progress on stderr"
             )
@@ -262,6 +285,8 @@ def parser():
             cmd.add_argument("--timeout", type=float, default=10)
         if operation == "demo":
             fixture = cmd.add_mutually_exclusive_group()
+            fixture.add_argument("--explore", action="store_true",
+                                 help="Try two publisher passes and follow exact excerpts offline")
             fixture.add_argument("--sitemaps", action="store_true",
                                  help="Compare offline publisher maps, headlines and feeds")
             fixture.add_argument(
@@ -286,7 +311,7 @@ def parser():
             )
         if operation in ("verify", "rebuild"):
             cmd.add_argument("run", type=Path)
-        if operation in ("search", "demo", "merge", "read", "feeds", "headlines", "sitemaps", "rebuild", "combine"):
+        if operation in ("search", "explore", "demo", "merge", "read", "feeds", "headlines", "sitemaps", "rebuild", "combine"):
             output_options(cmd)
         if operation == "combine":
             cmd.add_argument("runs", nargs="+", type=Path, help="Saved searches in comparison order")
@@ -353,12 +378,7 @@ def parser():
     return p
 
 
-def search_settings(args):
-    saved = {}
-    if getattr(args, "resume", None):
-        if args.out:
-            raise UsageError("use either --resume or --out")
-        saved = read_json(args.resume / "run.json")["settings"]
+def search_options(args):
     keys = (
         "topic",
         "mode",
@@ -379,10 +399,71 @@ def search_settings(args):
         "until",
         "date_windows",
     )
-    supplied = {k: getattr(args, k) for k in keys if getattr(args, k) is not None}
+    return {k: getattr(args, k) for k in keys if getattr(args, k) is not None}
+
+
+def search_settings(args):
+    saved = {}
+    if getattr(args, "resume", None):
+        if args.out:
+            raise UsageError("use either --resume or --out")
+        saved = read_json(args.resume / "run.json")["settings"]
+    supplied = search_options(args)
     if "topic" not in supplied and not saved:
         raise UsageError("supply a topic or --resume directory")
     return settings(**{**saved, **supplied})
+
+
+def publisher_plan(args, audit=None):
+    from .explore import PublisherPlan
+
+    supplied = {
+        key: value for key, value in (
+            ("terms", args.publisher_terms), ("read_pages", args.read_pages),
+            ("map_files", args.map_files), ("timeout", args.publisher_timeout),
+        ) if value is not None
+    }
+    if not args.publishers:
+        if supplied:
+            raise UsageError("publisher options require at least one --publisher")
+        return None
+    if audit and audit.get("explorations") and "terms" not in supplied:
+        previous = audit["explorations"][-1]
+        # An imported pass belongs to only one input. The collection may
+        # cover many other subjects, names and details.
+        if not previous.get("imported"):
+            supplied["terms"] = previous["plan"]["terms"]
+    return PublisherPlan(tuple(args.publishers), **supplied)
+
+
+def continuation(args):
+    if not args.publishers or search_options(args):
+        raise UsageError("--from needs --publisher and saved search settings. Omit provider options and the topic")
+    base = load(args.previous, require_manifest=True)
+    return base, publisher_plan(args, base.audit)
+
+
+def explore_command(args, folder):
+    from .explore import explore
+
+    if args.previous:
+        base, plan = continuation(args)
+        fresh(folder)
+    else:
+        plan = publisher_plan(args)
+        cfg = search_settings(args)
+        fresh(folder)
+        # Keep the resumable provider run separate. Resuming it cannot
+        # overwrite the publisher checks in the outer report.
+        providers = folder / "providers"
+        run = search(cfg, folder=providers, progress=progress if args.verbose else None)
+        base = analyze(run)
+        export(base, providers)
+
+    def status(stage):
+        print("Checking publishers · " + stage, file=sys.stderr, flush=True)
+
+    return explore(base, plan, progress=status if args.verbose else None)
 
 
 def progress(row):
@@ -469,14 +550,43 @@ def execute(args):
         from .mcp import serve
 
         return serve(args.allow_provider)
+    if command == "plan" and args.previous:
+        from .explore import preview_continuation
+
+        plan = preview_continuation(*continuation(args))
+        if args.json:
+            print(encoded(plan))
+        else:
+            print(plan["note"])
+            print(f"Provider requests · 0 · publisher request bound · {plan['publisher_plan']['request_bound']}")
+            for host in plan["by_host"]:
+                state = "stopped" if host["stopped"] else "queued"
+                print(f"{host['host']} · {state} · {host['feeds_left']} feeds · "
+                      f"{host['maps_left']} maps · {host['pages_left']} articles")
+                if host["check_homepage"]:
+                    print("  Check homepage for new links")
+                if host["check_map_locations"]:
+                    print("  Check declared sitemap locations")
+            for item in plan["article_preview"]:
+                print(f"[{item['result_id']}] {item['title']} · " + ", ".join(item["target_terms"]))
+                print("  " + item["url"])
+            print(f"{plan['pages_outside_preview']} known articles outside this preview")
+        return 0
     if command == "plan":
         plan = preview(search_settings(args))
+        publishers = publisher_plan(args)
+        if publishers:
+            plan["publisher_plan"] = publishers.preview()
         if args.json:
             print(encoded(plan))
         else:
             print(
                 f"{plan['jobs_before_live_expansion']} tasks before live expansion, request budget {plan['budget']}"
             )
+            if publishers:
+                bounds = publishers.preview()
+                print(f"Additional publisher requests · at most {bounds['request_bound']} · "
+                      + ", ".join(publishers.hosts))
             print("\n".join(plan["web_queries"]))
             if "date_windows" in plan:
                 for source, windows in plan["date_windows"]["providers"].items():
@@ -700,7 +810,9 @@ def execute(args):
         or args.out
         or Path("research") / datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
     )
-    if command == "search":
+    if command == "explore":
+        doc = explore_command(args, folder)
+    elif command == "search":
         cfg = search_settings(args)
         run = search(
             cfg,
@@ -751,7 +863,9 @@ def execute(args):
                 headline=args.headline, sitemap=args.sitemap, matched_term=args.matched_term,
             )
         elif command == "demo":
-            if args.sitemaps:
+            if args.explore:
+                doc = exploration_demo()
+            elif args.sitemaps:
                 doc = sitemap_demo()
             elif args.headlines:
                 doc = headline_demo()
@@ -783,6 +897,20 @@ def execute(args):
                     f"  {run['id']} · {run['topic']} · {run['new_urls']} new URLs · "
                     f"{run['updated_urls']} URLs with additional evidence"
                 )
+        if "exploration" in info:
+            visit = info["exploration"]
+            origin = ", ".join(visit.get("batches", []))
+            label = f"Publisher pass ({origin})" if origin else "Publisher pass"
+            print(f"{label} · {visit['new_urls']} new URLs · "
+                  f"{visit['new_observations']} new observations")
+            for row in visit["by_host"]:
+                state = row.get("next_step", "stopped" if row["stopped"] else "remaining")
+                print(f"  {row['host']} · {row['pages_with_excerpts']}/{row['reads']} pages with excerpts"
+                      f" · {state} · {row['feeds_left']} feeds · {row['maps_left']} maps · "
+                      f"{row['pages_left']} articles")
+            for check in visit.get("term_checks", []):
+                print(f"  {check['term']} · {check['leads']} leads · {check['unopened']} unopened · "
+                      f"{check['in_text']} page matches · {check['with_excerpt']} with excerpts")
         for publisher in info.get("publisher_checks", []):
             print(f"  {publisher['url']} · {publisher.get('reason', publisher['status'])} · "
                   f"{len(publisher['pending'])} pending feeds")

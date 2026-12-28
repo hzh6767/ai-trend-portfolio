@@ -1,0 +1,262 @@
+"""Check a bounded list of publishers after search, or continue a saved report."""
+
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+from copy import deepcopy
+from dataclasses import dataclass
+from urllib.parse import urlsplit
+
+from . import feeds, sitemaps
+from .analysis import Research
+from .details import phrase
+from .exchange import MAX_LINES, supplementary_count
+from .feed_discovery import MAX_PER_SITE
+from .model import clean, term_key, utc
+from .page_selection import choose, content_queue, signals
+from .publisher_history import refresh
+from .publisher_terms import keywords
+from .reader import PublisherSession, collect_pages, page_queue, trusted_host
+from .sitemap_queue import key, pending
+
+
+@dataclass(frozen=True)
+class PublisherPlan:
+    """All publisher authority must come from the current caller."""
+
+    hosts: tuple[str, ...]
+    terms: tuple[str, ...] = ()
+    map_files: int = 4
+    read_pages: int = 6
+    timeout: float = 10
+
+    def __post_init__(self):
+        if not isinstance(self.hosts, (list, tuple)) or not 1 <= len(self.hosts) <= 4:
+            raise ValueError("choose 1–4 exact publisher hosts with --publisher")
+        hosts = tuple(map(trusted_host, self.hosts))
+        if len(hosts) != len(set(hosts)):
+            raise ValueError("choose each publisher only once")
+        if not isinstance(self.terms, (list, tuple)) or len(self.terms) > 48 or any(
+            not isinstance(t, str) or not clean(t) or len(t) > 120 for t in self.terms
+        ):
+            raise ValueError("supply up to 48 publisher terms of 1–120 characters")
+        if type(self.map_files) is not int or not 0 <= self.map_files <= sitemaps.MAX_FILES:
+            raise ValueError(f"choose 0–{sitemaps.MAX_FILES} map files")
+        if type(self.read_pages) is not int or not 0 <= self.read_pages <= 20:
+            raise ValueError("choose 0–20 article pages")
+        if type(self.timeout) not in (int, float) or not 1 <= self.timeout <= 30:
+            raise ValueError("choose a 1–30 second publisher timeout")
+        object.__setattr__(self, "hosts", hosts)
+        object.__setattr__(self, "terms", tuple(clean(t) for t in self.terms))
+
+    def preview(self):
+        count = len(self.hosts)
+        return {
+            "hosts": list(self.hosts),
+            "terms": list(self.terms),
+            "map_files": self.map_files,
+            "read_pages": self.read_pages,
+            "timeout": self.timeout,
+            "policy_files": count,
+            "homepages": count,
+            "feeds": MAX_PER_SITE * count,
+            "request_bound": (2 + MAX_PER_SITE) * count + self.map_files + self.read_pages,
+        }
+
+
+def _host(url):
+    return urlsplit(url).hostname
+
+
+def _outstanding(doc, hosts, terms, queue):
+    """Count unique paths once per host, never once for each fragment or label."""
+    signature = tuple(map(term_key, terms))
+    feeds_left = {
+        url for row in doc.audit.get("publisher_checks", [])
+        if tuple(map(term_key, row.get("terms", []))) == signature for url in row["pending"]
+        if _host(row["url"]) in hosts and _host(row["url"]) == _host(url)
+    }
+    maps_left = [
+        url for url, labels, _, _ in pending(doc.audit)
+        if _host(url) in hosts and key(url, labels) == key(url, terms)
+    ]
+    return {
+        "feeds_left": Counter(map(_host, feeds_left)),
+        "maps_left": Counter(map(_host, maps_left)),
+        "pages_left": Counter(map(_host, queue)),
+    }
+
+
+def _term_checks(terms, signals, queue, reads, new_hits):
+    """Separate targeting signals from text actually returned by publishers."""
+    expected = Counter(key for signal in signals.values() for key in signal.terms)
+    by_page = defaultdict(list)
+    for hit in new_hits:
+        by_page[hit["result_id"]].append((hit["id"], term_key(hit["quote"])))
+    report = []
+    for term in terms:
+        key = term_key(term)
+        targeted = sum(term in record["target_terms"] for record in reads)
+        matched = [r for r in reads if term in r.get("matched_terms", [])]
+        quoted = [r for r in matched if term not in r.get("unquoted_terms", [])]
+        pattern = phrase(key)
+        excerpts = []
+        for row in quoted:
+            # A later pass can add different passages to an existing URL.
+            # Point at the exact saved observation using the same matcher as the reader.
+            result = queue[row["url"]]["id"]
+            index = next(i for i, text in by_page[result] if pattern.search(text))
+            excerpts.append({"result_id": result, "hit_id": index})
+        report.append({
+            "term": term, "leads": expected[key], "targeted": targeted,
+            "unopened": expected[key] - targeted, "in_text": len(matched),
+            "with_excerpt": len(quoted), "outside_excerpts": len(matched) - len(quoted),
+            "excerpts": excerpts,
+        })
+    return report
+
+
+@dataclass
+class _Articles:
+    paths: dict
+    leads: dict
+    excluded: int
+    capacity: int
+
+
+def _articles(doc, client, terms, limit):
+    candidates = page_queue(doc, client.hosts, terms)
+    queue = content_queue(doc, candidates, client.hosts)
+    room = max(0, MAX_LINES - supplementary_count(doc.hits))
+    return _Articles(
+        queue, signals(doc, client.hosts, queue, terms),
+        len(candidates) - len(queue), min(limit, room // 3),
+    )
+
+
+def preview_continuation(doc: Research, plan: PublisherPlan):
+    """Plan only from stored observations. New publisher responses can change priorities."""
+    hosts = plan.hosts
+    terms, omitted = keywords(doc.audit, plan.terms)
+    client = PublisherSession(doc.audit, hosts, plan.timeout)
+    fresh, queued_feeds, lists = feeds.planned_inputs(doc, client, hosts, plan.terms)
+    articles = _articles(doc, client, terms, plan.read_pages)
+    pending_work = _outstanding(doc, hosts, terms, articles.paths)
+    known_maps = {key(row["url"], row["terms"]) for row in doc.audit.get("sitemap_checks", [])}
+    overview = []
+    for host in hosts:
+        home = "https://" + host + "/"
+        stopped = host in client.stopped
+        overview.append({
+            "host": host,
+            "stopped": stopped,
+            "check_homepage": not stopped and (host in fresh or home in lists),
+            "check_map_locations": bool(plan.map_files) and not stopped
+            and key(home + "robots.txt", terms) not in known_maps,
+            "planned_feeds": [u for u in queued_feeds if _host(u) == host],
+            **{name: counts[host] for name, counts in pending_work.items()},
+        })
+    sample = []
+    for url, context in choose(doc, client, articles.leads, terms, articles.capacity):
+        row = articles.paths[url]
+        sample.append({"url": url, "result_id": row["id"], "title": row["title"], **context})
+    return {
+        "topic": doc.audit["settings"]["topic"], "publisher_plan": plan.preview(),
+        "provider_requests": 0, "terms": terms, "omitted_terms": omitted,
+        "by_host": overview, "article_preview": sample,
+        "pages_outside_preview": len(articles.paths) - len(sample),
+        "discovery_paths_excluded": articles.excluded, "page_capacity": articles.capacity,
+        "note": "Offline preview. New links, access rules and remaining space can change the next page choices.",
+    }
+
+
+def _next_step(plan, work, stopped, space):
+    if stopped:
+        return "stopped"
+    if not any(work.values()):
+        return "queue_empty"
+    if space < 1:
+        return "storage_limit"
+    if work["feeds_left"] or (work["maps_left"] and plan.map_files):
+        return "continue"
+    if work["pages_left"] and plan.read_pages:
+        return "continue" if space >= 3 else "storage_limit"
+    return "stage_disabled"
+
+
+def _report(before, doc, client, plan, terms, omitted, started, articles):
+    hosts = plan.hosts
+    scope = {}
+    for name in ("feeds", "headlines", "sitemaps", "reads", "publisher_checks", "sitemap_checks"):
+        scope[name] = doc.audit.get(name, [])[len(before.audit.get(name, [])):]
+    attempted = {row["url"] for row in scope["reads"]}
+    left = _outstanding(doc, hosts, terms, articles.paths.keys() - attempted)
+    failed_homes = {r["url"] for r in scope["publisher_checks"] if r["status"] == "error"}
+    checked_locations = {key(r["url"], r["terms"]) for r in doc.audit.get("sitemap_checks", [])}
+    space = max(0, MAX_LINES - supplementary_count(doc.hits))
+    by_host = []
+    for host in hosts:
+        readings = [r for r in scope["reads"] if _host(r["url"]) == host]
+        work = {name: values[host] for name, values in left.items()}
+        stopped = host in client.stopped
+        action = _next_step(plan, work, stopped, space)
+        by_host.append({
+            "host": host,
+            "stopped": stopped,
+            "policy_checked": host in client.policy_checks,
+            "content_requests": client.content_requests[host],
+            **{name: sum(_host(r["url"]) == host for r in items) for name, items in scope.items()},
+            "pages_with_excerpts": sum(r["status"] == "read" for r in readings),
+            "excerpts": sum(r["excerpts"] for r in readings),
+            "errors": sum(
+                _host(r["url"]) == host and r["status"] == "error"
+                for name, items in scope.items() for r in items
+                if name != "headlines" or r["input"] != "publisher" or r["url"] not in failed_homes
+            ),
+            **work,
+            "map_locations_checked": key(f"https://{host}/robots.txt", terms) in checked_locations,
+            "next_step": action,
+            "can_continue": action in ("continue", "stage_disabled"),
+        })
+    previous = {row["id"] for row in before.results}
+    first_excerpt = len(doc.hits) - sum(row["excerpts"] for row in scope["reads"])
+    return {
+        "started": started, "finished": utc(), "plan": plan.preview(),
+        "terms": terms, "omitted_terms": omitted, "by_host": by_host,
+        **({"batches": [b["id"] for b in doc.audit["batches"]]} if doc.audit.get("batches") else {}),
+        "term_checks": _term_checks(
+            terms, articles.leads, articles.paths, scope["reads"], doc.hits[first_excerpt:],
+        ),
+        "new_urls": sum(row["id"] not in previous for row in doc.results),
+        "new_observations": len(doc.hits) - len(before.hits),
+        "discovery_paths_excluded": articles.excluded,
+        "page_capacity": articles.capacity,
+        "space_left": space,
+    }
+
+
+def explore(doc: Research, plan: PublisherPlan, *, progress=None, session=PublisherSession) -> Research:
+    """Use one client across all stages and preserve the caller's previous report."""
+    started = utc()
+    # Reindexing updates nested link and feed records as new passages arrive.
+    doc = deepcopy(doc)
+    hosts = plan.hosts
+    terms, omitted = keywords(doc.audit, plan.terms)
+    client = session(doc.audit, hosts, plan.timeout)
+    if progress:
+        progress("feeds")
+    with_feeds = feeds.visit_publishers(doc, client, hosts, plan.terms)
+    if progress and plan.map_files:
+        progress("sitemaps")
+    mapped = sitemaps.visit_publishers(with_feeds, client, hosts, plan.terms, plan.map_files)
+    if progress and plan.read_pages:
+        progress("articles")
+    articles = _articles(mapped, client, terms, plan.read_pages)
+    order = choose(mapped, client, articles.leads, terms, articles.capacity)
+    checked = collect_pages(
+        mapped, client, terms, articles.paths, articles.capacity, {"selection": "explore"}, order=order,
+    )
+    run = _report(doc, checked, client, plan, terms, omitted, started, articles)
+    checked.audit["explorations"] = [*doc.audit.get("explorations", []), run]
+    refresh(checked)
+    return checked

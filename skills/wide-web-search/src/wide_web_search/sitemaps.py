@@ -139,6 +139,27 @@ def read_sitemaps(
     return _collect(doc, client, checks, inputs, queue, max_files, max_matches)
 
 
+def visit_publishers(doc, client, hosts, terms, files):
+    """Discover locations on new hosts and continue only matching online map queues."""
+    if not files:
+        return doc
+    _limits(files, MAX_MATCHES)
+    selected, excess = keywords(doc.audit, terms)
+    checked = {key(c["url"], c["terms"]) for c in doc.audit.get("sitemap_checks", [])}
+    checks = [
+        _discover(client, host, selected, excess) for host in hosts
+        if key("https://" + host + "/robots.txt", selected) not in checked
+    ]
+    queue = [
+        row for row in pending(doc.audit)
+        if urlsplit(row[0]).hostname in hosts and key(row[0], row[1]) == key(row[0], selected)
+    ]
+    queue.extend((url, selected, excess, row["url"]) for row in checks for url in row["roots"])
+    if not checks and not any(urlsplit(row[0]).hostname not in client.stopped for row in queue):
+        return doc
+    return _collect(doc, client, checks, [], queue, files, MAX_MATCHES, resume=True)
+
+
 def from_snapshots(doc: Research, snapshots, *, terms=(), max_matches=MAX_MATCHES):
     """Offline API. Even a sitemap index cannot initiate a request here."""
     if not 1 <= len(snapshots) <= 4:

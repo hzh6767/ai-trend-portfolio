@@ -100,6 +100,26 @@ python scripts/search.py diff research/demo research/combined --json
 
 `diff` 将新网址、未再出现的网址和内容有变化的记录分开。搜索排名和网络状态都可能令某网址暂时不再出现。请勿仅凭 `not_seen` 判定页面已被删除。
 
+## 自动补查与续查
+
+`explore 主题 --publisher 主机 --out RUN` 完成检索后，尝试读取所选主机的访问规则、首页、订阅、站点地图和文章。只用给定的精确主机，最多 4 个。`--site` 只影响检索偏好。检索阶段的 `--budget` 和 `--deadline` 与补查阶段分开。每站至多一次规则检查、一次首页和两个订阅。另有全局 `--map-files` 默认 4 份、上限 12 份，及 `--read-pages` 默认 6 页、上限 20 页。两项均可设为零。`--publisher-timeout` 默认 10 秒，可取 1 至 30 秒。超时按单次套接字操作计算，整轮还包括站点间隔、解析和写入时间。
+
+首次检索的服务端结果单独保存在 `RUN/providers`，可用 `search --resume RUN/providers` 继续。外层报告保留自动补查记录。`plan --from RUN --publisher 主机 --json` 在本地核对核心文件并预览现有候选。`article_preview` 受本轮页数和剩余记录空间限制，`pages_outside_preview` 包含暂缓路径。`explore --from RUN --publisher 主机 --out NEXT` 接着查发布者，不重复检索服务。请保持检索词及次序不变。更换用词可能重读材料。原有订阅检查若未保存首页文章链接，程序会单独读取一次首页。没有自动补查记录的旧报告可能缺少用于比较的词表。
+
+`--term` 只替换发布者补查词，每词最多 120 字符，最多 48 个。缺省时优先使用原始名称和细节。续查自动沿用上一轮显式用词，合并报告中的导入轮次除外。发现多个网址锚点指向同一篇文章时，按实际请求路径合并。在所选站点间轮换，优先尝试有匹配线索的文章，兼顾此前未查的词和发现渠道。检索词本身不作为命中证据。读过、未命中或读取出错的页面在相同用词下不再占据下一轮的名额。
+
+| 数据 | 口径 |
+| --- | --- |
+| `audit.json` 的 `explorations` | 按执行或输入顺序记录每一轮。`plan.request_bound` 为本轮发布者请求上限。`by_host` 记录访问规则检查、内容请求及各环节计数。合并时 `batches` 标明原范围，页数和新增数保留当时的口径 |
+| `exploration` / `exploration_count` | 命令行 JSON 中的最后一轮记录和总轮数。手动补充之后，请用 `plan --from` 再看当前队列 |
+| `by_host[].next_step` | `continue` 表示按当前限额仍有工作。`stage_disabled` 表示待查环节上限为零。`storage_limit` 表示空间不足。`stopped` 表示已停止该站访问。`queue_empty` 表示已知队列已空，另查 `map_locations_checked` 确认是否检查过地图声明 |
+| `term_checks` | `leads` 是当前候选中有线索的页数。`targeted` 为其中已尝试读取的页数，`unopened` 为其余页数。`in_text`、`with_excerpt`、`outside_excerpts` 只统计本轮读取的文章。打开后才发现的词可能没有先前线索 |
+| `excerpts` | `result_id` 指向网址，`hit_id` 指向这份报告中确切的摘录行。`combine` 会重排记录号并更新引用。重建时核对行号、网址编号、词和输入范围 |
+| `exploration_coverage` | 跨轮按请求路径统计有摘录的页数。`terms` 中按词列出检查轮数、有线索的轮数、正文命中轮数、有摘录的轮次和 `first_excerpt`。汇总只计每轮自动补查时检查的检索词 |
+| `reads` | 自动补查页带有 `discovery_channels` 与 `target_terms`。读取成功后的 `matched_terms` 表示正文匹配，`unquoted_terms` 表示正文找到但未进入摘录的词 |
+
+`space_left` 是 20,000 条补充记录额度中的剩余名额。新文章按可容纳三段摘录预留。`discovery_paths_excluded` 统计首页、订阅文件等发现入口占用的候选路径，避免拿文章预算重复检查它们。`errors` 按环节计，首页读取失败导致的列表缺失只计一次。`map_locations_checked` 表示曾按这组词尝试检查地图声明，成功与否请查 `sitemap_checks`。
+
 ## 核对发布者订阅
 
 `feeds RUN` 会读取报告并生成新目录。`--file` 对应本地文件，`--url` 对应明确指定的可信公开 HTTPS 订阅地址，`--publisher` 对应可信官网主机名。参数可重复，合计最多 8 个输入，其中官网最多 4 个。只提供文件时不会联网，报告不记录本地文件路径。仅使用可公开的订阅，条目标题和链接会写入报告。
@@ -124,6 +144,8 @@ python scripts/search.py diff research/demo research/combined --json
 `F1#2` 表示报告内第一个订阅源的第二个条目。合并后可用 `R2/F1#2`。`feed-items`、`inspect` 和 `mentions` 均接受 `--feed`，后两者还可用 `--feed-change` 筛选。`new_url`、`new_evidence` 和 `repeat` 比较本报告的全部非订阅记录，与按输入顺序比较的 `--change` 分开计算。只改动条目位置不会造成正文变化。`hit_ids` 指向 `hits.jsonl`。多条记录可能共用网址，筛选时请读 `matching_hit`，并用 `inspect --id` 核对其他记录。
 
 参阅[离线评测](feed-evaluation.md)和 [MCP 接入](integration.md)。
+
+部分 RSS 发布模板把相邻的 XML 命名空间声明粘在了一起。只有严格解析失败后，程序才会在根元素起始标签的相邻命名空间声明之间尝试补空格，并重新严格解析。成功时 `namespace_spaces` 记录补入数，`feed_recovered` 标出这次处理。摘要校验值仍按收到的原始字节计算。其余错误详见各订阅记录。
 
 ## 核对列表页链接
 

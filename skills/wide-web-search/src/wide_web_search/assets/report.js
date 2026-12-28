@@ -96,6 +96,7 @@
     feedLog:["查看订阅源与未读取原因","Review feeds and access issues"],
     feedHelp:["每份订阅只反映返回的这一页。推荐链接单独列出。新增网址是与本报告内全部非订阅记录比较的结果。",
       "Each feed covers only the returned snapshot. Related links are separate. New URLs are compared with all non-feed records here."],
+    feed_recovered:["订阅源的根标签中有相邻的命名空间声明，解析时补了空格。引用前请核对原文。"],
     feed_unavailable:["部分订阅源未能读取或没有条目，请检查订阅记录。"],
     feed_limit:["有订阅源还有下一页，或部分条目、关键词、摘要超过上限。"],
     unretained_feed_matches:["有条目命中检索词但无法收录。可筛选“命中但未收录”核对原因。"],
@@ -433,6 +434,8 @@
       $("unserved").append(node("h2",en ? "Page readings" : "原文读取记录"));
       for (const r of a.reads) {
         const info = [r.batch, r.status, r.reason, r.url];
+        if (r.target_terms?.length) info.push((en ? "Lead terms · " : "线索匹配 · ")+r.target_terms.join(" / "));
+        if (r.matched_terms?.length) info.push((en ? "Found in page · " : "正文命中 · ")+r.matched_terms.join(" / "));
         if (r.terms?.length) info.push((en ? "Checked · " : "检索词 · ") + r.terms.join(" / "));
         if (r.omitted_paragraphs) info.push(en
           ? r.omitted_paragraphs + " more matching blocks"
@@ -507,6 +510,125 @@
     h.feed.ref+" #"+h.feed.entry,t(h.feed.change)
   ].join(" · "),"windowChip");
 
+  const visits=a.explorations || [];
+  let selectedVisit=visits.length-1;
+  function visitEvidence(card,term,refs) {
+    if (!refs.length) return;
+    const actions=node("div",undefined,"visitActions");
+    refs.forEach(({result_id:id,hit_id:hit,pass},i)=>{
+      const label=pass
+        ? (en?"First excerpt · pass "+pass:"首条摘录 · 第 "+pass+" 轮")
+        : (en?"Page ":"查看原文摘录 ")+(i+1);
+      const b=node("button",label);
+      b.type="button";
+      b.title=id;
+      b.setAttribute("aria-label",term+" · "+b.textContent+" · "+id);
+      b.dataset.visitTarget=String($("visitTerms").childElementCount)+"-"+i;
+      b.onclick=()=>openRecord(id,{hit,back:{pass:selectedVisit,key:b.dataset.visitTarget,term}});
+      actions.append(b);
+    });
+    card.append(actions);
+  }
+  function allVisits(grid) {
+    const log=a.exploration_coverage;
+    $("visitTotals").textContent=en
+      ? log.passes+" publisher passes · "+log.quoted_pages+" pages with excerpts"
+      : "自动补查共 "+log.passes+" 轮 · "+log.quoted_pages+" 页有摘录";
+    $("visitStamp").textContent=en
+      ? log.with_excerpts+" terms with excerpts · "+log.without_excerpts+" without"
+      : log.with_excerpts+" 个词有摘录 · "+log.without_excerpts+" 个词尚无摘录";
+    $("visitHelp").textContent=en
+      ? "Only terms checked in each publisher pass count. Repeated page paths count once. Combined reports use input order."
+      : "只统计每轮自动补查时指定的词。按请求路径去重，合并报告使用输入顺序。";
+    for (const row of log.terms) {
+      const card=node("div");
+      if (!row.quoted_pages) card.className="unquoted";
+      card.append(node("strong",row.term));
+      card.append(node("p",en
+        ? row.passes+" passes · leads in "+row.lead_passes+" · text matches in "+row.text_passes+" · "+row.quoted_pages+" pages with excerpts"
+        : "补查 "+row.passes+" 轮 · "+row.lead_passes+" 轮有线索 · "+row.text_passes+" 轮命中正文 · "+row.quoted_pages+" 页有摘录","note"));
+      if (row.first_excerpt) {
+        card.append(node("div",(en?"Passes with excerpts · ":"有摘录的轮次 · ")+row.excerpt_passes.join(", "),"meta"));
+        visitEvidence(card,row.term,[row.first_excerpt]);
+      }
+      grid.append(card);
+    }
+  }
+  function visitControls() {
+    const box=$("publisherVisits");
+    box.hidden=tab!=="results" || !visits.length;
+    if (box.hidden) return;
+    const select=$("visitSelect"), visit=visits[selectedVisit];
+    $("visitPicker").hidden=visits.length<2;
+    $("visitLabel").textContent=en?"Publisher pass":"补查轮次";
+    if (!select.options.length) {
+      select.add(new Option("", "-1"));
+      visits.forEach((item,i)=>{
+        const stamp=item.finished.slice(0,16).replace("T"," ");
+        select.add(new Option((i+1)+" · "+stamp,String(i)));
+      });
+    }
+    select.options[0].textContent=en?"All passes":"全部轮次汇总";
+    select.value=String(selectedVisit);
+    select.onchange=()=>{
+      selectedVisit=Number(select.value);
+      visitControls();
+    };
+    const hosts=$("visitHosts"), grid=$("visitTerms");
+    hosts.replaceChildren();
+    grid.replaceChildren();
+    if (selectedVisit===-1) return allVisits(grid);
+    const pages=visit.by_host.reduce((n,row)=>n+row.pages_with_excerpts,0);
+    $("visitTotals").textContent=en
+      ? "Publisher pass "+(selectedVisit+1)+" · "+visit.new_urls+" new URLs · "+pages+" pages with excerpts"
+      : "自动补查第 "+(selectedVisit+1)+" 轮 · 新增 "+visit.new_urls+" 个网址 · "+pages+" 页有摘录";
+    const scope=visit.batches?.length ? visit.batches.join(" / ")+" · " : "";
+    $("visitStamp").textContent=scope+(en?"At the end of this pass · ":"本轮结束时的记录 · ")+visit.finished;
+    for (const row of visit.by_host) {
+      const card=node("div");
+      if (row.stopped) card.className="stopped";
+      const status={
+        stopped:en?"Publisher stopped":"已停止访问",
+        queue_empty:en?"No queued paths":"当前队列已清空",
+        stage_disabled:en?"Remaining stages disabled by limits":"待查环节的本轮上限为零",
+        storage_limit:en?"Insufficient room for more records":"剩余记录空间不足",
+        continue:en?"Work remaining":"还有待查资料"
+      }[row.next_step] || (row.stopped ? (en?"Publisher stopped":"已停止访问") :
+        row.can_continue ? (en?"Work remaining":"还有待查资料") : (en?"No queued paths":"当前队列已清空"));
+      card.append(node("strong",row.host),node("div",status,row.stopped?"warn":"meta"));
+      card.append(node("p",en
+        ? row.reads+" pages attempted · "+row.excerpts+" excerpts · "+row.errors+" errors across stages"
+        : "尝试读取 "+row.reads+" 页 · 摘录 "+row.excerpts+" 段 · 各环节共 "+row.errors+" 项出错","note"));
+      card.append(node("div",en
+        ? "Left · "+row.feeds_left+" feeds · "+row.maps_left+" maps · "+row.pages_left+" pages"
+        : "待查 · "+row.feeds_left+" 个订阅源 · "+row.maps_left+" 份地图 · "+row.pages_left+" 个页面","meta"));
+      if (row.map_locations_checked===false && !row.stopped) {
+        card.append(node("div",en?"Sitemap declarations not checked":"尚未检查站点地图声明","warn"));
+      }
+      hosts.append(card);
+    }
+    const checks=visit.term_checks;
+    $("visitHelp").textContent=!checks.length?"":en
+      ? "Leads include labels and search snippets. Page matches and excerpts count only pages read in this pass. One page may cover several terms."
+      : "线索包含链接文字和搜索摘要。正文与摘录只统计本轮读取的页面，同一页可命中多个词。";
+    if (visit.omitted_terms) $("visitHelp").append(node("span",en
+      ? " · "+visit.omitted_terms+" terms over limit"
+      : " · 另有 "+visit.omitted_terms+" 个词超出上限","warn"));
+    for (const row of checks) {
+      const card=node("div");
+      if (!row.with_excerpt) card.className="unquoted";
+      card.append(node("strong",row.term));
+      card.append(node("p",en
+        ? row.leads+" leads · "+row.unopened+" unvisited · "+row.in_text+" page matches · "+row.with_excerpt+" with excerpts"
+        : "线索 "+row.leads+" 页 · 未打开 "+row.unopened+" 页 · 正文命中 "+row.in_text+" 页 · 摘录命中 "+row.with_excerpt+" 页","note"));
+      if (row.outside_excerpts) card.append(node("div",en
+        ? row.outside_excerpts+" page matches outside saved excerpts"
+        : "另有 "+row.outside_excerpts+" 页正文命中但未收入摘录","warn"));
+      visitEvidence(card,row.term,row.excerpts);
+      grid.append(card);
+    }
+  }
+
   function publisherControls() {
     const groups=a.publisher_coverage, section=$("publisherStats");
     section.hidden=tab!=="results" || !groups;
@@ -539,13 +661,38 @@
         groups.additional_title_only+" 个只有订阅标题，"+groups.additional_link_only+" 个只有链接线索。";
   }
 
-  function openRecord(query,{feed="",passages=false}={}) {
+  let passageLink=null;
+  function openRecord(query,{feed="",hit=0,back=null}={}) {
+    if (back) {
+      const state=[feedId,feedChange,publisherGroup,batch,change,publication,windowId,windowChange,
+        detail,leadTerm,jobLead,page,source,facet,$("filter").value];
+      back.restore=()=>{
+        [feedId,feedChange,publisherGroup,batch,change,publication,windowId,windowChange,
+          detail,leadTerm,jobLead,page,source,facet,$("filter").value]=state;
+        selectedVisit=back.pass;
+        passageLink=null;
+        draw();
+        $("publisherVisits").open=true;
+        const button=Array.from($("visitTerms").querySelectorAll("button")).find(b=>b.dataset.visitTarget===back.key);
+        const origin=button || $("visitTotals");
+        origin.focus({preventScroll:true});
+        origin.scrollIntoView({block:"center"});
+      };
+    }
+    passageLink=hit?{query,hit,back}:null;
     feedId=feed;feedChange=publisherGroup=batch=change=publication=windowId=windowChange="";
     detail=leadTerm="";jobLead=null;page=1;tab="results";
-    source=passages?"page":"";
-    facet=passages?"excerpt":"";
+    source=hit?"page":"";
+    facet=hit?"excerpt":"";
     $("filter").value=query;
     draw();
+    const passage=$("cards").querySelector(".chosenPassage blockquote");
+    if (passage) {
+      passage.tabIndex=-1;
+      passage.focus({preventScroll:true});
+      passage.scrollIntoView({block:"center"});
+      return;
+    }
     $("results").focus({preventScroll:true});
     $("collection").scrollIntoView();
   }
@@ -788,7 +935,7 @@
         card.append(passage);
         const showPassages=node("button",t("label_show")+" ("+x.excerpt_count+")");
         showPassages.type="button";
-        showPassages.onclick=()=>openRecord(first.result_id,{passages:true});
+        showPassages.onclick=()=>openRecord(first.result_id,{hit:first.id});
         controls.append(showPassages);
       }
       card.append(controls);
@@ -831,6 +978,7 @@
       if (p.excluded || p.omitted) box.append(node("p",en
         ? p.excluded+" excluded · "+p.omitted+" more candidates beyond the list"
         : p.excluded+" 个链接不符合条件 · "+p.omitted+" 个入口超出展示上限","note"));
+      for (const url of p.continued || []) box.append(node("div",(en?"Checked later · ":"后续已查 · ")+url,"mono"));
       for (const url of p.pending) box.append(node("div",(en?"Pending · ":"待查 · ")+url,"mono"));
       list.append(box);
     }
@@ -841,6 +989,9 @@
       if (f.examined) summary.push(en
         ? f.term_matches+" of "+f.examined+" matched · "+f.kept+" kept"
         : "共检查 "+f.examined+" 条 · 命中 "+f.term_matches+" 条 · 保留 "+f.kept+" 条");
+      if (f.namespace_spaces) summary.push(en
+        ? "Inserted "+f.namespace_spaces+" missing spaces between namespace declarations"
+        : "解析时在命名空间声明之间补了 "+f.namespace_spaces+" 个空格");
       if (f.has_more) summary.push(t("feedMore"));
       if (f.remaining) summary.push(t("feedUnseen")+" "+f.remaining);
       if (f.omitted_terms) summary.push((en?"Terms over limit ":"检索词超限 ")+f.omitted_terms);
@@ -1004,6 +1155,7 @@
   function tabs() {
     dateControls();
     feedControls();
+    visitControls();
     publisherControls();
     headlineControls();
     mapControls();
@@ -1061,6 +1213,7 @@
     if (facet==="linked" && !hit.via) return false;
     if (facet==="websites" && hit.kind!=="website_candidate") return false;
     if (facet==="excerpt" && !hit.quote) return false;
+    if (/^w[0-9a-f]{16}$/.test(query)) return fold(row.id)===query;
     if ((listings.length || maps.length) && isLabelAddress(query)) {
       const origin=hit.headline || hit.sitemap;
       return !!origin && fold(origin.ref+" #"+origin.entry)===query;
@@ -1097,6 +1250,9 @@
   function resultCard(x,query) {
     const el=node("article"), meta=node("div",undefined,"meta");
     const entries=x.hits.map(id=>hits[id-1]).filter(hit=>accepts(hit,x,query));
+    const highlight=passageLink && passageLink.query===x.id && entries.some(v=>v.id===passageLink.hit)
+      ? passageLink : null;
+    if (highlight) entries.sort((a,b)=>Number(b.id===highlight.hit)-Number(a.id===highlight.hit));
     const best=(leadTerm || detail) ? bestEvidence(entries) : null;
     const filtered=batch || change || source || query || feedId || feedChange || windowId || windowChange || publication || ["websites","linked","excerpt","metadataTag"].includes(facet);
     const lead=best?.hit || (filtered ? entries[0] : x);
@@ -1140,7 +1296,8 @@
     details.append(node("summary",t("from")+" ("+x.hits.length+")"));
     const included=new Set(entries.map(v=>v.id));
     // Bring filtered observations to the front without renumbering any record.
-    const indices=entries.length===x.hits.length ? x.hits :
+    details.open=!!highlight;
+    const indices=!highlight && entries.length===x.hits.length ? x.hits :
       [...included,...x.hits.filter(id=>!included.has(id))];
     const records=node("div",undefined,"observations");
     const step=20;
@@ -1180,6 +1337,18 @@
         }
         hit.append(node("p",v.title));
         if (v.snippet && v.snippet!==v.quote) hit.append(node("p",v.snippet));
+        if (highlight && highlight.hit===index) {
+          hit.classList.add("chosenPassage");
+          if (highlight.back) {
+            const {pass,term,restore}=highlight.back;
+            const label=pass===-1 ? (en?"Back to all passes":"返回全部轮次汇总")
+              : (en?"Back to pass "+(pass+1):"返回补查第 "+(pass+1)+" 轮");
+            const button=node("button",label+" · "+term,"visitReturn");
+            button.type="button";
+            button.onclick=restore;
+            hit.append(button);
+          }
+        }
         if (v.quote) hit.append(node("blockquote",v.quote),node("p",v.locator));
         if (v.via) hit.append(link(v.via,t("via")+" "+v.via),node("br"));
         hit.append(link(v.url,v.url),node("p",t("visited")+" "+v.fetched_at,"meta"));
@@ -1289,6 +1458,7 @@
     if ((feeds.length || listings.length || maps.length) && ["results","feeds","headlines","sitemaps"].includes(tab)) {
       query=query.replace(/^((?:r[1-9][0-9]*\/)?[fhm][1-9][0-9]*)\s*#([1-9][0-9]*)$/,"$1 #$2");
     }
+    if (tab!=="results" || facet!=="excerpt" || query!==fold(passageLink?.query)) passageLink=null;
     const visible=rows.filter(x=>match(x,query));
     const pages=Math.max(1,Math.ceil(visible.length/limit));
     page=Math.max(1,Math.min(pages,page));

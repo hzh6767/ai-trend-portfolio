@@ -6,7 +6,7 @@
 
 ## 三分钟上手
 
-下载 [wide-web-search-1.8.0.zip](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.8.0/downloads/wide-web-search-v1.8.0/wide-web-search-1.8.0.zip)，解压后进入 `wide-web-search`。也可以直接进入本仓库的 `skills/wide-web-search`。
+下载 [wide-web-search-1.9.0.zip](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.9.0/downloads/wide-web-search-v1.9.0/wide-web-search-1.9.0.zip)，解压后进入 `wide-web-search`。也可以直接进入本仓库的 `skills/wide-web-search`。
 
 ~~~sh
 python scripts/search.py demo --out research/demo
@@ -15,7 +15,7 @@ python scripts/search.py search "月球探测" --alias "lunar exploration" --sit
 
 第一条命令用虚构数据生成离线示例。第二条会把公开检索词发给所选服务。打开输出目录里的 **report.html**，可以筛选来源、展开原始摘要、查找弱相关线索，或者切换到“搜索记录”看哪些查询失败了。报告自带中英文界面，可以离线打开。
 
-也可以直接使用 [单文件程序 wide-web-search.pyz](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.8.0/downloads/wide-web-search-v1.8.0/wide-web-search.pyz)。下载后建议核对 [SHA-256 校验值](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.8.0/downloads/wide-web-search-v1.8.0/SHA256SUMS.txt)。
+也可以直接使用 [单文件程序 wide-web-search.pyz](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.9.0/downloads/wide-web-search-v1.9.0/wide-web-search.pyz)。下载后建议核对 [SHA-256 校验值](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.9.0/downloads/wide-web-search-v1.9.0/SHA256SUMS.txt)。
 
 ~~~sh
 python wide-web-search.pyz search "詹姆斯·韦伯太空望远镜" --alias "James Webb Space Telescope" --mode exhaustive --out research/webb
@@ -32,6 +32,26 @@ python wide-web-search.pyz search "詹姆斯·韦伯太空望远镜" --alias "Ja
 可以向 AI 这样提问。
 
 > 用 $wide-web-search 查 2024 年月球计时标准的进展。先查 NASA 原始公告，再查独立报道和更正。区分原文发布时间与其他网站转载的时间。列出仍有分歧的细节并附链接。
+
+## 搜索后自动补查原文
+
+`explore` 先查检索服务，接着检查指定网站的订阅源、首页链接和站点地图，再读选中的公开文章。适合已经知道哪些官网值得核对的主题。`--site` 调整搜索偏好，`--publisher` 允许程序访问你指定的精确主机。普通 `search` 保持原来的访问范围。
+
+先运行第一行离线体验。虚构的海风观测站分两轮查到 6 个网址，4 页有原文摘录。打开 `research/example/report.html`，展开“自动补查”，选择“全部轮次汇总”。`HF-27` 在第一轮打开原文后才出现。`HF-99` 在首页链接上出现，正文中没有找到。
+
+~~~sh
+python scripts/search.py demo --explore --out research/example
+python scripts/search.py plan "Perseverance rover" --alias "毅力号" --publisher science.nasa.gov --term Perseverance --term "Mars Sample Return" --term "毅力号" --budget 12 --map-files 3 --read-pages 2 --json
+python scripts/search.py explore "Perseverance rover" --alias "毅力号" --publisher science.nasa.gov --term Perseverance --term "Mars Sample Return" --term "毅力号" --budget 12 --map-files 3 --read-pages 2 --out research/mars --json
+python scripts/search.py plan --from research/mars --publisher science.nasa.gov --map-files 0 --read-pages 3 --json
+python scripts/search.py explore --from research/mars --publisher science.nasa.gov --map-files 0 --read-pages 3 --out research/mars-next --json
+~~~
+
+两条 `plan` 命令都不联网。两条 `explore` 会联网。第一轮最多发出 12 次检索请求，另有至多 9 次指定站点请求。`--term` 只替换发布者补查用词。第二轮从保存的报告继续，跳过站点地图，最多再读 3 页。新线索或访问限制可能改变预览顺序。
+
+- 看 `exploration.by_host` 的 `next_step`。`continue` 表示现有上限下仍有工作，`stage_disabled` 表示待查环节的限额为零。遇到 `stopped` 时停止该站访问。`queue_empty` 只表示已知路径已查完。
+- 用 `exploration.term_checks` 分清链接线索、正文命中和已保留的摘录。跨轮汇总在 `exploration_coverage`。点击摘录即可查看原句和位置，再返回当前词。
+- 每轮都要指定主机，输出写入新目录。首次检索的独立报告保存在 `research/mars/providers`。查漏时先看[续查与记录口径](references/formats.md#自动补查与续查)，另行检查失败、被截断和未收录的内容。
 
 ## 从站点地图补查旧文章
 

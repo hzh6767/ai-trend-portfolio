@@ -13,7 +13,7 @@ from .batches import additional_batch
 from .catalog import settings
 from .details import phrase
 from .exchange import MAX_LINES, load, supplementary_count
-from .feed_discovery import discover
+from .feed_discovery import MAX_PER_SITE, discover
 from .model import short_id, term_key, utc
 from .publisher_terms import keywords
 from .reader import PublisherSession, allowed_path, excerpt, trusted_host, visible_offset
@@ -178,6 +178,8 @@ def _append(data, cfg, log, patterns, room):
         entries=feed.total, examined=len(feed.entries), remaining=feed.total - len(feed.entries),
         has_more=feed.more, status="checked" if feed.total else "empty",
     )
+    if feed.namespace_spaces:
+        log["namespace_spaces"] = feed.namespace_spaces
     hits = []
     for rank, item in enumerate(feed.entries, 1):
         row, observations = _observe(cfg, log, rank, item, patterns, room - len(hits))
@@ -215,9 +217,64 @@ def from_snapshots(doc: Research, contents, *, terms=(), keep_all=False) -> Rese
     return _supplement(deepcopy(doc), snapshots=contents, terms=terms, keep_all=keep_all)
 
 
+def planned_inputs(doc, client, hosts, terms):
+    """Identify new homepages and pending feeds without opening any links."""
+    selected, _ = keywords(doc.audit, terms)
+    signature = tuple(map(term_key, selected))
+    checks = [
+        c for c in doc.audit.get("publisher_checks", [])
+        if tuple(map(term_key, c.get("terms", []))) == signature
+    ]
+    checked = {c["url"] for c in checks}
+    inspected = {
+        row["url"] for row in doc.audit.get("headlines", [])
+        if row["input"] in ("publisher", "url")
+        and tuple(map(term_key, row.get("terms", []))) == signature
+    }
+    fresh, urls, missing_lists = [], [], []
+    for host in hosts:
+        home = "https://" + host + "/"
+        if home not in checked:
+            fresh.append(host)
+            continue
+        if host in client.stopped:
+            continue
+        # A feeds-only run inspected the homepage for RSS links but did
+        # not keep the HTML. Check its article labels once, without
+        # resubmitting its completed feed requests.
+        if home not in inspected and any(c["url"] == home and c["status"] != "error" for c in checks):
+            missing_lists.append(home)
+        pending = []
+        for check in checks:
+            if check["url"] != home:
+                continue
+            for url in check["pending"]:
+                if not url or allowed_path(url, {host}) != url:
+                    raise ValueError("inconsistent advertised feed host or path")
+                if url not in pending:
+                    pending.append(url)
+        urls.extend(pending[:MAX_PER_SITE])
+    return fresh, urls, missing_lists
+
+
+def visit_publishers(doc, client, hosts, terms):
+    """Use one homepage fetch for both lists and feeds, then advance saved feeds."""
+    fresh, urls, missing_lists = planned_inputs(doc, client, hosts, terms)
+    if missing_lists:
+        from .headlines import visit_pages
+
+        doc = visit_pages(doc, client, missing_lists, terms)
+    if fresh or urls:
+        doc = _supplement(
+            doc, publishers=fresh, urls=urls, terms=terms, headlines=bool(fresh),
+            timeout=client.timeout, client=client,
+        )
+    return doc
+
+
 def _supplement(
     doc, *, files=(), urls=(), publishers=(), snapshots=(), terms=(), keep_all=False, timeout=10,
-    headlines=False,
+    headlines=False, client=None,
 ):
     count = len(files) + len(urls) + len(publishers) + len(snapshots)
     if not 1 <= count <= 8 or not 1 <= timeout <= 30:
@@ -240,10 +297,22 @@ def _supplement(
     old = doc.audit.get("feeds", [])
     logs, hits = [], []
     hosts = {urlsplit(address).hostname for address in addresses}
-    client = PublisherSession(doc.audit, hosts.union(homes), timeout)
+    supplied = set(addresses)
+    if client is None:
+        client = PublisherSession(doc.audit, hosts.union(homes), timeout)
+    else:
+        if not hosts.union(homes).issubset(client.hosts):
+            raise ValueError("publisher input is outside the chosen hosts")
+        signature = tuple(map(term_key, selected))
+        supplied.update(
+            row["url"] for row in old if row["url"]
+            and tuple(map(term_key, row.get("terms", []))) == signature
+        )
     captured = {} if headlines else None
     capacity = 8 - len(paths) - len(addresses) - len(snapshots)
-    checks, extra = discover(client, homes, addresses, capacity, capture=captured)
+    checks, extra = discover(client, homes, supplied, capacity, capture=captured)
+    for check in checks:
+        check["terms"] = selected
     space = MAX_LINES - supplementary_count(doc.hits)
     inputs = [("file", p, "") for p in paths] + [("snapshot", data, "") for data in snapshots]
     inputs.extend(("publisher" if u in extra else "url", None, u) for u in addresses + extra)

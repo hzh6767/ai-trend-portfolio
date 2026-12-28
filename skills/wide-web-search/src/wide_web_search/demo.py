@@ -269,3 +269,62 @@ def sitemap_demo():
         (root + "news.xml", archive.encode()), (root + "index.xml", listing.encode()),
         (root + "paths.txt.gz", gzip.compress(paths.encode(), mtime=0)),
     ], terms=["海风观测站", "风速"])
+
+
+def exploration_demo():
+    """Two passes over a fictional publisher using only in-memory files."""
+    from collections import Counter
+
+    from .explore import PublisherPlan, explore
+
+    host = "example.org"
+    root = f"https://{host}/"
+    files = {
+        root: """<html><head>
+        <link rel="alternate" type="application/rss+xml" href="/short.xml">
+        </head><body><main>
+        <a href="/wind">海风观测站每日风速</a>
+        <a href="/notice">风速更正说明</a>
+        <a href="/equipment">HF-99 新设备</a>
+        </main></body></html>""",
+        root + "short.xml": f"""<rss version="2.0"><channel><title>站内快讯</title>
+        <item><title>海风观测站复核进度</title><link>{root}log</link>
+        <description>请查看采样月报。</description></item></channel></rss>""",
+        root + "index.xml": f"""<sitemapindex><sitemap>
+        <loc>{root}archive.xml</loc></sitemap></sitemapindex>""",
+        root + "archive.xml": f"""<urlset xmlns:news="http://www.google.com/schemas/sitemap-news/0.9">
+        <url><loc>{root}calibration</loc><news:news>
+        <news:title>HF-27 校准原表</news:title></news:news></url>
+        <url><loc>{root}notice</loc><news:news>
+        <news:title>海风观测站更正</news:title></news:news></url></urlset>""",
+        root + "notice": """<title>海风观测站公告</title><article>
+        <p>7 月份的风速记录已更正，请使用校准表中的读数。</p>
+        <p>本次复核涉及编号为 HF-27 的仪器。</p></article>""",
+        root + "wind": """<title>海风观测站日报</title>
+        <p>2025年7月3日，海风观测站记录了当天的平均风速。</p>""",
+        root + "equipment": "<p>本页正在整理。</p>",
+        root + "log": "<p>海风观测站本月共复核三份记录。</p>",
+        root + "calibration": """<title>校准原表</title>
+        <p>HF-27 在 2025 年 7 月 3 日的风速读数为每秒 5 米。</p>""",
+    }
+
+    class LocalFiles:
+        def __init__(self, audit, hosts, timeout):
+            self.hosts = set(hosts)
+            self.timeout = timeout
+            self.policy_checks = set()
+            self.content_requests = Counter()
+            self.stopped = set()
+
+        def sitemap_urls(self, site):
+            self.policy_checks.add(site)
+            return [root + "index.xml"]
+
+        def get(self, url, types, size, **options):
+            self.policy_checks.add(host)
+            self.content_requests[host] += 1
+            return files[url].encode()
+
+    terms = ["海风观测站", "更正", "风速", "HF-27", "HF-99", "2025-07-03"]
+    first = explore(demo(), PublisherPlan([host], terms, 1, 2), session=LocalFiles)
+    return explore(first, PublisherPlan([host], terms, 1, 3), session=LocalFiles)

@@ -121,6 +121,10 @@ def summary(doc: Research, limit=10) -> dict:
         "details": a["details"],
         "leads": {k: v for k, v in a["leads"].items() if k != "items"},
         "attempts": a["attempts"],
+        **({
+            "exploration": a["explorations"][-1], "exploration_count": len(a["explorations"]),
+            "exploration_coverage": a["exploration_coverage"],
+        } if a.get("explorations") else {}),
         "gaps": a["gaps"],
         "pending_web_queries": a["pending_web_queries"],
         "weak_web_queries": a["weak_web_queries"],

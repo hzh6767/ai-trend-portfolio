@@ -313,6 +313,30 @@ class Distribution(unittest.TestCase):
             self.invoke(*args)
         self.assertIn("repeated label key", err.exception.stderr)
 
+    def test_zipapp_previews_the_demo_and_recovers_the_first_excerpt_of_a_previous_pass(self):
+        app = self.dist / APP
+        folder = self.root / "补查 demo"
+        data = json.loads(self.invoke(app, "demo", "--explore", "--out", folder, "--json"))
+        history = data["exploration_coverage"]
+        self.assertEqual((history["passes"], history["quoted_pages"], history["without_excerpts"]), (2, 4, 1))
+        self.assertEqual(data["publisher_coverage"]["additional_urls"], 4)
+        terms = {row["term"]: row for row in history["terms"]}
+        self.assertEqual(terms["HF-27"]["excerpt_passes"], [1, 2])
+        self.assertEqual(terms["HF-99"]["text_passes"], 0)
+        ref = terms["HF-27"]["first_excerpt"]
+        page = json.loads(self.invoke(app, "inspect", folder, "--id", ref["result_id"], "--json"))
+        passage = next(row for row in page["observations"] if row["id"] == ref["hit_id"])
+        self.assertIn("HF-27", passage["quote"])
+        self.assertEqual(passage["kind"], "page_excerpt")
+        preview = json.loads(self.invoke(app, "plan", "--from", folder, "--publisher", "example.org", "--json"))
+        self.assertEqual(preview["provider_requests"], 0)
+        self.assertEqual(preview["article_preview"], [])
+        self.assertEqual(preview["by_host"][0]["pages_left"], 0)
+        self.assertTrue(json.loads(self.invoke(app, "verify", folder, "--json"))["ok"])
+        text = (folder / "report.md").read_text(encoding="utf-8")
+        self.assertIn("自动补查汇总", text)
+        self.assertIn(rf"{ref['result_id']} \#{ref['hit_id']}", text)
+
     def test_zipapp_reads_saved_sitemaps_offline_from_the_packaged_demo(self):
         app = self.dist / APP
         folder = self.root / "sitemap demo"

@@ -141,9 +141,9 @@ footer{border-top:1px solid var(--rule);padding-top:18px;margin-top:24px;flex-wr
 .observationPages span{font:13px var(--mono);font-variant-numeric:tabular-nums}
 .observationPages button{font-size:13px;min-height:38px}
 
-#publisherStats,#mapHelp,#headlineHelp,#feedHelp,#windowHelp{padding:12px 15px;border:1px solid var(--rule);border-radius:9px;background:white;margin:10px 0}
+#publisherVisits,#publisherStats,#mapHelp,#headlineHelp,#feedHelp,#windowHelp{padding:12px 15px;border:1px solid var(--rule);border-radius:9px;background:white;margin:10px 0}
 #publisherStats .note,#mapHelp .note,#headlineHelp .note,#feedHelp .note,#windowHelp .note{margin:5px 0 0}
-#publisherTotals,#mapTotals,#headlineTotals,#feedTotals,#windowTotals{font-weight:600;font-size:14px}
+#visitTotals,#publisherTotals,#mapTotals,#headlineTotals,#feedTotals,#windowTotals{font-weight:600;font-size:14px}
 #labelScope:not([hidden]),#feedScope:not([hidden]),#dateScope:not([hidden]){display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));align-items:end;gap:8px 14px;margin:12px 0}
 #labelScope label,#feedScope label,#dateScope label{min-width:0;font-size:13px;color:var(--text)}
 #labelScope select,#feedScope select,#dateScope select{width:100%;font-size:15px;margin-top:4px;color:var(--ink)}
@@ -172,3 +172,19 @@ article:is([data-headline-ref],[data-sitemap-ref]) .evidence{margin-top:8px}
 #mapLogs summary{overflow-wrap:anywhere}
 #mapLogs .mono{margin:6px 0}
 #mapHelp .warn{overflow-wrap:anywhere}
+
+#visitPicker:not([hidden]){display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;margin-top:10px}
+#visitPicker select{flex:0 1 16rem;width:100%;max-width:100%;font-variant-numeric:tabular-nums}
+#publisherVisits .note{margin:7px 0}
+.visitGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(245px,100%),1fr));gap:8px}
+.visitGrid>div{overflow-wrap:anywhere;border:1px solid var(--rule);border-radius:7px;padding:9px 11px}
+#visitHosts>div{border-left:3px solid var(--sea);background:var(--paper)}
+#visitHosts .stopped,#visitTerms .unquoted{border-left:3px solid var(--coral)}
+.visitGrid button{min-height:38px;padding:5px 10px;font-size:14px}
+.visitGrid .note{font-variant-numeric:tabular-nums}
+.visitActions{display:flex;gap:5px;flex-wrap:wrap;margin-top:6px}
+#visitTerms:empty,#visitHelp:empty{display:none}
+.chosenPassage{border-left-color:var(--sea)}
+.chosenPassage blockquote{background:var(--muted)}
+.chosenPassage blockquote:focus{outline:2px solid var(--sea);outline-offset:2px}
+.visitReturn{font-size:14px;color:var(--sea);max-width:100%;overflow-wrap:anywhere}

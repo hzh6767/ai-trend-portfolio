@@ -8,7 +8,19 @@ The ten projects below are self-contained offline CLIs with unit tests and a Pyt
 
 [使用说明](skills/wide-web-search) · [Agent Skill](skills/wide-web-search/SKILL.md) · [Downloads](skills/wide-web-search/references/releases.md) · [English guide](skills/wide-web-search/README.en.md)
 
-**[Wide Web Search](skills/wide-web-search)** is a standalone agent skill, command-line research tool and local MCP server. It searches multilingual aliases, tracks candidate websites, and follows new identifiers, dates and measurements within the same budget. Use calendar windows to revisit specific dates and compare what they add to ordinary results. Check RSS, Atom and JSON Feed snapshots for announcements and corrections. Compare feeds, list pages and publisher sitemaps. Track which search terms and original positions survive the file and link limits. Resume outstanding same-host files or inspect supplied snapshots offline. Inspect skipped entries and related links separately. Combine saved searches offline to see the URLs and evidence each round added, trace every observation to its source and review remaining gaps. Public searches submit terms to selected providers. The demo and test suite stay offline.
+**[Wide Web Search](skills/wide-web-search)** is a standalone agent skill, command-line research tool and local MCP server. Search public web, news and specialist sources across languages. Follow dates, identifiers and measurements into the original records. The CLI can also check named publishers for missing announcements, links and archived articles. Compare saved runs, see outstanding work and go directly from a matching term to a passage in its source.
+
+Try two fictional publisher passes offline.
+
+~~~sh
+python skills/wide-web-search/scripts/search.py demo --explore --out research/example
+python skills/wide-web-search/scripts/search.py plan --from research/example --publisher example.org --json
+python skills/wide-web-search/scripts/search.py verify research/example --json
+~~~
+
+Open `research/example/report.html`, choose **English** and select **All passes** in the publisher panel. Compare the excerpts for `HF-27` with the unconfirmed link for `HF-99`.
+
+For a live search, see the [quick start](skills/wide-web-search/README.en.md). Search terms are sent to the selected providers. Use `--publisher` with `explore` only for independently trusted public hosts. The examples below use local data.
 
 ~~~sh
 python skills/wide-web-search/scripts/search.py demo --sitemaps --out research/maps
@@ -26,10 +38,7 @@ python skills/wide-web-search/scripts/search.py demo --update --out research/upd
 python skills/wide-web-search/scripts/search.py combine research/station research/update --out research/both --json
 python skills/wide-web-search/scripts/search.py inspect research/both --batch R2 --change new_evidence --json
 python skills/wide-web-search/scripts/search.py verify research/both --json
-python skills/wide-web-search/scripts/search.py search "月球探测" --alias "lunar exploration" --detail 月球背面 --out research/moon
 ~~~
-
-Open `research/moon/report.html` to review the results, source coverage and follow-up queries.
 
 ## Offline projects
 

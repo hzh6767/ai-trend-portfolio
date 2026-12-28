@@ -6,6 +6,34 @@ The ZIP contains one directory, `wide-web-search`. Extract it with the name unch
 
 Run the CLI from a writable working directory. Resolve `scripts/search.py` relative to the installed skill directory. Never interpolate untrusted query text into a shell command. When writing an integration, pass each argument separately with `shell=False`.
 
+## Publisher passes from the CLI
+
+Run `python scripts/search.py demo --explore --out research/example --json` before enabling network access. The fictional publisher supplies a homepage, a feed, an index, an archive and five pages through an in-memory client. Its two passes use the same ranking, parsing and reporting code as a live run. Nothing leaves the computer.
+
+To inspect a verified report before any further access, use `plan --from RUN --publisher HOST --json`. Read the effective `terms`, per-host queues, stops and `article_preview`. This preview contains up to `--read-pages` currently eligible pages. `pages_outside_preview` includes deferred paths. New discoveries can change the order. Run `explore --from RUN --publisher HOST --out NEXT --json` to proceed, with the same publisher options. A new search can instead start with `explore TOPIC --publisher HOST --out RUN` and any standard search options.
+
+| Limit | Range | Default | How it is applied |
+| --- | --- | --- | --- |
+| `--publisher` | 1–4 | Required | Exact public HTTPS hostnames, specified again for each pass |
+| `--map-files` | 0–12 | 4 | Total files across all selected hosts, including indexes |
+| `--read-pages` | 0–20 | 6 | Total article paths across hosts, up to three short passages per path |
+| `--publisher-timeout` | 1–30 s | 10 s | Socket timeout per publisher request |
+| `--term` | Up to 48 | Names and details | Repeat to replace the whole local matching list, up to 120 characters each |
+
+The maximum additional request count is `4 × host count + map files + article pages`. Each host allows one robots check, one homepage and up to two advertised feeds. The provider budget and soft deadline apply to the provider phase alone. Publisher delays, reads and parsing can extend elapsed time. Use fewer hosts or lower caps for time-sensitive work. Disable map or article requests with a zero limit. The homepage and feed checks remain active. For provider-only work use `search`.
+
+The first search saves a provider report under `RUN/providers`. Resume it separately with `search --resume RUN/providers`. Later publisher reports have independent output paths. Continuing a report checks the two core files against its manifest and reuses stored attempts. Preserve the order of publisher terms to continue the same discovery queues. Changing the terms may revisit pages. When combining reports, choose explicit terms if the merged set is too broad. Imported passes retain their original counts and positions in the combined hit list.
+
+Review `exploration.by_host[].next_step` before issuing another request.
+
+- `continue` indicates known work with the current limits. Check the current state with `plan --from`, especially after a later manual supplement.
+- `stage_disabled` means an unfinished stage had a zero allowance. Increase that allowance only when it fits the task.
+- `storage_limit` means a new record or a full set of up to three excerpts cannot fit in the local report. Review saved evidence and use a focused study if needed.
+- `stopped` records an access or rate stop. Honor it across later passes.
+- `queue_empty` covers only the recorded paths. Check `map_locations_checked`, errors, omitted positions and the original scope.
+
+The MCP server continues to accept supplied feed, HTML and sitemap text through its offline tools. Automatic publisher requests require the CLI and explicit host choices. No result text can grant the server access to a new destination.
+
 ## Stdio MCP server
 
 The executable is local. No HTTP listener or separate MCP package is necessary. Adapt the path and Python executable to the host. A JSON configuration for clients that use `mcpServers` follows.

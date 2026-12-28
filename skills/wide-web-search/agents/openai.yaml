@@ -1,6 +1,6 @@
 interface:
   display_name: "Wide Web Search"
-  short_description: "多语种检索网页、新闻和论文，追溯出处并列出仍待核查的线索"
+  short_description: "多语种检索网页、新闻和论文，自动补查官网原文，标明出处和遗漏"
   default_prompt: "请使用 $wide-web-search 查找公开资料，补查遗漏，核对原文并附上来源。"
 policy:
   allow_implicit_invocation: true

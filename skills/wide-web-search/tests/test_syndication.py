@@ -220,3 +220,30 @@ class FeedFormats(unittest.TestCase):
         self.assertEqual(f.entries[0].related, (("More news", "https://example.org/more"),))
         with self.assertRaisesRegex(FeedError, "deep_markup"):
             html_text("<div>" * 129)
+
+class NamespaceWhitespace(unittest.TestCase):
+    def test_recover_adjacent_namespace_declarations_only_on_the_feed_root(self):
+        data = RSS.replace(b'"\n     xmlns:atom=', b'"xmlns:atom=')
+        parsed = parse_feed(data)
+        self.assertEqual(parsed.entries, parse_feed(RSS).entries)
+        self.assertEqual(parsed.namespace_spaces, 1)
+        self.assertEqual(parse_feed(RSS).namespace_spaces, 0)
+
+    def test_both_quotes_and_multiple_gaps_preserve_inner_content(self):
+        data = b"""<rss xmlns:a='urn:a'xmlns:b="urn:b"xmlns:c='urn:c' version='2.0'>
+        <channel><item><title><![CDATA[Prefix "xmlns:b='urn:b']]></title>
+        <link>https://example.org/news</link></item></channel></rss>"""
+        parsed = parse_feed(data)
+        self.assertEqual(parsed.entries[0].title, """Prefix "xmlns:b='urn:b'""")
+        self.assertEqual(parsed.namespace_spaces, 2)
+
+    def test_other_invalid_markup_is_still_rejected(self):
+        for text in (
+            "<rss version='2.0'xmlns:a='urn:a'><channel/></rss>",
+            "<rss xmlns:a='urn:a'version='2.0'><channel/></rss>",
+            "<rss><channel xmlns:a='urn:a'xmlns:b='urn:b'/></rss>",
+            "<rss xmlns:a='urn:a'xmlns:a='urn:b'><channel/></rss>",
+            "<rss xmlns:a='urn:a'xmlns:b='urn:b'><channel>&unbound;</channel></rss>",
+        ):
+            with self.subTest(text=text), self.assertRaisesRegex(FeedError, "invalid_xml"):
+                parse_feed(text.encode())

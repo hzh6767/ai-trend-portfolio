@@ -6,6 +6,7 @@ import re
 from collections import Counter, defaultdict
 
 from .batches import contribution, evidence, feed_selection
+from .model import term_key
 from .urls import safe_url
 
 STATES = ("matched", "kept_unmatched", "no_match", "related_only", "no_text", "no_url", "over_limit")
@@ -23,6 +24,31 @@ ITEM_FILTERS = (*STATES, *FILTERS)
 
 def reference(row, label):
     return f"{row['batch']}/{label}" if row.get("batch") else label
+
+
+def reconcile(checks, logs):
+    """Retain discovery choices, but remove later attempts from the open queue."""
+    if not checks:
+        return []
+    attempted = {
+        (row["url"], tuple(map(term_key, row["terms"])))
+        for row in logs if row.get("url") and row.get("terms")
+    }
+    rows = []
+    for check in checks:
+        # Historical discoveries have no search terms to compare.
+        if not check.get("terms"):
+            rows.append(check)
+            continue
+        terms = tuple(map(term_key, check["terms"]))
+        supplied = set(check["selected"] + check["already_supplied"])
+        remaining = [u for u in check["candidates"] if u not in supplied]
+        rows.append({
+            **check,
+            "pending": [u for u in remaining if (u, terms) not in attempted],
+            "continued": [u for u in remaining if (u, terms) in attempted],
+        })
+    return rows
 
 
 def coverage(logs, hits):
