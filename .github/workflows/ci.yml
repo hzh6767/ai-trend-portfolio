@@ -33,7 +33,7 @@ jobs:
             os: windows-latest
             python: "3.10"
           - project: skills/wide-web-search
-            os: macos-latest
+            os: macos-26-intel
             python: "3.13"
           - project: skills/wide-web-search
             os: ubuntu-latest
