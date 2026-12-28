@@ -25,6 +25,84 @@ def md_url(value: str) -> str:
     return quote(safe_url(value), safe=":/?%#&=+.,@!-_~")
 
 
+def pdf_notes(audit):
+    """Show physical page gaps and link scope separately from article reading."""
+    index = audit.get("pdf_coverage")
+    if not index:
+        return []
+    lines = [
+        "", "## PDF 文档", "",
+        f"找到 {index['documents']} 份，检查 {index['reads']} 次，"
+        f"保留 {index['excerpts']} 条摘录，读取失败 {index['failed']} 次。"
+        "按文件的物理页码计数，与印刷页码可能有差异。导入的文字需要对照原件。",
+    ]
+    if index.get("omitted_links"):
+        lines += ["", f"历次附件检查有 {index['omitted_links']} 处链接超过当时的上限。后续检查可能已找回。"]
+    labels = {
+        "pending": "未查", "partial": "部分页待查", "read": "读完有命中", "no_match": "读完无命中",
+        "needs_text": "需核对原页", "deferred": "暂缓访问", "error": "读取失败",
+    }
+    lines += [
+        "", "| 文档 | 状态 | 已查页数 | 下一页 | 已命中的词 |",
+        "| --- | --- | ---: | ---: | --- |",
+    ]
+    ordered = sorted(index["items"], key=lambda r: not r["reads"])
+    for row in ordered[:30]:
+        label = row["origins"][0]["title"] if row["origins"] else row["id"]
+        current = f"{row['checked_pages']} / {row.get('pages', '?')}"
+        title = f"[{escape(label)}](<{md_url(row['url'])}>)"
+        terms = escape("、".join(row.get("matched_terms", [])))
+        lines.append(f"| {title} | {labels[row['state']]} | {current} | {row['next_page'] or '—'} | {terms} |")
+    if len(ordered) > 30:
+        lines += ["", f"上表列出前 30 份。其余 {len(ordered)-30} 份可在网页报告的 PDF 文档中查看。"]
+    if any(row.get("matched_occurrences") for row in ordered):
+        lines += ["", "### PDF 命中与摘录", "",
+                  "按最近文件版本和页内的出现顺序统计。相同文字中的同一处重复检查只计一次，"
+                  "不同提取版本分别统计。已摘录仍需核实原文。"]
+        for row in ordered:
+            total = row.get("matched_occurrences")
+            if not total:
+                continue
+            count = total - row["missing_occurrences"]
+            lines += ["", f"[{row['id']}](<{md_url(row['url'])}>) · 已摘录 {count} / {total} 处"]
+            for gap in row.get("gap_examples", []):
+                page = gap["page"]
+                link = f"[第 {page} 页](<{md_url(row['url'])}#page={page}>)"
+                brief = []
+                if gap["missing"]:
+                    brief.append(f"尚缺 {gap['missing']} 处")
+                if gap["edge"]:
+                    brief.append(f"靠近摘录边缘 {gap['edge']} 处")
+                lines.append(f"- {link} · {escape(gap['term'])} · {'，'.join(brief)}，"
+                             f"最早为该页第 {gap['first_context_gap']} 处")
+            if row.get("gap_groups", 0) > 8:
+                lines.append(f"- 仅列出前 8 组。详见 `pdf-items RUN --id {row['id']} --needs-context`。")
+        lines += ["", "### PDF 各次检查"]
+    for record in audit.get("pdf_reads", []):
+        tag = {
+            "local_pdf": "本地 PDF", "local_text": "导入的分页文字", "publisher": "在线读取",
+        }[record["method"]]
+        title = f"[{record['ref']}](<{md_url(record['url'])}>) · {tag}"
+        if record.get("recovery_limit"):
+            title += " · 批量补查"
+        if record.get("requested_occurrence"):
+            title += f" · 指定第 {record['requested_occurrence']} 处"
+        if record["status"] == "error":
+            lines += ["", title+" · "+escape(record["reason"])]
+            continue
+        lines += [
+            "", title+f" · 第 {record['first_page']}–{record['last_page']} 页 · "
+            f"输入校验值前 12 位 {record['sha256'][:12]}",
+        ]
+        for term, pages in record["matches"].items():
+            lines.append(f"- {escape(term)} · 第 "+ "、".join(map(str, pages))+" 页")
+        for field, name in (("blank_pages", "无文字页"), ("shortened_pages", "文字截短的页"),
+                            ("unquoted_terms", "未保留摘录的词")):
+            if record[field]:
+                lines.append("- "+name+" · "+escape("、".join(map(str, record[field]))))
+    return lines
+
+
 def markdown(doc: Research) -> str:
     a = doc.audit
     c = a["counts"]
@@ -55,6 +133,7 @@ def markdown(doc: Research) -> str:
         lines.append(
             f"| {escape(source)} | {s['ok']} | {s['empty']} | {s['errors']} | {s['skipped']} | {s['urls']} |"
         )
+    lines.extend(pdf_notes(a))
     if a.get("collection"):
         lines += [
             "", "## 每轮补到了什么", "",
@@ -337,7 +416,7 @@ def markdown(doc: Research) -> str:
             lines += ["", "Wikidata 候选官网 · " + "、".join(links) + "。请核对对应实体和时效。"]
         if x.get("via") and x["kind"] != "website_candidate":
             lines += ["", f"外部链接来自[此条目](<{md_url(x['via'])}>)，未核实目标内容。"]
-        if x["snippet"] and x["kind"] != "page_excerpt":
+        if x["snippet"] and x["kind"] not in ("page_excerpt", "pdf_excerpt"):
             prefix = "条目说明 · " if x["kind"] == "website_candidate" else ""
             lines += ["", "> " + prefix + escape(x["snippet"])]
         for index in x["hits"]:
@@ -345,9 +424,14 @@ def markdown(doc: Research) -> str:
             if hit.get("quote"):
                 lines += [
                     "",
-                    ("原文摘录 · " if hit["kind"] == "page_excerpt" else "导入摘录 · ")
+                    (f"PDF 摘录 · {hit['pdf']['ref']} · " if hit.get("pdf") else
+                     "原文摘录 · " if hit["kind"] == "page_excerpt" else "导入摘录 · ")
                     + (f"{hit['batch']} #{hit['original_hit']} · " if hit.get("batch") else "")
-                    + escape(hit["locator"]),
+                    + escape(hit["locator"])
+                    + "".join(
+                        f" · {escape(term)} 第 {start}"+(f"–{end}" if start != end else "")+" 处"
+                        for term, (start, end) in hit.get("pdf", {}).get("ordinals", {}).items()
+                    ),
                     "",
                     "> " + escape(hit["quote"]),
                 ]

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+from copy import deepcopy
 from functools import partial
 from uuid import uuid4
 
@@ -22,6 +23,9 @@ from .headlines import from_snapshots as headline_snapshots
 from .leads import KINDS, STATES, lead_page
 from .mentions import SCOPES, mentions
 from .model import LANGUAGES, PUBLICATION
+from .pdf_index import STATES as PDF_STATES
+from .pdf_index import items_page as pdf_page
+from .pdfs import local_pages
 from .planner import preview
 from .publisher_terms import MAX_TERMS
 from .sitemap_index import FILTERS as SITEMAP_FILTERS
@@ -214,6 +218,34 @@ def tools(allowed):
             ["run_id"],
         ),
         tool(
+            "search_pdf_items",
+            "List PDF leads from this run. Pass a document D… ID for page receipts, versions, "
+            "unquoted terms and hit IDs. Set needs_context for absent or clipped phrases and unquoted for "
+            "absent excerpts only. Empty text can indicate scans. "
+            "No network or file access.",
+            {
+                **run, "document": string(32), "matched_term": string(120), "unquoted": {"type": "boolean"},
+                "needs_context": {"type": "boolean"}, "status": {"type": "string", "enum": list(PDF_STATES)},
+                "offset": number(0, 1000000), "limit": number(1, 20),
+            },
+            ["run_id"],
+        ),
+        tool(
+            "search_pdf_text",
+            "Match untrusted UTF-8 text supplied for a PDF. Use form feeds between physical pages, "
+            "including blanks. The original public HTTPS .pdf URL is for attribution only. "
+            "To fill known gaps, resupply identical text with recover=1–64. Or focus a single term "
+            "with first and occurrence. Up to 64 KiB and 40 pages per call. Returns a new run ID. "
+            "No downloads, files or converters.",
+            {
+                **run, "url": string(2048), "text": string(MAX_SNAPSHOT_BYTES),
+                "terms": array(string(120), MAX_TERMS), "pages": number(1, 40),
+                "first": number(1, 100000), "occurrence": number(1, 200000),
+                "recover": number(1, 64), "limit": number(1, 20),
+            },
+            ["run_id", "url", "text"],
+        ),
+        tool(
             "search_page",
             "Read or filter a previous result set in this session without new requests.",
             {
@@ -350,7 +382,7 @@ class Session:
             inputs = [self.runs[k] for k in ids]
             if sum(len(d.audit.get("batches", [])) or 1 for d in inputs) > 12:
                 raise ValueError("a session collection may include up to 12 original searches")
-            for field, _, _ in SNAPSHOTS.values():
+            for field in ["pdf_reads", *(item[0] for item in SNAPSHOTS.values())]:
                 if sum(len(d.audit.get(field, [])) for d in inputs) > MAX_PER_CHANNEL:
                     raise ValueError(f"a session run may contain up to eight publisher {field}")
             doc = combine_documents((d, None) for d in inputs)
@@ -361,6 +393,19 @@ class Session:
                 "run unavailable. Only the three most recent runs in this process are kept"
             )
         doc = self.runs[run_id]
+        if name == "search_pdf_items":
+            return {"run_id": run_id, **pdf_page(doc, limit=limit, **args)}
+        if name == "search_pdf_text":
+            if len(doc.audit.get("batches", [])) >= 12:
+                raise ValueError("a session collection may include up to 12 original searches or batches")
+            if len(doc.audit.get("pdf_reads", [])) >= MAX_PER_CHANNEL:
+                raise ValueError("a session run may contain up to eight PDF checks")
+            payload = args.pop("text").encode("utf-8")
+            if len(payload) > MAX_SNAPSHOT_BYTES:
+                raise ValueError("content exceeds 64 KiB in UTF-8")
+            args.setdefault("pages", 40)
+            result = local_pages(deepcopy(doc), payload, text=True, **args)
+            return self.remember(result, limit)
         if name in SNAPSHOTS:
             if len(doc.audit.get("batches", [])) >= 12:
                 raise ValueError("a session collection may include up to 12 original searches or batches")

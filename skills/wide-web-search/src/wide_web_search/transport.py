@@ -28,6 +28,10 @@ class FetchError(Exception):
         self.reason, self.retryable, self.stop, self.delay = reason, retryable, stop, delay
 
 
+class NoFollowHTML(bytes):
+    """The publisher permits page text but disallows link discovery."""
+
+
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         # Never forward credentials or search text to an unexpected target.
@@ -87,7 +91,8 @@ def fetch(
                 raise FetchError("challenge_or_pending", stop=True)
             if response.status != 200:
                 raise FetchError(f"http_{response.status}")
-            if discovery or "text/html" in types or "application/rss+xml" in types:
+            options = ""
+            if discovery or any(t in types for t in ("text/html", "application/rss+xml", "application/pdf")):
                 options = ",".join(response.headers.get_all("X-Robots-Tag", []))
                 if publisher_restricts_excerpts(options) or (
                     discovery and re.search(r"\bnofollow\b", options, re.I)
@@ -95,7 +100,10 @@ def fetch(
                     raise FetchError("publisher_restriction")
             if types and response.headers.get_content_type().lower() not in types:
                 raise FetchError("unsupported_content_type")
-            return read_bounded(response, size)
+            raw = read_bounded(response, size)
+            if "text/html" in types and re.search(r"\bnofollow\b", options, re.I):
+                return NoFollowHTML(raw)
+            return raw
     except HTTPError as exc:
         with exc:
             delay = retry_seconds(exc.headers.get("Retry-After", "") if exc.headers else "")

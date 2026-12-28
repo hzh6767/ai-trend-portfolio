@@ -328,3 +328,29 @@ def exploration_demo():
     terms = ["海风观测站", "更正", "风速", "HF-27", "HF-99", "2025-07-03"]
     first = explore(demo(), PublisherPlan([host], terms, 1, 2), session=LocalFiles)
     return explore(first, PublisherPlan([host], terms, 1, 3), session=LocalFiles)
+
+
+def pdf_demo():
+    """Synthetic PDF transcripts. Nothing is fetched or read from disk."""
+    from .headlines import from_snapshots
+    from .pdfs import local_pages
+
+    host = "https://example.org/"
+    home = """
+        <a href="daily.pdf">海风观测站 · 逐日观测日志</a>
+        <a href="errata.pdf">海风观测站 · 仪器更正单</a>
+        <a href="calibration.pdf">海风观测站 · 校准记录</a>
+    """
+    doc = from_snapshots(demo(), [(host, home.encode())], terms=["海风观测站"])
+    days = [
+        f"2025年7月{n}日　HF-27　海风观测站西侧采样点。"
+        + ("风速初报 6.5 m/s，待核对。" if n == 3 else "今日观测已归档。")
+        for n in range(1, 14)
+    ]
+    text = ("\f".join(days) + "\f").encode()
+    daily = host+"daily.pdf"
+    doc = local_pages(doc, text, daily, terms=["HF-27", "2025-07-03"], text=True, pages=13)
+    doc = local_pages(doc, text, daily, text=True, recover=2)
+    correction = "海风观测站 · 仪器核对表\f\f更正 HF-27 于 2025年7月3日的读数，风速应为 7.2 m/s。\f"
+    return local_pages(doc, correction.encode(), host+"errata.pdf", text=True,
+                       terms=["HF-27", "风速", "更正", "2025-07-03"])

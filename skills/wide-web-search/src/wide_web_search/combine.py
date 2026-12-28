@@ -33,6 +33,7 @@ def combine_documents(inputs) -> Research:
     known = set()
     terms, followups = {}, {}
     checks, headlines, map_checks, maps, visits = [], [], [], [], []
+    pdf_reads = []
     input_count = 0
     for doc, files in inputs:
         input_count += 1
@@ -59,6 +60,7 @@ def combine_documents(inputs) -> Research:
         visits.extend(_publisher_history(audit, labels, len(hits)))
         hits.extend(remap(hit, "task") for hit in doc.hits)
         jobs.extend(remap(job, "key") for job in audit["jobs"])
+        pdf_reads.extend(remap(row) for row in audit.get("pdf_reads", []))
         reads.extend(remap(read) for read in audit.get("reads", []))
         feeds.extend(remap(log) for log in audit.get("feeds", []))
         checks.extend(remap(check) for check in audit.get("publisher_checks", []))
@@ -89,6 +91,7 @@ def combine_documents(inputs) -> Research:
         "attempts": sum(r["attempts"] for r in batches),
         "jobs": jobs, "terms": list(terms.values()), "followups": list(followups.values()),
         **({"reads": reads} if reads else {}),
+        **({"pdf_reads": pdf_reads} if pdf_reads else {}),
         **({"explorations": visits} if visits else {}),
         **({"feeds": feeds} if feeds else {}),
         **({"publisher_checks": checks} if checks else {}),

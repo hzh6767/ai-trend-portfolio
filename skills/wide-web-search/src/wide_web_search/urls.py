@@ -117,3 +117,19 @@ def allowed_map(url: str, hosts: set[str]) -> str:
             ("https", parts.netloc, quote(parts.path, safe="/%-._~!$&'()*+,;=:@"), "", "")
         )
     return allowed_path(link, hosts)
+
+
+def allowed_pdf(url: str, hosts: set[str] | frozenset[str]) -> str:
+    """A public PDF on one explicitly chosen host. Fragments select pages, never hosts."""
+    link = canonical(url)
+    if not link:
+        return ""
+    parts = urlsplit(link)
+    if (
+        parts.scheme != "https" or parts.netloc not in hosts or parts.query
+        or not parts.path.lower().endswith(".pdf")
+    ):
+        return ""
+    return urlunsplit(
+        ("https", parts.netloc, quote(parts.path, safe="/%-._~!$&'()*+,;=:@"), "", "")
+    )

@@ -7,7 +7,8 @@ from collections import Counter
 from itertools import combinations
 
 from .model import clean, short_id, term_key
-from .reader import excerpt, visible_offset
+from .offsets import TextOffsets
+from .reader import excerpt
 
 MAX_LABEL_PREVIEWS = 4
 # At most C(14,7) = 3432 combinations. Larger collections use a bounded reserve.
@@ -26,6 +27,7 @@ def match_labels(fields, patterns):
         folded = term_key(label)
         matches = {t: m for t, p in patterns.items() if t not in shown and (m := p.search(folded))}
         matched.update(matches)
+        offsets = None
         for term, match in sorted(matches.items(), key=lambda pair: pair[1].start()):
             if len(previews) >= MAX_LABEL_PREVIEWS:
                 break
@@ -33,8 +35,10 @@ def match_labels(fields, patterns):
                 continue
             position, text = 0, label
             if len(label) > 500:
-                start = visible_offset(label, folded, match.start())
-                length = visible_offset(label, folded, match.end()) - start
+                if offsets is None:
+                    offsets = TextOffsets(label, folded)
+                start = offsets.visible(match.start())
+                length = offsets.visible(match.end()) - start
                 position, text = excerpt(label, start, length)
             preview = term_key(text)
             terms = [t for t in matches if t not in shown and patterns[t].search(preview)]

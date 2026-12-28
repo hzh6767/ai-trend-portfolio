@@ -5,6 +5,26 @@
   const cfg = a.settings, c = a.counts, stats = a.source_stats;
   const capped = new Set(a.capped_jobs), unresolved = new Set(a.unresolved_jobs);
   const words = {
+    pdfs:["PDF 文档","PDFs"],kind_pdfs:["PDF 核对","PDF checks"],
+    pdfGuide:["按文件所在的主机筛选。","Filter by the host of the document."],
+    pdfFilter:["查找文件、页码、关键词或已保存的摘录","Search files, pages, terms or saved quotations"],
+    pdfNote:["页码按文件顺序计算，可能与印刷页码不同。无文字的页面可能是扫描件或空白页。标题和链接只提供线索，核实前请打开原文。",
+      "Physical pages can differ from printed numbers. Pages without text may contain images or be blank. Verify all leads in the original."],
+    pdf_pending:["未查正文","Not checked"],pdf_partial:["部分页待查","More pages"],
+    pdf_read:["页已查完 · 有命中","Pages checked · found"],pdf_no_match:["已查完，未命中","Checked, no match"],
+    pdf_needs_text:["需核对原页","Inspect original pages"],pdf_deferred:["暂缓访问","Deferred"],
+    pdf_error:["读取失败","Read failed"],pdf_has_quotes:["有摘录","With excerpts"],
+    pdf_multiple:["多份输入版本","Multiple versions"],pdf_unquoted_filter:["有命中未摘录","Missing excerpts"],
+    pdf_publisher:["在线读取","Publisher download"],pdf_local_text:["导入的分页文字","Supplied page text"],
+    pdf_local_pdf:["本地 PDF","Local PDF"],pdf_versions:["同一链接的文件内容不同，页码分开计算。"],
+    pdf_unread:["有 PDF 链接或页码尚未核对，请在 PDF 文档中查看。"],
+    pdf_text:["部分 PDF 页没有可提取的文字或超过长度上限，请对照原件。"],
+    pdf_links_limited:["部分页面的附件链接未完整收集。可查看该页面的读取记录。"],
+    pdf_unquoted:["部分 PDF 关键词命中没有保留摘录，建议单独按词复查。"],
+    pdf_occurrences:["部分 PDF 命中尚未摘录，可在「PDF 文档」中查看页码和出现序号。"],
+    pdf_edges:["部分 PDF 命中靠近摘录边缘，留意相邻的数字和更正说明。"],
+    pdf_context_filter:["需补查上下文","Missing or clipped context"],
+    pdf_variants:["同一文件的部分页面提取出了不同的文字，按文字版本分开统计。"],
     boundary:["数字只描述本轮检索。摘要、外部链接和重复出现的报道都需要核对原文，无法据此推算全网召回率。",
       "Counts describe this run. Verify excerpts, outgoing links and syndicated stories at the original source. Total web recall is unknown."],
     runTitle:["每轮补到了什么","What each input adds"],
@@ -211,6 +231,9 @@
   let jobLead = null, batch = "", change = "";
   let windowId = "", publication = "", windowChange = "";
   const intervals = a.date_search?.windows || [];
+  const pdfRows=a.pdf_coverage?.items||[], pdfStats=Object.create(null);
+  const pdfChecks=new Map((a.pdf_reads||[]).map(log=>[log.ref,log]));
+  for (const row of pdfRows) pdfStats[row.host]=(pdfStats[row.host]||0)+1;
   const feeds = a.feeds || [], publisherChecks = a.publisher_checks || [];
   const feedRows = feeds.flatMap(log=>log.items.map(item=>({log,item})));
   const feedStats = {};
@@ -233,7 +256,7 @@
   const listTab = key => key==="headlines" || key==="sitemaps";
   const hasDates = Boolean(cfg.since || cfg.until || a.batches?.some(
     b => b.settings?.since || b.settings?.until));
-  const tabsList = ["results","leads","windows","feeds","headlines","sitemaps","jobs"];
+  const tabsList = ["results","leads","windows","feeds","headlines","sitemaps","pdfs","jobs"];
   const windowStatus = status => "span" + status[0].toUpperCase() + status.slice(1);
   const windowText = w => (w.since || "…") + (w.since && w.since===w.until ? "" : " – "+(w.until || "…"));
   const windowLabel = w => [w.batch,w.id,w.source,windowText(w)].filter(Boolean).join(" · ");
@@ -296,7 +319,7 @@
   }
   function inputList() {
     $("timeline").hidden=!runs.length;
-    $("batchTools").hidden=!runs.length;
+    $("batchTools").hidden=!runs.length || tab==="pdfs";
     if (!runs.length) return;
     const list=$("runList");
     list.replaceChildren();
@@ -478,19 +501,20 @@
   function sources() {
     const area=$("sourceList");
     area.replaceChildren();
+    const documents=tab==="pdfs";
     const entries=tab==="feeds", labels=listTab(tab), files=tab==="sitemaps";
-    $("sourceGuide").textContent=t(entries?"feedGuide":files?"mapGuide":labels?"headlineGuide":"guide");
-    const counts=entries ? feedStats : files ? mapStats : labels ? listingStats :
+    $("sourceGuide").textContent=t(documents?"pdfGuide":entries?"feedGuide":files?"mapGuide":labels?"headlineGuide":"guide");
+    const counts=documents ? pdfStats : entries ? feedStats : files ? mapStats : labels ? listingStats :
       Object.fromEntries(Object.entries(stats).map(([s,v])=>[s,v.urls]));
     const max=Math.max(1,...Object.values(counts));
     for (const name of ["",...Object.keys(counts)]) {
-      const count=name ? counts[name] : entries ? feedRows.length : files ? mapRows.length : labels ? labelRows.length : c.urls;
+      const count=name ? counts[name] : documents ? pdfRows.length : entries ? feedRows.length : files ? mapRows.length : labels ? labelRows.length : c.urls;
       const label=name && labels ? listingNames.get(name) : name;
       const button=node("button");
       button.setAttribute("aria-pressed",String(name===source));
       const row=node("div",undefined,"row");
       row.append(node("span",label || t("all")));
-      const issue=name && !entries && !labels && Object.keys(stats[name].reasons).length;
+      const issue=name && !documents && !entries && !labels && Object.keys(stats[name].reasons).length;
       row.append(node("span",(issue ? "! " : "")+count,issue ? "count warn" : "count"));
       button.append(row);
       if (name) {
@@ -669,8 +693,19 @@
       back.restore=()=>{
         [feedId,feedChange,publisherGroup,batch,change,publication,windowId,windowChange,
           detail,leadTerm,jobLead,page,source,facet,$("filter").value]=state;
-        selectedVisit=back.pass;
         passageLink=null;
+        if (back.pdf) {
+          tab="pdfs";
+          draw();
+          const button=$("cards").querySelector('[data-pdf-hit="'+back.pdf+'"]');
+          if (button) {
+            button.closest("details").open=true;
+            button.focus({preventScroll:true});
+            button.scrollIntoView({block:"center"});
+          }
+          return;
+        }
+        selectedVisit=back.pass;
         draw();
         $("publisherVisits").open=true;
         const button=Array.from($("visitTerms").querySelectorAll("button")).find(b=>b.dataset.visitTarget===back.key);
@@ -682,7 +717,7 @@
     passageLink=hit?{query,hit,back}:null;
     feedId=feed;feedChange=publisherGroup=batch=change=publication=windowId=windowChange="";
     detail=leadTerm="";jobLead=null;page=1;tab="results";
-    source=hit?"page":"";
+    source=hit?hits[hit-1].source:"";
     facet=hit?"excerpt":"";
     $("filter").value=query;
     draw();
@@ -943,6 +978,179 @@
     return card;
   }
 
+  function pdfControls() {
+    const info=a.pdf_coverage;
+    $("pdfs").hidden=!pdfRows.length;
+    $("pdfs").textContent=t("pdfs")+" ("+pdfRows.length+")";
+    $("pdfHelp").hidden=tab!=="pdfs";
+    if (!info || tab!=="pdfs") return;
+    const count=info.states, left=(count.pending||0)+(count.partial||0);
+    $("pdfTotals").textContent=en
+      ? info.documents+" files · "+left+" pending or incomplete · "+info.excerpts+" saved excerpts · "+info.failed+" failed reads"
+      : info.documents+" 份文档 · "+left+" 份未查或未查完 · "+info.excerpts+" 条摘录 · "+info.failed+" 次读取失败";
+    if (info.missing_occurrences) $("pdfTotals").textContent+=en
+      ? " · "+info.missing_occurrences+" mentions outside excerpts"
+      : " · "+info.missing_occurrences+" 处命中尚未摘录";
+    if (info.edge_occurrences) $("pdfTotals").textContent+=en
+      ? " · "+info.edge_occurrences+" near excerpt edges"
+      : " · "+info.edge_occurrences+" 处靠近摘录边缘";
+    $("pdfOmitted").textContent=!info.omitted_links?"":(en
+      ? "Attachment links beyond a page limit across all checks · "+info.omitted_links+". Later checks may recover them."
+      : "历次网页检查有 "+info.omitted_links+" 处附件链接超过当时的上限。后续补查可能已经找回。");
+  }
+  function pdfMatch(row,q) {
+    if (source && row.host!==source) return false;
+    if (facet==="pdf_multiple" ? row.versions<2 :
+        facet==="pdf_has_quotes" ? !row.reads.some(ref=>pdfChecks.get(ref)?.excerpts) :
+        facet==="pdf_context_filter" ? !row.next_context :
+        facet==="pdf_unquoted_filter" ? !row.unquoted_terms?.length && !row.missing_occurrences :
+        facet && facet!=="pdf_"+row.state) return false;
+    const contains=x=>fold(x).includes(q);
+    return !q || [row.id,row.url,row.host,t("pdf_"+row.state)].some(contains)
+      || row.origins.some(o=>[o.ref,o.via,o.title,o.source,o.batch].some(contains))
+      || row.reads.some(ref=>{
+        const r=pdfChecks.get(ref);
+        return [ref,r.sha256,r.reason,t("pdf_"+r.method),...r.terms].some(contains)
+          || Object.values(r.matches||{}).some(list=>list.some(n=>contains("page "+n)||contains("第 "+n+" 页")))
+          || r.hit_ids.some(id=>contains(hits[id-1].quote));
+      });
+  }
+  function pdfPass(log,q) {
+    const box=node("details",undefined,"pdfPass");
+    let label=log.ref+" · "+t("pdf_"+log.method);
+    if (log.recovery_limit) label+=en?" · Recovery":" · 批量补查";
+    if (log.requested_occurrence) label+=en?" · Occurrence #"+log.requested_occurrence:" · 第 "+log.requested_occurrence+" 次出现";
+    const span=log.first_page===log.last_page?String(log.first_page):log.first_page+"–"+log.last_page;
+    const range=span+" / "+log.pages;
+    const meta=log.status==="error" ? log.reason :
+      (en?(log.first_page===log.last_page?"Page ":"Pages ")+range+" · "+log.excerpts+" excerpts":"第 "+range+" 页 · "+log.excerpts+" 条摘录");
+    box.append(node("summary",label+" · "+meta));
+    box.append(node("p",(en?"Checked terms · ":"本次查词 · ")+log.terms.join(" / "),"meta"));
+    if (log.status==="error") {
+      box.append(node("p",log.started+" · "+log.reason,"warn"));
+      return box;
+    }
+    const timing=node("p",(log.checked_at||log.started)+" · SHA-256 · "+log.sha256,"mono");
+    box.append(timing);
+    for (const [term,indices] of Object.entries(log.matches)) {
+      const pages=en?term+(indices.length===1?" · page ":" · pages ")+indices.join(", "):term+" · 第 "+indices.join("、")+" 页";
+      const rows=log.occurrences?.[term];
+      const total=rows?.reduce((n,r)=>n+r.total,0);
+      const omitted=log.unquoted_occurrences?.[term];
+      const saved=total-(Number.isInteger(omitted)?omitted:0);
+      const label=total?(en?" · Quoted this pass "+saved+"/"+total:" · 本次摘录 "+saved+"/"+total+" 处"):"";
+      box.append(node("p",pages+label));
+    }
+    if (log.status==="no_match") box.append(node("p",en?"No term found in this slice.":"这组页面没有命中。"));
+    for (const [values,cn,english] of [
+      [log.blank_pages,"无可提取文字","No extracted text"],
+      [log.shortened_pages,"只检查了开头","Text shortened on pages"],
+      [log.unquoted_terms,"未摘录的词","Terms without a quotation"],
+    ]) {
+      if (values.length) box.append(node("p",(en?english:cn)+" · "+values.join(", "),"warn"));
+    }
+    for (const id of log.hit_ids) {
+      const hit=hits[id-1], row=node("div",undefined,"pdfEvidence");
+      const page=hit.page, key=en?"Page "+page:"第 "+page+" 页";
+      const shortcut=node("button",(en?"Inspect excerpt #":"核对摘录 #")+id,"pdfJump");
+      shortcut.type="button";
+      shortcut.dataset.pdfHit=String(id);
+      shortcut.onclick=()=>openRecord(hit.result_id,{hit:id,back:{pdf:id,term:log.ref+" · "+key}});
+      const actions=node("div",undefined,"meta");
+      actions.append(link(log.url+"#page="+page,key+" ↗"),shortcut);
+      const positions=hit.pdf.terms.map(term=>{
+        const span=hit.pdf.ordinals?.[term];
+        if (!span) return term;
+        const range=span[0]===span[1]?span[0]:span.join("–");
+        return en?term+" · #"+range:term+" · 第 "+range+" 处";
+      });
+      row.append(actions,node("blockquote",hit.quote),node("p",positions.join(" / "),"note"));
+      box.append(row);
+      if (q && fold(hit.quote).includes(q)) box.open=true;
+    }
+    return box;
+  }
+  function pdfMentions(row) {
+    const panel=node("div",undefined,"pdfMentions");
+    const total=row.matched_occurrences, left=row.missing_occurrences;
+    const count=(total-left)+" / "+total;
+    panel.append(node("strong",en?"Mentions in excerpts · "+count:"已摘录的命中 · "+count));
+    panel.append(node("p",en?"Latest file, all checked terms. Repeated checks of the same mention count once.":
+      "统计最近文件版本中查过的所有词，同一处命中重复检查只计一次。","note"));
+    if (row.variant_pages?.length) panel.append(node("p",en?"Counts include different text extractions on pages "+row.variant_pages.join(", "):
+      "以下页码有多个提取版本，已分别计数 · "+row.variant_pages.join("、"),"warn"));
+    if (row.edge_occurrences) panel.append(node("p",en?
+      row.edge_occurrences+" mentions near an excerpt edge. Review neighboring numbers or corrections on the source pages.":
+      row.edge_occurrences+" 处命中靠近摘录边缘，请对照原页核对相邻的数字或更正说明。","warn"));
+    if (row.next_context) {
+      const list=node("ul");
+      for (const gap of row.gap_examples) {
+        const entry=node("li");
+        const label=en?"Page "+gap.page:"第 "+gap.page+" 页";
+        let pos="";
+        if (gap.missing) pos+=en?" · "+gap.missing+" missing":" · 尚缺 "+gap.missing+" 处";
+        if (gap.edge) pos+=en?" · "+gap.edge+" near edges":" · 靠近边缘 "+gap.edge+" 处";
+        pos+=en?" · first #"+gap.first_context_gap:" · 从第 "+gap.first_context_gap+" 处开始";
+        entry.append(link(row.url+"#page="+gap.page,label+" ↗"),document.createTextNode(" · "+gap.term+pos));
+        list.append(entry);
+      }
+      panel.append(list);
+      if (row.gap_groups>row.gap_examples.length) panel.append(node("p",en?
+        "Showing the first 8 of "+row.gap_groups+" term and page pairs.":"共 "+row.gap_groups+" 组词与页码，列出前 8 组。","note"));
+      const help=node("details");
+      help.append(node("summary",en?"How to review missing excerpts":"如何补查"));
+      help.append(node("p",en?"List missing positions offline. Replace RUN with the saved report directory.":
+        "将 RUN 换成已保存的报告目录，即可离线查看缺口。","note"),
+        node("code","pdf-items RUN --id "+row.id+" --needs-context"));
+      help.append(node("p",en?"To save up to eight more excerpts, repeat the pdfs command with the same URL and input. Replace the page or occurrence selection with this option.":
+        "用相同的地址和输入来源再次运行 pdfs，将页码或出现序号选项换成下面的参数，最多再保留 8 条摘录。","note"),
+        node("code","--recover 8"));
+      panel.append(help);
+    }
+    return panel;
+  }
+  function pdfCard(row,q) {
+    const el=node("article",undefined,"pdfCard"), meta=node("div",undefined,"meta");
+    meta.append(node("span",row.id,"position"),node("span",row.host),
+      node("span",t("pdf_"+row.state),"tag "+(row.state==="read"?"ok":"skipped")));
+    const heading=node("h3");
+    heading.append(link(row.url,row.origins[0]?.title||row.url));
+    el.append(meta,heading);
+    if (row.origins.length) {
+      const origins=node("details");
+      origins.append(node("summary",(en?"Link origins":"链接出处")+" ("+row.origin_count+")"));
+      for (const o of row.origins) {
+        const label=o.ref || [o.batch,o.source,"#"+o.hit_id].filter(Boolean).join(" · ");
+        const line=node("p");
+        line.append(o.via?link(o.via,label):node("span",label),document.createTextNode(" · "+o.title));
+        origins.append(line);
+      }
+      if (row.origin_count>row.origins.length) origins.append(node("p",
+        en?"Showing the first "+row.origins.length+" origins.":"仅列前 "+row.origins.length+" 个出处。","note"));
+      el.append(origins);
+    }
+    if (row.pages) {
+      const count=row.checked_pages+" / "+row.pages;
+      const msg=en?"Pages checked · "+count:"已检查 "+count+" 页";
+      const progress=node("progress");
+      progress.max=row.pages; progress.value=row.checked_pages; progress.setAttribute("aria-label",msg);
+      el.append(node("p",msg+(row.next_page?(en?" · Next page ":" · 下一页 ")+row.next_page:"")),progress);
+      if (row.matched_terms.length) el.append(node("p",(en?"Matched · ":"命中 · ")+row.matched_terms.join(" / ")));
+      if (row.blank_pages || row.shortened_pages) el.append(node("p",en?
+        row.blank_pages+" pages without text · "+row.shortened_pages+" shortened pages":
+        row.blank_pages+" 页无文字 · "+row.shortened_pages+" 页未完整提取","warn"));
+    }
+    if (row.matched_occurrences) el.append(pdfMentions(row));
+    if (row.versions>1) el.append(node("p",en?"Different input versions. Progress covers the latest successful version and term set.":
+      "同一链接存在不同版本，进度只统计最近一次成功读取的版本与检索词。","warn"));
+    if (row.last_error) el.append(node("p",row.last_error,"warn"));
+    const receipts=row.reads.map(ref=>pdfChecks.get(ref));
+    const views=receipts.map(r=>pdfPass(r,q));
+    if (!q && views.length) views[views.length-1].open=true;
+    el.append(...views);
+    return el;
+  }
+
   function feedControls() {
     const active=tab==="feeds";
     const hasAny=feeds.length || publisherChecks.length;
@@ -1074,7 +1282,7 @@
     $("windows").hidden=!intervals.length;
     $("windows").textContent=t("windows")+" ("+intervals.length+")";
     $("windowHelp").hidden=!overview;
-    $("dateScope").hidden=tab==="feeds" || listTab(tab) || overview || (!intervals.length && (!hasDates || log));
+    $("dateScope").hidden=tab==="pdfs" || tab==="feeds" || listTab(tab) || overview || (!intervals.length && (!hasDates || log));
     $("windowScope").hidden=!intervals.length;
     $("pubScope").hidden=!hasDates || log;
     $("impactScope").hidden=!intervals.length || log;
@@ -1153,6 +1361,7 @@
   }
 
   function tabs() {
+    pdfControls();
     dateControls();
     feedControls();
     visitControls();
@@ -1163,11 +1372,13 @@
     for (const key of tabsList) $(key).setAttribute("aria-pressed",String(tab===key));
     $("leads").textContent=t("leads")+" ("+leads.length+")";
     $("leadHelp").hidden=tab!=="leads";
-    $("change").hidden=["jobs","windows","feeds","headlines","sitemaps"].includes(tab);
-    const searchLabel=t(tab==="sitemaps" ? "mapFilter" : tab==="headlines" ? "headlineFilter" : tab==="feeds" ? "feedFilter" : tab==="leads" ? "leadFilter" : tab==="windows" ? "dateFilter" : "filter");
+    $("change").hidden=["jobs","windows","feeds","headlines","sitemaps","pdfs"].includes(tab);
+    const searchLabel=t(tab==="pdfs" ? "pdfFilter" : tab==="sitemaps" ? "mapFilter" : tab==="headlines" ? "headlineFilter" : tab==="feeds" ? "feedFilter" : tab==="leads" ? "leadFilter" : tab==="windows" ? "dateFilter" : "filter");
     $("filter").placeholder=searchLabel;
     $("filter").setAttribute("aria-label",searchLabel);
-    const options=tab==="leads"
+    const options=tab==="pdfs" ? ["pdf_pending","pdf_partial","pdf_read","pdf_no_match",
+      "pdf_needs_text","pdf_deferred","pdf_error","pdf_has_quotes","pdf_multiple","pdf_unquoted_filter","pdf_context_filter"]
+      : tab==="leads"
       ? ["leadIdentifier","leadQuantity","leadDate","leadNew","leadPending","leadPartial","leadChecked"]
       : listTab(tab) ? [
         "candidate",tab==="sitemaps"?"map_only":"additional","known","pending","deferred","read","shared_page",
@@ -1341,7 +1552,7 @@
           hit.classList.add("chosenPassage");
           if (highlight.back) {
             const {pass,term,restore}=highlight.back;
-            const label=pass===-1 ? (en?"Back to all passes":"返回全部轮次汇总")
+            const label=highlight.back.pdf ? (en?"Back to PDF":"返回 PDF") : pass===-1 ? (en?"Back to all passes":"返回全部轮次汇总")
               : (en?"Back to pass "+(pass+1):"返回补查第 "+(pass+1)+" 轮");
             const button=node("button",label+" · "+term,"visitReturn");
             button.type="button";
@@ -1350,6 +1561,7 @@
           }
         }
         if (v.quote) hit.append(node("blockquote",v.quote),node("p",v.locator));
+        if (v.pdf) hit.append(link(v.url+"#page="+v.page,(en?"Open PDF page ":"打开 PDF 第 ")+v.page+(en?"":" 页")),node("p",t("pdf_"+v.pdf.method)+" · "+v.pdf.ref,"note"));
         if (v.via) hit.append(link(v.via,t("via")+" "+v.via),node("br"));
         hit.append(link(v.url,v.url),node("p",t("visited")+" "+v.fetched_at,"meta"));
         records.append(hit);
@@ -1417,6 +1629,7 @@
     return el;
   }
   function match(x,query) {
+    if (tab==="pdfs") return pdfMatch(x,query);
     if (tab==="feeds") return feedMatch(x,query);
     if (listTab(tab)) return linkMatch(x,query);
     if (tab==="leads") {
@@ -1453,7 +1666,7 @@
     return x.hits.some(id=>accepts(hits[id-1],x,query));
   }
   function show() {
-    const rows=tab==="sitemaps" ? mapRows : tab==="headlines" ? labelRows : tab==="feeds" ? feedRows : tab==="jobs" ? a.jobs : tab==="windows" ? intervals : tab==="leads" ? leads : results;
+    const rows=tab==="pdfs" ? pdfRows : tab==="sitemaps" ? mapRows : tab==="headlines" ? labelRows : tab==="feeds" ? feedRows : tab==="jobs" ? a.jobs : tab==="windows" ? intervals : tab==="leads" ? leads : results;
     let query=fold($("filter").value.trim());
     if ((feeds.length || listings.length || maps.length) && ["results","feeds","headlines","sitemaps"].includes(tab)) {
       query=query.replace(/^((?:r[1-9][0-9]*\/)?[fhm][1-9][0-9]*)\s*#([1-9][0-9]*)$/,"$1 #$2");
@@ -1464,7 +1677,7 @@
     page=Math.max(1,Math.min(pages,page));
     $("page").textContent=page+" / "+pages;
     $("prev").disabled=page===1; $("next").disabled=page===pages;
-    const label=listTab(tab)?tab:tab==="feeds"?"feeds":tab==="jobs"?"plan":tab==="windows"?"windows":tab==="leads"?"leads":"urls";
+    const label=(listTab(tab)||tab==="pdfs")?tab:tab==="feeds"?"feeds":tab==="jobs"?"plan":tab==="windows"?"windows":tab==="leads"?"leads":"urls";
     const selected=intervals.find(w=>w.id===windowId);
     $("current").textContent=[
       batch,change?t(change):"",publisherGroup?t("group_"+publisherGroup):"",feedId,feedChange?t("feeds")+" · "+t(feedChange):"",selected ? windowLabel({...selected,batch:""}) : "",
@@ -1473,7 +1686,7 @@
       visible.length+" / "+rows.length,t(label)
     ].filter(Boolean).join(" · ");
     $("cards").replaceChildren();
-    const render=listTab(tab)?linkCard:tab==="feeds"?feedCard:tab==="jobs"?jobCard:tab==="windows"?windowCard:tab==="leads"?leadCard:resultCard;
+    const render=tab==="pdfs"?pdfCard:listTab(tab)?linkCard:tab==="feeds"?feedCard:tab==="jobs"?jobCard:tab==="windows"?windowCard:tab==="leads"?leadCard:resultCard;
     for (const x of visible.slice((page-1)*limit,page*limit)) $("cards").append(render(x,query));
     if (!visible.length) $("cards").append(node("p",t("none")));
   }
@@ -1512,8 +1725,9 @@
       labelTerm="";
       $("filter").value="";
       publisherGroup="";
-      if (listTab(tab) || listTab(key)) source="";
+      if (listTab(tab) || listTab(key) || tab==="pdfs" || key==="pdfs") source="";
     }
+    if (key==="pdfs") batch=change=publication=windowChange=windowId="";
     if (listTab(key)) change=publication=windowChange=windowId="";
     if (key==="jobs" || key==="windows") { change=publication="";windowChange=""; }
     if (key==="windows") windowId="";

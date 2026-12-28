@@ -42,11 +42,14 @@ def _append(cfg, log, data, patterns, room):
         text, encoding = decode(data, html=True)
     except UnicodeError as exc:
         raise FetchError("unsupported_encoding") from exc
+    from .pdf_links import attachments
+
     parsed = scan(text, log["url"], patterns, max_matches=log["max_matches"])
     log.update(
         **parsed, status="checked" if parsed["matches"] else "empty", encoding=encoding,
         sha256=hashlib.sha256(data).hexdigest(),
     )
+    log.update(attachments(text, log["url"], patterns))
     found = []
     for row in log["items"]:
         if row["status"] != "candidate":

@@ -188,3 +188,21 @@ article:is([data-headline-ref],[data-sitemap-ref]) .evidence{margin-top:8px}
 .chosenPassage blockquote{background:var(--muted)}
 .chosenPassage blockquote:focus{outline:2px solid var(--sea);outline-offset:2px}
 .visitReturn{font-size:14px;color:var(--sea);max-width:100%;overflow-wrap:anywhere}
+
+#pdfHelp{padding:12px 15px;border:1px solid var(--rule);border-radius:9px;background:white;margin:10px 0}
+#pdfHelp p{margin:5px 0 0;overflow-wrap:anywhere}
+#pdfOmitted:empty{display:none}
+.pdfCard progress{height:6px;margin:6px 0 10px}
+.pdfCard .mono{font-size:12px;overflow-wrap:anywhere}
+.pdfEvidence{border-left:3px solid var(--sea);background:var(--paper);margin:12px 0;padding:12px 14px}
+.pdfEvidence blockquote{margin:8px 0;font-size:14px;white-space:pre-wrap;tab-size:4;overflow-wrap:anywhere}
+.pdfEvidence .pdfJump{padding:6px 10px;font-size:13px}
+.pdfPass summary{cursor:pointer}
+.pdfMentions{background:var(--paper);margin:12px 0;padding:12px 16px;border-radius:8px;overflow-wrap:anywhere}
+.pdfMentions strong{font-size:14px;font-variant-numeric:tabular-nums}
+.pdfMentions ul{list-style:none;margin:8px 0;padding:0}
+.pdfMentions li{padding:6px 0;border-top:1px solid var(--rule);font-size:14px}
+.pdfMentions details{font-size:13px;margin-top:7px}
+.pdfMentions code{display:block;color:var(--ink);background:white;border:1px solid var(--rule);padding:5px 8px}
+.pdfMentions .note,.pdfEvidence .note{margin:4px 0 0}
+.pdfEvidence .note{font-variant-numeric:tabular-nums}

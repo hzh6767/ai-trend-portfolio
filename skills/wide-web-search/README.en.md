@@ -2,11 +2,11 @@
 
 [简体中文](README.md) · [Downloads](references/releases.md) · [Agent skill](SKILL.md) · [MCP](references/integration.md) · [Formats and boundaries](references/formats.md)
 
-Research public information in several languages, preserve every observation that was collected, and see which searches failed, hit their limits or still need follow-up. The CLI, agent skill and stdio MCP server share a Python 3.10+ standard-library implementation.
+Research public information in several languages, preserve every observation that was collected, and see which searches failed, hit their limits or still need follow-up. The CLI, agent skill and stdio MCP server use Python 3.10+ and its standard library. Reading binary PDFs also requires Poppler.
 
 ## Start with a local example
 
-Extract [the 1.9.0 skill ZIP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.9.0/downloads/wide-web-search-v1.9.0/wide-web-search-1.9.0.zip) or enter `skills/wide-web-search` in this repository. Run these commands from that directory.
+Extract [the 1.10.0 skill ZIP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.10.0/downloads/wide-web-search-v1.10.0/wide-web-search-1.10.0.zip) or enter `skills/wide-web-search` in this repository. Run these commands from that directory.
 
 ~~~sh
 python scripts/search.py demo --out research/demo
@@ -25,7 +25,7 @@ python scripts/search.py inspect research/moon --match nasa --json
 python scripts/search.py search --resume research/moon --pages 4 --budget 60 --json
 ~~~
 
-For the [standalone archive](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.9.0/downloads/wide-web-search-v1.9.0/wide-web-search.pyz) replace `python scripts/search.py` with `python wide-web-search.pyz`. A wheel or `python -m pip install .` also installs the `wide-web-search` command.
+For the [standalone archive](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.10.0/downloads/wide-web-search-v1.10.0/wide-web-search.pyz) replace `python scripts/search.py` with `python wide-web-search.pyz`. A wheel or `python -m pip install .` also installs the `wide-web-search` command.
 
 | Mode | Default providers | Request budget | Core pages | Soft deadline |
 | --- | ---: | ---: | ---: | ---: |
@@ -58,6 +58,27 @@ Both `plan` commands stay offline. Both `explore` commands use the network. In t
 - Check `exploration.by_host[].next_step` before continuing. Honor stops and use a new folder for each pass. An empty queue says nothing about unpublished or unindexed material.
 - Compare `exploration.term_checks` with `exploration_coverage`. A lead, a text match and a retained excerpt are separate observations. Select an excerpt to inspect its original wording and location.
 - Repeat the hostname every time. The independent provider run stays in `research/mars/providers`. Review [publisher limits and continuation](references/integration.md#publisher-passes-from-the-cli) before extending either budget.
+
+## Trace a PDF claim to the page and the passage
+
+When an announcement points to an attachment, use `pdf-items` to review PDF leads from search results, publisher lists, sitemaps and articles. Links to the same document share a row. The report distinguishes discovery, pages checked, term occurrences and actual quotations.
+
+Run this fictional example offline in the extracted skill.
+
+~~~sh
+python scripts/search.py demo --pdfs --out research/pdf
+python scripts/search.py pdf-items research/pdf --needs-context --matched-term HF-27 --json
+python scripts/search.py pdfs research/pdf --url https://example.org/daily.pdf --text examples/pdf-daily.txt --recover 8 --out research/pdf-next
+python scripts/evaluate_pdfs.py research/pdf-next --labels examples/pdf-labels.json --json
+~~~
+
+Open `research/pdf/report.html`, choose **English**, then **PDFs**. All 13 pages of the daily log were checked. Three of its 14 term occurrences have no excerpt. In the second document, page 2 has no text and page 3 corrects the wind speed to 7.2 m/s. A third link remains unopened. After recovery, the two transcripts have all 18 labeled contexts in excerpts. The page without text and the third document still require review.
+
+- **Discover and read automatically.** Add `--pdf-files 2 --pdf-pages 12` to `plan` and `explore`. This allows up to two PDF downloads and 12 pages per document on explicitly named publishers. Downloading is off by default. Preview the remaining work with `plan --from`.
+- **Check a specific file.** Use `pdfs RUN --url URL --file FILE --term TERM --out NEW` locally or replace `--file FILE` with `--publisher HOST` for an online request. Use an original query-free HTTPS PDF URL. Binary inputs need Poppler's `pdfinfo` and `pdftotext` on PATH.
+- **Continue and verify.** Repeating an input with the same terms resumes at the first unchecked physical page. Add `--recover 8` to collect up to eight more passages for missing mentions or ones near excerpt edges. Use `--term HF-27 --first-page 3 --occurrence 2` to inspect the second mention on physical page 3. Compare scans, tables and multi-column text with the original.
+
+[Agent integration and limits](references/integration.md#check-supplied-pdf-text) · [Reproduce the measurements or label your own files](references/pdf-evaluation.md)
 
 ## Find older material in publisher sitemaps
 

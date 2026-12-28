@@ -8,7 +8,7 @@ The ten projects below are self-contained offline CLIs with unit tests and a Pyt
 
 [使用说明](skills/wide-web-search) · [Agent Skill](skills/wide-web-search/SKILL.md) · [Downloads](skills/wide-web-search/references/releases.md) · [English guide](skills/wide-web-search/README.en.md)
 
-**[Wide Web Search](skills/wide-web-search)** is a standalone agent skill, command-line research tool and local MCP server. Search public web, news and specialist sources across languages. Follow dates, identifiers and measurements into the original records. The CLI can also check named publishers for missing announcements, links and archived articles. Compare saved runs, see outstanding work and go directly from a matching term to a passage in its source.
+**[Wide Web Search](skills/wide-web-search)** is a standalone agent skill, command-line research tool and local MCP server. Search public web, news and specialist sources across languages. Follow dates, identifiers and measurements into the original records. The CLI can also check named publishers for missing announcements, links, archived articles and PDF attachments. Compare saved runs, see outstanding work and go directly from a matching term to a passage in its source.
 
 Try two fictional publisher passes offline.
 
@@ -23,6 +23,9 @@ Open `research/example/report.html`, choose **English** and select **All passes*
 For a live search, see the [quick start](skills/wide-web-search/README.en.md). Search terms are sent to the selected providers. Use `--publisher` with `explore` only for independently trusted public hosts. The examples below use local data.
 
 ~~~sh
+python skills/wide-web-search/scripts/search.py demo --pdfs --out research/pdf
+python skills/wide-web-search/scripts/search.py pdf-items research/pdf --needs-context --json
+python skills/wide-web-search/scripts/evaluate_pdfs.py research/pdf --labels skills/wide-web-search/examples/pdf-labels.json
 python skills/wide-web-search/scripts/search.py demo --sitemaps --out research/maps
 python skills/wide-web-search/scripts/search.py sitemap-items research/maps --matched-term 风速
 python skills/wide-web-search/scripts/search.py demo --headlines --out research/pages

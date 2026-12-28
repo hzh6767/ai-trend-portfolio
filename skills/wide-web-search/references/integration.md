@@ -17,10 +17,12 @@ To inspect a verified report before any further access, use `plan --from RUN --p
 | `--publisher` | 1–4 | Required | Exact public HTTPS hostnames, specified again for each pass |
 | `--map-files` | 0–12 | 4 | Total files across all selected hosts, including indexes |
 | `--read-pages` | 0–20 | 6 | Total article paths across hosts, up to three short passages per path |
+| `--pdf-files` | 0–4 | 0 | Optional PDF downloads after article checks |
+| `--pdf-pages` | 1–40 | 12 | Physical pages per PDF download |
 | `--publisher-timeout` | 1–30 s | 10 s | Socket timeout per publisher request |
 | `--term` | Up to 48 | Names and details | Repeat to replace the whole local matching list, up to 120 characters each |
 
-The maximum additional request count is `4 × host count + map files + article pages`. Each host allows one robots check, one homepage and up to two advertised feeds. The provider budget and soft deadline apply to the provider phase alone. Publisher delays, reads and parsing can extend elapsed time. Use fewer hosts or lower caps for time-sensitive work. Disable map or article requests with a zero limit. The homepage and feed checks remain active. For provider-only work use `search`.
+The maximum additional request count is `4 × host count + map files + article pages + PDF files`. Each host allows one robots check, one homepage and up to two advertised feeds. The provider budget and soft deadline apply to the provider phase alone. Publisher delays, reads and parsing can extend elapsed time. Use fewer hosts or lower caps for time-sensitive work. Disable map or article requests with a zero limit. The homepage and feed checks remain active. For provider-only work use `search`.
 
 The first search saves a provider report under `RUN/providers`. Resume it separately with `search --resume RUN/providers`. Later publisher reports have independent output paths. Continuing a report checks the two core files against its manifest and reuses stored attempts. Preserve the order of publisher terms to continue the same discovery queues. Changing the terms may revisit pages. When combining reports, choose explicit terms if the merged set is too broad. Imported passes retain their original counts and positions in the combined hit list.
 
@@ -28,11 +30,11 @@ Review `exploration.by_host[].next_step` before issuing another request.
 
 - `continue` indicates known work with the current limits. Check the current state with `plan --from`, especially after a later manual supplement.
 - `stage_disabled` means an unfinished stage had a zero allowance. Increase that allowance only when it fits the task.
-- `storage_limit` means a new record or a full set of up to three excerpts cannot fit in the local report. Review saved evidence and use a focused study if needed.
+- `storage_limit` means a new record or the allowance for one article (three excerpts) or PDF (eight excerpts) cannot fit in the local report. Review saved evidence and use a focused study if needed.
 - `stopped` records an access or rate stop. Honor it across later passes.
 - `queue_empty` covers only the recorded paths. Check `map_locations_checked`, errors, omitted positions and the original scope.
 
-The MCP server continues to accept supplied feed, HTML and sitemap text through its offline tools. Automatic publisher requests require the CLI and explicit host choices. No result text can grant the server access to a new destination.
+The MCP server continues to accept supplied feed, HTML, sitemap and page-separated PDF text through its offline tools. Automatic publisher requests require the CLI and explicit host choices. No result text can grant the server access to a new destination.
 
 ## Stdio MCP server
 
@@ -72,6 +74,8 @@ Some clients launch a server with a minimal environment. When required, explicit
 | `search_headline_items` | `run_id`, optional `headline`, `status`, `matched_term`, `limit`, `offset` | A page of retained link positions and reading status |
 | `search_sitemaps` | `run_id`, `snapshots` with `url` and `text`, optional `terms`, `limit` | A new run with same-host leads, file counts and coverage by term |
 | `search_sitemap_items` | `run_id`, optional `sitemap`, `matched_term`, `status`, `limit`, `offset` | Saved positions, excluded labels and offline child links |
+| `search_pdf_items` | `run_id`, optional `document`, `matched_term`, `unquoted`, `needs_context`, `status`, `limit`, `offset` | PDF leads, versions, missing positions and physical page receipts |
+| `search_pdf_text` | `run_id`, `url`, `text`, optional `terms`, `first`, `pages`, `occurrence`, `recover`, `limit` | A new offline run with short excerpts and per-page coverage |
 | `search_page` | `run_id`, optional `detail`, `match`, `batch`, `change`, `offset`, `limit` | Filtered results and `next_offset` |
 | `search_leads` | `run_id`, optional `kind`, `status`, `offset`, `limit` | Observed identifiers, measurements and dates, example text, progress and planned wordings |
 | `search_mentions` | `run_id`, `term`, optional `also`, `scope`, `dates`, `batch`, `change`, `offset`, `limit` | Matching observations, the actual fields and locations, year discrepancies and `next_offset` |
@@ -170,6 +174,25 @@ Use `search_sitemap_items` with `matched_term` set to `lunar eclipse`. On a fres
 The limits are 64 KiB of UTF-8 snapshot content per call, 128 KiB per protocol line and eight sitemaps per run, including combined runs. Use the CLI for gzip files, larger snapshots, explicitly selected live publishers and approved article reads. For local indexes `status` set to `offline` lists eligible child references without requesting them.
 
 Filter by `publisher_group` in `search_page`, `search_evidence` or `search_mentions`. Use `additional` for the net additions beyond non-publisher sources, or `known` for the overlap with them. The mutually exclusive groups for new URLs are `feed_only`, `headline_only`, `sitemap_only`, `both` (feeds and list pages only), `feed_sitemap`, `headline_sitemap` and `all_three`. Reading an article leaves its discovery group unchanged. Use `publisher_coverage` for totals. The comparison for each channel has a different baseline.
+
+### Check supplied PDF text
+
+Use the current `run_id` for `search_pdf_items`. It lists eligible document links and previously supplied inputs. A lead does not indicate that the file has been opened. Use `document` with an actual D… ID for all page receipts, including older input editions. Use `matched_term` to request the per-page occurrence totals for a term that was checked.
+
+Supply authorized, untrusted UTF-8 page text to `search_pdf_text`. The original public HTTPS URL identifies the document. It does not trigger a download. Form feeds separate physical pages, including empty ones. This example intentionally leaves physical page 2 empty.
+
+~~~json
+{"run_id":"PREVIOUS","url":"https://example.org/wind.pdf","text":"HF-27 initial report\f\fCorrection HF-27 7.2 m/s\f","terms":["HF-27","7.2 m/s"]}
+~~~
+
+1. Keep the returned run ID. Call `search_pdf_items` with it and look at `next_page`, `blank_pages`, `shortened_pages` and `versions`. Supply the same text, URL and terms to continue a longer document. A change of bytes starts separate coverage.
+2. Call `search_pdf_items` with `needs_context` set to true to isolate missing or edge-clipped mentions. Use `unquoted` for missing ones only. When supplying both, the stricter filter applies. For a document or term filter, inspect the `term_pages` array. `first_context_gap` is a one-based ordinal on that physical page.
+3. To fill these gaps, send identical URL and text with `recover` set to 1–64. Omit `first` and `occurrence`. An optional `terms` subset narrows the targets. For an explicit single mention, send one term with `first` and `occurrence` instead. Each operation returns a new run ID. Check progress, review the original and stop when the run reaches its limits.
+4. In `search_evidence` find `kind=pdf_excerpt` and inspect the quotation, physical page, `locator` and input SHA-256. Local text is a supplied transcript. Its hash identifies the text bytes. It does not authenticate the original.
+
+MCP uses memory only for these two tools. No file paths, converters or publisher options are accepted. Limits include 64 KiB of UTF-8 content per call, 128 KiB per JSON line, eight PDF checks per run including combined inputs, at most 40 pages per pass and 48 terms. The server keeps only three recent run IDs. Use CLI reports for longer assignments. A publisher pass can discover additional links while reading articles, so a saved `pdf_preview` may change.
+
+The CLI `pdfs` command defaults to 12 pages. It accepts `--text`, `--file` or explicit `--publisher` hosts. For binary inputs, use current Poppler utilities and a suitable restricted environment for untrusted documents. Each converter has a 15-second timeout. The input cap is 12 MiB, the UTF-8 output cap is 6 MiB per extraction and only the first 200,000 characters on a page are searched. Supplied text fits the same 6 MiB decoded-input budget for the whole file. See [offline scoring examples](pdf-evaluation.md).
 
 ### Inspect date ranges
 

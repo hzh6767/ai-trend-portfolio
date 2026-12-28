@@ -739,6 +739,51 @@ class Mentions(unittest.TestCase):
             with self.subTest(width=width):
                 self.exercise_report(doc, exercise, width)
 
+    @unittest.skipUnless(CHROME, "set CHROME_BIN to run the report checks")
+    def test_pdf_gaps_and_exact_excerpts_in_chrome(self):
+        from wide_web_search.demo import pdf_demo
+
+        exercise = r"""
+;(() => {
+  const done=text=>window.parent.document.body.textContent=text;
+  try {
+    const el=id=>document.getElementById(id);
+    const check=(ok,name)=>{if(!ok) throw new Error(name);};
+    const fits=()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1;
+    const one=selector=>el("cards").querySelector(selector);
+    const all=selector=>[...el("cards").querySelectorAll(selector)];
+    const select=key=>{
+      el("facet").value=key;
+      el("facet").dispatchEvent(new Event("change"));
+    };
+    el("pdfs").click();
+    check(fits() && all(".pdfCard").length===3, "documents");
+    select("pdf_unquoted_filter");
+    check(all(".pdfCard").length===1 && all(".pdfMentions li").length===3, "missing mentions");
+    check(one(".pdfMentions a").href.endsWith("#page=11"), "first uncovered page");
+    check(one(".pdfMentions strong").textContent.includes("11 / 14"), "occurrence count");
+    el("lang").click();
+    check(fits() && one(".pdfMentions").textContent.includes("Mentions in excerpts"), "translated gap");
+    const jump=all(".pdfJump").pop(), hit=jump.dataset.pdfHit;
+    jump.click();
+    check(one(".chosenPassage").dataset.hitId===hit && fits(), "right passage");
+    check(one(".chosenPassage a").href.endsWith("#page=10"), "PDF page");
+    one(".visitReturn").click();
+    check(document.activeElement===all(".pdfJump").pop(), "focus restored");
+    check(el("facet").value==="pdf_unquoted_filter", "filter restored");
+    select("pdf_needs_text");
+    check(one(".pdfCard").textContent.includes("No extracted text · 2"), "no OCR");
+    check(one(".pdfCard").textContent.includes("7.2 m/s"), "correction");
+    select("pdf_pending");
+    check(all(".pdfCard").length===1 && !one(".pdfJump") && fits(), "link only");
+    done("Checks complete");
+  } catch(error) { done("Report error "+error.message); }
+})();
+"""
+        for width in (320, 768, 1280):
+            with self.subTest(width=width):
+                self.exercise_report(pdf_demo(), exercise, width)
+
     def exercise_report(self, doc, exercise, width=None):
         original = render.asset
 

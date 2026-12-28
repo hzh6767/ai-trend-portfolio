@@ -43,7 +43,7 @@ def stopped_hosts(metadata):
     """Respect a publisher stop across supplements and continuations."""
     return {
         urlsplit(r["url"]).hostname
-        for field in ("reads", "feeds", "publisher_checks", "headlines", "sitemaps", "sitemap_checks")
+        for field in ("reads", "feeds", "publisher_checks", "headlines", "sitemaps", "sitemap_checks", "pdf_reads")
         for r in metadata.get(field, []) if r.get("host_stopped")
     }
 

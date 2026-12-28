@@ -15,8 +15,9 @@ from .details import phrase
 from .exchange import MAX_LINES, load, supplementary_count
 from .feed_discovery import MAX_PER_SITE, discover
 from .model import short_id, term_key, utc
+from .offsets import TextOffsets
 from .publisher_terms import keywords
-from .reader import PublisherSession, allowed_path, excerpt, trusted_host, visible_offset
+from .reader import PublisherSession, allowed_path, excerpt, trusted_host
 from .syndication import MAX_BYTES, Entry, FeedError, parse_feed
 from .transport import FetchError
 from .urls import safe_url
@@ -74,11 +75,14 @@ def _snippets(item: Entry, patterns):
     covered.update(t for t in terms if patterns[t].search(term_key(title)))
     for name, (folded, matches) in positions.items():
         raw = fields[name]
+        offsets = None
         for term, start, end in matches:
             if len(fragments) >= MAX_FRAGMENTS or term in covered:
                 continue
-            offset = visible_offset(raw, folded, start)
-            length = visible_offset(raw, folded, end) - offset
+            if offsets is None:
+                offsets = TextOffsets(raw, folded)
+            offset = offsets.visible(start)
+            length = offsets.visible(end) - offset
             i, passage = excerpt(raw, offset, length)
             add(name, i, passage)
 

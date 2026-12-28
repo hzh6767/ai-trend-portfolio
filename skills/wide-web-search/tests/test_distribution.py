@@ -266,6 +266,50 @@ class Distribution(unittest.TestCase):
         self.assertIn("7.2 m/s", detail["results"][0]["matching_hit"]["snippet"])
         self.assertTrue(json.loads(self.invoke(app, "verify", folder, "--json"))["ok"])
 
+    def test_pdf_evaluation_distinguishes_counts_from_contexts(self):
+        with ZipFile(self.dist / SKILL) as archive:
+            archive.extractall(self.root / "pdf evaluator")
+        skill = self.root / "pdf evaluator/wide-web-search"
+        tool = skill / "scripts/evaluate_pdfs.py"
+        folder = self.root / "pdf example"
+        out = self.root / "pdf recovered"
+        app = self.dist / APP
+        self.invoke(app, "demo", "--pdfs", "--out", folder)
+        labels = skill / "examples/pdf-labels.json"
+        args = (tool, folder, "--labels", labels)
+        data = json.loads(self.invoke(*args, "--json"))
+        self.assertEqual((data["exact_counts"], data["confirmed_zero_counts"]), (21, 3))
+        self.assertEqual(data["retained_contexts"], 15)
+        self.assertEqual([m["page"] for m in data["missing"]], [11, 12, 13])
+        self.assertEqual(data["context_recall"], 15 / 18)
+        self.assertIn("Saved contexts · 15/18", self.invoke(*args))
+        self.invoke(app, "pdfs", folder, "--url", "https://example.org/daily.pdf",
+                    "--text", skill / "examples/pdf-daily.txt", "--recover", "8", "--out", out)
+        complete = json.loads(self.invoke(tool, out, "--labels", labels, "--json"))
+        self.assertEqual(complete["context_recall"], 1)
+        self.assertFalse(complete["missing"])
+        self.assertFalse(complete["unscored_checks"])
+        self.assertEqual(json.loads(self.invoke(app, "pdf-items", out, "--needs-context", "--json"))["total"], 0)
+        self.assertTrue(json.loads(self.invoke(app, "verify", out, "--json"))["ok"])
+        label = json.loads(labels.read_text(encoding="utf-8"))["P3"]
+        terms = {"HF-27": {"1": ["unknown"], "2": [], "3": ["mismatch"]}, "HF-99": {"1": []}}
+        labels.write_text(json.dumps({"P3": {**label, "terms": terms}}), encoding="utf-8")
+        report = json.loads(self.invoke(*args, "--json"))
+        self.assertEqual(report["unscored_checks"], ["P1", "P2"])
+        self.assertEqual(report["context_recall"], 0)
+        self.assertEqual(report["count_differences"][0]["expected"], 1)
+        self.assertEqual([r["reason"] for r in report["unresolved"]], ["no_text", "unchecked"])
+        self.assertEqual([r["reason"] for r in report["missing"]], ["not_indexed", "context_missing"])
+        for change in ({"pages": True}, {"sha256": "1"*64}, {"terms": {"HF-27": {"0": []}}},
+                       {"terms": {"HF-27": {"1": [""]}}}):
+            labels.write_text(json.dumps({"P3": {**label, **change}}), encoding="utf-8")
+            with self.assertRaises(subprocess.CalledProcessError) as err:
+                self.invoke(*args)
+            self.assertEqual(err.exception.returncode, 2)
+        result = json.loads(self.invoke(skill / "scripts/benchmark_pdfs.py", "--cases", "1"))
+        self.assertFalse(result["failed_seeds"])
+        self.assertEqual(result["expected"], result["contexts"])
+
     def test_sitemap_evaluation_binds_each_file_and_checks_missed_terms_separately(self):
         with ZipFile(self.dist / SKILL) as archive:
             archive.extractall(self.root / "map evaluator")
@@ -366,4 +410,5 @@ class Distribution(unittest.TestCase):
         self.assertTrue({"search_feeds", "search_feed_items"} <= tools)
         self.assertTrue({"search_headlines", "search_headline_items"} <= tools)
         self.assertTrue({"search_sitemaps", "search_sitemap_items"} <= tools)
-        self.assertEqual(len(tools), 14)
+        self.assertTrue({"search_pdf_text", "search_pdf_items"} <= tools)
+        self.assertEqual(len(tools), 16)

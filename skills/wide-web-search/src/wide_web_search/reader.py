@@ -12,7 +12,6 @@ import ipaddress
 import re
 import socket
 import time
-import unicodedata
 from collections import Counter
 from datetime import date
 from html.parser import HTMLParser
@@ -28,10 +27,11 @@ from .exchange import MAX_LINES, load, supplementary_count
 from .headline_index import select as select_headline
 from .link_reads import match_term, matches_term, stopped_hosts
 from .model import RequestSpec, clean, short_id, term_key, unique, utc
+from .offsets import TextOffsets
 from .publisher_text import decode
 from .sitemap_index import select as select_sitemap
-from .transport import AGENT, FetchError, fetch, publisher_restricts_excerpts
-from .urls import allowed_map, allowed_path, domain
+from .transport import AGENT, FetchError, NoFollowHTML, fetch, publisher_restricts_excerpts
+from .urls import allowed_map, allowed_path, allowed_pdf, domain
 
 SKIP = {
     "script",
@@ -69,21 +69,6 @@ BLOCKS = {
     "table",
     *HEADINGS,
 }
-
-
-def visible_offset(text: str, normalized: str, offset: int) -> int:
-    """Locate a folded match in the original text, including length-changing folds."""
-    if len(text) == len(normalized):
-        return offset
-    low, high = 0, len(text)
-    while low < high:
-        mid = (low + high + 1) // 2
-        size = len(unicodedata.normalize("NFKC", text[:mid]).casefold())
-        if size > offset:
-            high = mid - 1
-        else:
-            low = mid
-    return low
 
 
 def excerpt(text, at, length):
@@ -243,12 +228,15 @@ class Article(HTMLParser):
             if norm in seen:
                 continue
             seen.add(norm)
+            offsets = None
             for pattern in patterns.values():
                 match = pattern.search(norm)
                 if not match:
                     continue
-                at = visible_offset(text, norm, match.start())
-                end = visible_offset(text, norm, match.end())
+                if offsets is None:
+                    offsets = TextOffsets(text, norm)
+                at = offsets.visible(match.start())
+                end = offsets.visible(match.end())
                 start, passage = excerpt(text, at, end - at)
                 folded = term_key(passage)
                 if folded in excerpts or not pattern.search(folded):
@@ -389,8 +377,10 @@ class PublisherSession:
         rules, _, _ = self._rules(host)
         return rules.site_maps() or []
 
-    def get(self, url, types, size, *, discovery=False, sitemap=False):
-        eligible = allowed_map if sitemap else allowed_path
+    def get(self, url, types, size, *, discovery=False, sitemap=False, pdf=False):
+        if pdf and (types != ("application/pdf",) or discovery or sitemap):
+            raise ValueError("PDF reads require an explicit PDF media type")
+        eligible = allowed_pdf if pdf else (allowed_map if sitemap else allowed_path)
         if not url or eligible(url, self.hosts) != url:
             raise ValueError("A trusted public HTTPS path is required")
         host = urlsplit(url).hostname
@@ -520,6 +510,11 @@ def collect_pages(doc, client, keywords, queue, limit, scope, *, order=None):
             article.feed(text)
             article.close()
             snippets = article.passages(keywords)
+            if not isinstance(data, NoFollowHTML) and ".pdf" in text.lower():
+                from .pdf_links import attachments
+
+                patterns = {t: phrase(t) for t in keywords}
+                record.update(attachments(text, url, patterns, generic=bool(snippets)))
             matched = {snippet[1] for snippet in snippets}
             retained = {snippet[1] for snippet in snippets[:3]}
             record.update(

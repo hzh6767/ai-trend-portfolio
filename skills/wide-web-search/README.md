@@ -2,11 +2,11 @@
 
 [English](README.en.md) · [安装包和校验值](references/releases.md) · [给 AI 的 Skill](SKILL.md) · [接入 MCP](references/integration.md) · [数据格式](references/formats.md)
 
-一套为 AI 做公开资料检索的工具。输入主题后，它会分批搜索网页、新闻、论文、档案、书籍、开源项目和社区讨论，保留每次命中的出处，并把**还有哪些地方没查到**列出来。支持 Python 3.10 及以上，运行只需要标准库。
+一套为 AI 做公开资料检索的工具。输入主题后，它会分批搜索网页、新闻、论文、档案、书籍、开源项目和社区讨论，保留每次命中的出处，并把**还有哪些地方没查到**列出来。Python 3.10 及以上即可运行。直接读取 PDF 文件时还需要 Poppler，导入分页文字可只用标准库。
 
 ## 三分钟上手
 
-下载 [wide-web-search-1.9.0.zip](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.9.0/downloads/wide-web-search-v1.9.0/wide-web-search-1.9.0.zip)，解压后进入 `wide-web-search`。也可以直接进入本仓库的 `skills/wide-web-search`。
+下载 [wide-web-search-1.10.0.zip](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.10.0/downloads/wide-web-search-v1.10.0/wide-web-search-1.10.0.zip)，解压后进入 `wide-web-search`。也可以直接进入本仓库的 `skills/wide-web-search`。
 
 ~~~sh
 python scripts/search.py demo --out research/demo
@@ -15,7 +15,7 @@ python scripts/search.py search "月球探测" --alias "lunar exploration" --sit
 
 第一条命令用虚构数据生成离线示例。第二条会把公开检索词发给所选服务。打开输出目录里的 **report.html**，可以筛选来源、展开原始摘要、查找弱相关线索，或者切换到“搜索记录”看哪些查询失败了。报告自带中英文界面，可以离线打开。
 
-也可以直接使用 [单文件程序 wide-web-search.pyz](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.9.0/downloads/wide-web-search-v1.9.0/wide-web-search.pyz)。下载后建议核对 [SHA-256 校验值](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.9.0/downloads/wide-web-search-v1.9.0/SHA256SUMS.txt)。
+也可以直接使用 [单文件程序 wide-web-search.pyz](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.10.0/downloads/wide-web-search-v1.10.0/wide-web-search.pyz)。下载后建议核对 [SHA-256 校验值](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.10.0/downloads/wide-web-search-v1.10.0/SHA256SUMS.txt)。
 
 ~~~sh
 python wide-web-search.pyz search "詹姆斯·韦伯太空望远镜" --alias "James Webb Space Telescope" --mode exhaustive --out research/webb
@@ -52,6 +52,27 @@ python scripts/search.py explore --from research/mars --publisher science.nasa.g
 - 看 `exploration.by_host` 的 `next_step`。`continue` 表示现有上限下仍有工作，`stage_disabled` 表示待查环节的限额为零。遇到 `stopped` 时停止该站访问。`queue_empty` 只表示已知路径已查完。
 - 用 `exploration.term_checks` 分清链接线索、正文命中和已保留的摘录。跨轮汇总在 `exploration_coverage`。点击摘录即可查看原句和位置，再返回当前词。
 - 每轮都要指定主机，输出写入新目录。首次检索的独立报告保存在 `research/mars/providers`。查漏时先看[续查与记录口径](references/formats.md#自动补查与续查)，另行检查失败、被截断和未收录的内容。
+
+## 从 PDF 追到具体页码和原句
+
+公告里有附件时，先看 `pdf-items`。它会把检索结果、官网列表、站点地图和已读取文章里的 PDF 链接汇总到一起。一个文件可以有多个出处。程序会分开记录发现链接、检查页数、实际命中和保留摘录。
+
+在解压后的 Skill 目录中运行下面四行。它们只使用虚构的本地材料。
+
+~~~sh
+python scripts/search.py demo --pdfs --out research/pdf
+python scripts/search.py pdf-items research/pdf --needs-context --matched-term HF-27 --json
+python scripts/search.py pdfs research/pdf --url https://example.org/daily.pdf --text examples/pdf-daily.txt --recover 8 --out research/pdf-next
+python scripts/evaluate_pdfs.py research/pdf-next --labels examples/pdf-labels.json --json
+~~~
+
+打开 `research/pdf/report.html` 的「PDF 文档」。第一份日志已查 13 页，关键词和日期共命中 14 处，其中 3 处未摘录。第二份更正单的第 2 页没有文字，第 3 页把风速改为 7.2 m/s。第三份仅有链接。补查后，两个文件的 18 处标注上下文都进入摘录。空白页和第三份文件仍需另查。
+
+- **自动读附件**　在 `plan` 和 `explore` 命令中加入 `--pdf-files 2 --pdf-pages 12`。每轮最多下载 2 份，每份检查 12 页，范围限于已指定的精确主机。缺省不下载 PDF。用 `plan --from` 离线预览后续文件和页码。
+- **指定文件**　用 `pdfs RUN --url URL --file FILE --term 关键词 --out NEW` 检查本地文件。在线读取时，将 `--file FILE` 换成 `--publisher HOST`。原始地址需要是无查询参数的公开 HTTPS PDF 链接。二进制文件需要在系统路径中找到 `pdfinfo` 和 `pdftotext`。
+- **续查与核对**　重复同一输入和检索词可接着查未读页面。加 `--recover 8` 可补查最多 8 条未摘录或靠近摘录边缘的命中。用 `--term HF-27 --first-page 3 --occurrence 2` 单独核对第 3 页第 2 次出现的位置。页码按文件顺序计算。扫描件、分栏或表格要对照原页。
+
+[数据格式及上限](references/formats.md#pdf-文档) · [MCP 接入](references/integration.md#check-supplied-pdf-text) · [复现实验和自行标注](references/pdf-evaluation.md)
 
 ## 从站点地图补查旧文章
 
@@ -265,7 +286,7 @@ python scripts/search.py diff research/demo research/combined
 
 从 `inspect` 返回值中选一个真实编号，用 `inspect research/moon --id 编号 --json` 查看所有来源。`read` 需要结果中已有与指定主机名完全匹配的 HTTPS 网页。如果没有相关链接，请先核对原始网址中是否有 `www.`，再选择可信的站点。
 
-搜索阶段只联系所选服务。阅读原文需要单独执行 `read`。它会检查网站规则，只读取符合条件的公开 HTML 页面，最多为每页保存三个匹配段落的短摘录。无法访问、禁止摘录和没有命中文字均有记录。原文仍需人工或 AI 在上下文中复核。详见[阅读边界](references/formats.md)。
+搜索阶段只联系所选服务。检查 HTML 原文可执行 `read` 或通过 `explore` 选择发布者。它会检查网站规则，只读取符合条件的公开 HTML 页面，最多为每页保存三个匹配段落的短摘录。无法访问、禁止摘录和没有命中文字均有记录。原文仍需人工或 AI 在上下文中复核。详见[阅读边界](references/formats.md)。
 
 持续阅读时，把上一次 `read` 的输出作为新的输入目录。相同的一组关键词会跳过已经尝试过的页面，包括没匹配到正文和读取出错的页面。请检查 `read_scope.pending` 和 `read_scope.deferred`，只有前者适合继续读取。遇到站点暂停时，请先核对访问规则和冷却时间。
 

@@ -19,6 +19,7 @@ from .headline_index import coverage as headline_coverage
 from .headline_index import publisher_coverage
 from .leads import summarize as summarize_leads
 from .model import VERSION, Settings, short_id, term_key, unique
+from .pdf_index import coverage as pdf_coverage
 from .publisher_history import refresh as refresh_publisher_history
 from .sitemap_index import coverage as sitemap_coverage
 from .urls import canonical, hostname
@@ -307,6 +308,7 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
     feeds = feed_coverage(feed_logs, hits)
     headlines = headline_coverage(metadata, hits)
     sitemaps = sitemap_coverage(metadata, hits)
+    pdfs = pdf_coverage(metadata, hits)
     results = _rank([q["text"] for q in terms], groups, sites)
     details, detail_overflow = trace(
         cfg, terms, rows, hits, results, checklist=checklist, names=names,
@@ -486,6 +488,25 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
         gap("feed_withheld", "Some feed fields contained redirect code. Check the original publisher.")
     if any(r.get("counts", {}).get("no_match") for r in feed_logs):
         gap("feed_skipped", "Review feed entries without a term match or rerun with --all-entries.")
+    if any(log.get("pdf_link_error") or log.get("pdf_links_omitted")
+           for field in ("reads", "headlines") for log in metadata.get(field, [])):
+        gap("pdf_links_limited", "PDF attachment discovery was incomplete. Check the original publisher page.")
+    if pdfs:
+        states = pdfs["states"]
+        if any(states.get(s) for s in ("pending", "partial", "deferred", "error")):
+            gap("pdf_unread", "Some PDF links have unchecked pages. Inspect pdf-items before continuing.")
+        if any(r.get("blank_pages") or r.get("shortened_pages") for r in pdfs["items"]):
+            gap("pdf_text", "Some PDF pages lack extracted text or exceed the text limit. Check the original pages.")
+        if any(r.get("missing_occurrences") for r in pdfs["items"]):
+            gap("pdf_occurrences", "Some PDF mentions fall outside the retained excerpts. Check term_pages for missing ordinals.")
+        if pdfs.get("edge_occurrences"):
+            gap("pdf_edges", "Some PDF matches are near excerpt boundaries. Use pdf-items --needs-context to review them.")
+        if any(r.get("unquoted_terms") for r in pdfs["items"]):
+            gap("pdf_unquoted", "Some matched PDF terms are outside the retained excerpts.")
+        if any(r.get("variant_pages") for r in pdfs["items"]):
+            gap("pdf_variants", "Some pages yielded different text from the same PDF. Counts stay separate by text version.")
+        if any(r["versions"] > 1 for r in pdfs["items"]):
+            gap("pdf_versions", "PDF reads used different input bytes. Page coverage stays separate.")
     if metadata.get("reads") and any(item["status"] != "read" for item in metadata["reads"]):
         gap(
             "read_incomplete",
@@ -587,7 +608,7 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
         "hosts": len(hosts),
         "merged": len(hits) - len(results),
         "same_headline": sum(bool(x["same_title_as"]) for x in results),
-        "multi_source": sum(len(set(x["sources"]) - {"page"}) > 1 for x in results),
+        "multi_source": sum(len(set(x["sources"]) - {"page", "pdf"}) > 1 for x in results),
         "excerpts": sum(bool(h.get("quote")) for h in hits),
         "sources_with_hits": sum(v["hits"] > 0 for v in stats.values()),
         "sources": len(stats),
@@ -627,6 +648,10 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
         "unresolved_jobs": [x["key"] for x in partial],
         "boundary": "Counts describe this run. Total web recall is unknown. Search results, extracts and repeated URLs are leads, not proof.",
     }
+    if pdfs:
+        audit["pdf_coverage"] = pdfs
+    else:
+        audit.pop("pdf_coverage", None)
     if sitemaps:
         audit["sitemap_coverage"] = sitemaps
     else:

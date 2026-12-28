@@ -33,7 +33,8 @@ class MCP(unittest.TestCase):
         )
         self.assertEqual(self.session.request(message("ping"))["result"], {})
         info = self.session.request(message("tools/list"))["result"]["tools"]
-        self.assertEqual(len(info), 14)
+        self.assertEqual(len(info), 16)
+        self.assertTrue({"search_pdf_text", "search_pdf_items"} <= {x["name"] for x in info})
         self.assertEqual([t["name"] for t in info if t["annotations"]["openWorldHint"]], ["web_search"])
         combine = next(item for item in info if item["name"] == "search_combine")
         self.assertFalse(combine["annotations"]["openWorldHint"])

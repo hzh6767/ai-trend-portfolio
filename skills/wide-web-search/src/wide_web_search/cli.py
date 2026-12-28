@@ -18,6 +18,7 @@ from .demo import (
     exploration_demo,
     feed_demo,
     headline_demo,
+    pdf_demo,
     sitemap_demo,
     update_demo,
 )
@@ -32,6 +33,8 @@ from .integrity import verify
 from .leads import KINDS, STATES, lead_page
 from .mentions import SCOPES, mentions
 from .model import MODES, PUBLICATION
+from .pdf_index import STATES as PDF_STATES
+from .pdf_index import items_page as pdf_page
 from .planner import preview
 from .render import export
 from .sitemap_index import FILTERS as SITEMAP_FILTERS
@@ -78,6 +81,8 @@ def parser():
         ("search", "Search public sources and save evidence"),
         ("explore", "Search and check named publishers, or continue their unfinished work"),
         ("read", "Read public HTML on explicitly trusted result hosts and save short excerpts"),
+        ("pdf-items", "Review PDF leads, page coverage and saved excerpts offline"),
+        ("pdfs", "Check local PDFs or page text, or read PDFs on named publishers"),
         ("sitemap-items", "Review sitemap positions, article checks and unvisited files offline"),
         ("sitemaps", "Find article leads in public publisher sitemaps or local files"),
         ("headline-items", "Review saved publisher link labels and reading progress offline"),
@@ -170,6 +175,8 @@ def parser():
                 help="Override publisher matching terms only. Repeat for each name or detail",
             )
             cmd.add_argument("--map-files", type=int, help="Total sitemap file limit, 0–12 (default 4)")
+            cmd.add_argument("--pdf-files", type=int, help="Opt in to 1–4 PDF downloads with Poppler (default 0)")
+            cmd.add_argument("--pdf-pages", type=int, help="Physical pages per PDF, 1–40 (default 12)")
             cmd.add_argument("--read-pages", type=int, help="Total article read limit, 0–20 (default 6)")
             cmd.add_argument(
                 "--publisher-timeout", type=float,
@@ -187,6 +194,32 @@ def parser():
             cmd.add_argument(
                 "--verbose", action="store_true", help="Show per-task progress on stderr"
             )
+        if operation in ("pdfs", "pdf-items"):
+            cmd.add_argument("run", type=Path, help="Saved report with PDF links")
+            cmd.add_argument("--publisher", dest="hosts", action="append", default=[],
+                             help="Exact publisher host, repeatable. Only pdfs can make requests")
+        if operation == "pdf-items":
+            cmd.add_argument("--id", dest="document", default="", help="D… ID for the per-page audit")
+            cmd.add_argument("--matched-term", default="", help="Only actual recorded page matches for this checked term")
+            cmd.add_argument("--unquoted", action="store_true", help="Show gaps outside excerpts in the current edition")
+            cmd.add_argument("--needs-context", action="store_true", help="Include mentions near excerpt edges as gaps")
+            cmd.add_argument("--status", choices=PDF_STATES, default="")
+            cmd.add_argument("--top", type=int, default=20)
+            cmd.add_argument("--offset", type=int, default=0)
+        if operation == "pdfs":
+            cmd.add_argument("--url", default="", help="Single original public HTTPS .pdf URL")
+            group = cmd.add_mutually_exclusive_group()
+            group.add_argument("--file", type=Path, help="Read a local PDF offline with Poppler")
+            group.add_argument("--text", type=Path, help="Offline UTF-8 transcript with form-feed page breaks")
+            cmd.add_argument("--term", dest="terms", action="append", default=[],
+                             help="Override the saved search terms. Repeat for each name or detail")
+            cmd.add_argument("--pages", type=int, default=12, help="1–40 physical pages per document")
+            cmd.add_argument("--first-page", dest="first", type=int, help="Explicit page with --url, otherwise resume")
+            cmd.add_argument("--recover", type=int, help="Keep up to 1–64 further excerpts for missing occurrences of a single --url")
+            cmd.add_argument("--occurrence", type=int, help="Target the Nth occurrence of one --term on --first-page")
+            cmd.add_argument("--limit", type=int, default=1, help="1–4 PDF files per run")
+            cmd.add_argument("--timeout", type=float, default=10)
+            output_options(cmd)
         if operation in ("headline-items", "sitemap-items", "read"):
             cmd.add_argument("--matched-term", default="",
                              help="Narrow to positions that matched this exact term in the selected list or map")
@@ -285,6 +318,8 @@ def parser():
             cmd.add_argument("--timeout", type=float, default=10)
         if operation == "demo":
             fixture = cmd.add_mutually_exclusive_group()
+            fixture.add_argument("--pdfs", action="store_true",
+                                 help="Review PDF page gaps, recovered mentions and a correction offline")
             fixture.add_argument("--explore", action="store_true",
                                  help="Try two publisher passes and follow exact excerpts offline")
             fixture.add_argument("--sitemaps", action="store_true",
@@ -421,6 +456,7 @@ def publisher_plan(args, audit=None):
         key: value for key, value in (
             ("terms", args.publisher_terms), ("read_pages", args.read_pages),
             ("map_files", args.map_files), ("timeout", args.publisher_timeout),
+            ("pdf_files", args.pdf_files), ("pdf_pages", args.pdf_pages),
         ) if value is not None
     }
     if not args.publishers:
@@ -446,6 +482,10 @@ def continuation(args):
 def explore_command(args, folder):
     from .explore import explore
 
+    if args.pdf_files:
+        from .pdfs import check_converter
+
+        check_converter()
     if args.previous:
         base, plan = continuation(args)
         fresh(folder)
@@ -562,7 +602,7 @@ def execute(args):
             for host in plan["by_host"]:
                 state = "stopped" if host["stopped"] else "queued"
                 print(f"{host['host']} · {state} · {host['feeds_left']} feeds · "
-                      f"{host['maps_left']} maps · {host['pages_left']} articles")
+                      f"{host['maps_left']} maps · {host['pages_left']} articles · {host['pdfs_left']} PDFs")
                 if host["check_homepage"]:
                     print("  Check homepage for new links")
                 if host["check_map_locations"]:
@@ -571,6 +611,8 @@ def execute(args):
                 print(f"[{item['result_id']}] {item['title']} · " + ", ".join(item["target_terms"]))
                 print("  " + item["url"])
             print(f"{plan['pages_outside_preview']} known articles outside this preview")
+            for pdf in plan["pdf_preview"]:
+                print(f"PDF · page {pdf['first_page']} · {pdf['url']}")
         return 0
     if command == "plan":
         plan = preview(search_settings(args))
@@ -595,6 +637,40 @@ def execute(args):
                 unfiltered = plan["date_windows"]["without_native_filter"]
                 if unfiltered:
                     print("Without native filter · " + ", ".join(unfiltered))
+        return 0
+    if command == "pdf-items":
+        from .reader import trusted_host
+
+        data = pdf_page(
+            load(args.run), document=args.document, hosts=[trusted_host(h) for h in args.hosts],
+            matched_term=args.matched_term, unquoted=args.unquoted, needs_context=args.needs_context,
+            status=args.status, limit=args.top, offset=args.offset,
+        )
+        if args.json:
+            print(encoded(data))
+            return 0
+        print(f"{data['total']} PDF documents selected")
+        for item in data["items"]:
+            pages = f"{item['checked_pages']}/{item.get('pages', '?')}"
+            print(f"  {item['id']} · {item['state']} · {pages} pages · {item['url']}")
+            if item.get("next_context"):
+                gap = item["next_context"]
+                print(f"    {item['missing_occurrences']} uncovered · {item['edge_occurrences']} near edges"
+                      f" · {gap['term']} · page {gap['page']}"
+                      f" · #{gap['ordinal']} · use pdfs --recover N with the same source")
+            for origin in item["origins"]:
+                print(f"    {origin.get('ref') or origin['source']} · {origin['title']}")
+            for check in item.get("term_pages", []):
+                tail = f" · first missing #{check['first_unquoted']}" if check["missing"] else ""
+                if check["edge"]:
+                    tail += f" · {check['edge']} near edges"
+                print(f"    {check['term']} · page {check['page']} · {check['quoted']}/{check['total']} in excerpts{tail}")
+        for record in data.get("pdf_reads", []):
+            print(f"  {record['ref']} · {record['method']} · {record.get('reason', record['status'])}")
+            for term, pages in record.get("matches", {}).items():
+                print(f"    {term} · pages " + ", ".join(map(str, pages)))
+        if data["next_offset"] is not None:
+            print(f"Continue with --offset {data['next_offset']}")
         return 0
     if command == "sitemap-items":
         result = sitemap_page(
@@ -822,7 +898,7 @@ def execute(args):
         )
         doc = analyze(run)
     else:
-        if command in ("headlines", "sitemaps", "feeds", "read") and folder.exists() and (
+        if command in ("headlines", "sitemaps", "feeds", "read", "pdfs") and folder.exists() and (
             not folder.is_dir() or any(folder.iterdir())
         ):
             raise UsageError("output directory is not empty")
@@ -832,6 +908,14 @@ def execute(args):
             from .combine import combine
 
             doc = combine(args.runs)
+        elif command == "pdfs":
+            from .pdfs import check_pdfs
+
+            doc = check_pdfs(
+                load(args.run), file=args.file, text=args.text, hosts=args.hosts, url=args.url,
+                terms=args.terms, pages=args.pages, first=args.first, limit=args.limit, timeout=args.timeout,
+                occurrence=args.occurrence, recover=args.recover,
+            )
         elif command == "sitemaps":
             from .sitemaps import read_sitemaps
 
@@ -863,7 +947,9 @@ def execute(args):
                 headline=args.headline, sitemap=args.sitemap, matched_term=args.matched_term,
             )
         elif command == "demo":
-            if args.explore:
+            if args.pdfs:
+                doc = pdf_demo()
+            elif args.explore:
                 doc = exploration_demo()
             elif args.sitemaps:
                 doc = sitemap_demo()
@@ -907,7 +993,7 @@ def execute(args):
                 state = row.get("next_step", "stopped" if row["stopped"] else "remaining")
                 print(f"  {row['host']} · {row['pages_with_excerpts']}/{row['reads']} pages with excerpts"
                       f" · {state} · {row['feeds_left']} feeds · {row['maps_left']} maps · "
-                      f"{row['pages_left']} articles")
+                      f"{row['pages_left']} articles · {row.get('pdfs_left', 0)} PDFs")
             for check in visit.get("term_checks", []):
                 print(f"  {check['term']} · {check['leads']} leads · {check['unopened']} unopened · "
                       f"{check['in_text']} page matches · {check['with_excerpt']} with excerpts")
@@ -924,6 +1010,12 @@ def execute(args):
                       f"{stats['headline_sitemap']} headlines and sitemaps · {stats['all_three']} all three")
             print(f"  {stats['additional_with_excerpt']} with excerpts · {stats['additional_with_summary']} summaries · "
                   f"{stats['additional_title_only']} titles only · {stats['additional_link_only']} links only")
+        if "pdf_coverage" in info:
+            pdfs = info["pdf_coverage"]
+            print(f"PDF · {pdfs['documents']} files · {pdfs['excerpts']} excerpts · {pdfs['failed']} failed checks")
+            if pdfs.get("missing_occurrences") or pdfs.get("edge_occurrences"):
+                print(f"  {pdfs['missing_occurrences']} outside excerpts · {pdfs['edge_occurrences']} near edges"
+                      " · inspect pdf-items RUN --needs-context")
         if "sitemap_coverage" in info:
             _print_sitemaps(info.get("sitemap_checks", []), info.get("sitemaps", []), info["sitemap_coverage"])
         for listing in info.get("headlines", []):

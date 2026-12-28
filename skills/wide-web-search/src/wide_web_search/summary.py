@@ -143,6 +143,8 @@ def summary(doc: Research, limit=10) -> dict:
         **({"feeds": [
             {k: v for k, v in log.items() if k != "items"} for log in a["feeds"]
         ]} if a.get("feeds") else {}),
+        **({"pdf_coverage": {k: v for k, v in a["pdf_coverage"].items() if k != "items"}}
+           if a.get("pdf_coverage") else {}),
         "reads": a.get("reads", []),
         "read_scope": a.get("read_scope", {}),
         "boundary": a["boundary"],
