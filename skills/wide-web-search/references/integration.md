@@ -40,6 +40,8 @@ Some clients launch a server with a minimal environment. When required, explicit
 | `search_combine` | Two or three distinct `run_ids` and optional `limit` | A new run ID, per-input contributions and combined results |
 | `search_feeds` | `run_id`, `snapshots` containing feed text, optional `terms`, `keep_all`, `limit` | A new offline run with publisher records and feed coverage |
 | `search_feed_items` | `run_id`, optional `feed`, `status`, `limit`, `offset` | A page of audited entries, including omissions and related links |
+| `search_headlines` | `run_id`, `snapshots` with `url` and `html`, optional `terms`, `limit` | A new run with matching link labels and combined publisher coverage |
+| `search_headline_items` | `run_id`, optional `headline`, `status`, `limit`, `offset` | A page of retained link positions and reading status |
 | `search_page` | `run_id`, optional `detail`, `match`, `batch`, `change`, `offset`, `limit` | Filtered results and `next_offset` |
 | `search_leads` | `run_id`, optional `kind`, `status`, `offset`, `limit` | Observed identifiers, measurements and dates, example text, progress and planned wordings |
 | `search_mentions` | `run_id`, `term`, optional `also`, `scope`, `dates`, `batch`, `change`, `offset`, `limit` | Matching observations, the actual fields and locations, year discrepancies and `next_offset` |
@@ -92,6 +94,29 @@ Only `web_search` contacts external providers. The MCP server can add RSS, Atom 
 2. Keep the **new** run ID. This result uses one of the three in-memory slots. Check `feed_coverage` and each feed's `status`. Page through `search_feed_items` until `next_offset` is null. A status filter of `unretained` finds matches that lack a usable URL or exceeded capacity. Use `partial_text` and `unread_content` to locate incomplete material. `related_only` keeps navigational matches separate from the article.
 3. Filter `search_page`, `search_mentions` or `search_evidence` with `feed` such as `F1`, `F1#2` or `R3/F1#2`. Use the addresses returned by that run. `feed_change` accepts `new_url`, `new_evidence` or `repeat` and compares each feed observation with all non-feed records. Read the `matching_hit` for the selected entry. Another observation may be the representative for the URL.
 4. New matches can be absent from saved snippets. Supply the source text again with new terms using the original run ID if it is still available. Do not assume an empty snapshot means the publisher has no relevant announcements.
+
+### Review links from supplied HTML
+
+Pass a current run ID to `search_headlines` with one to four objects in `snapshots`. The `url` provides the original public HTTPS base for relative links. The `html` field holds text already available to the caller. No page, link, script or file is opened by this tool. Remove any private content before submitting a snapshot. For example, replace the run ID in these arguments.
+
+~~~json
+{
+  "run_id": "ID_FROM_WEB_SEARCH",
+  "snapshots": [
+    {
+      "url": "https://example.org/news/",
+      "html": "<nav><a href='/archive'>Moon</a></nav><a href='/latest'>Moon landing</a>"
+    }
+  ],
+  "terms": ["Moon"]
+}
+~~~
+
+Keep the new run ID. Use `search_headline_items` with `status` set to `candidate` to locate same-host article links. Page with `next_offset`. In the example on a fresh run, `H1#1` is a navigation link and `H1#2` is the candidate. Use the returned `headline` plus the position, for example `R3/H1#2`, in `search_page` or `search_evidence`. The first label can come from link text, an accessible name, a title attribute or image alternative. Examine `other_labels` and `not_shown`. Treat every label as a lead. Use the host's authorized reader to check originals. Link labels are excluded from `search_mentions`.
+
+`publisher_group` filters URLs in `search_page`, `search_evidence` and `search_mentions`. Use `additional` for all URLs absent from the non-publisher baseline, `feed_only`, `headline_only` or `both` to separate those additions, and `known` for URLs already present in the other sources. An article read does not change that classification. Compare `publisher_coverage` across the entire run. Each channel also has its own comparison, so summing their individual contributions can miscount overlap.
+
+Each call accepts up to 64 KiB of UTF-8 HTML within a 128 KiB protocol line. A run can hold at most eight supplied pages and eight feeds, including combined inputs. Each page retains up to 500 matching positions. Check `remaining` and `unindexed_urls`. For larger pages use the CLI with `--snapshot` and a suitable `--max-matches`. See [evaluation](headline-evaluation.md).
 
 ### Inspect date ranges
 

@@ -6,7 +6,7 @@ Research public information in several languages, preserve every observation tha
 
 ## Start with a local example
 
-Extract [the 1.6.0 skill ZIP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.6.0/downloads/wide-web-search-v1.6.0/wide-web-search-1.6.0.zip) or enter `skills/wide-web-search` in this repository. Run these commands from that directory.
+Extract [the 1.7.0 skill ZIP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.7.0/downloads/wide-web-search-v1.7.0/wide-web-search-1.7.0.zip) or enter `skills/wide-web-search` in this repository. Run these commands from that directory.
 
 ~~~sh
 python scripts/search.py demo --out research/demo
@@ -25,7 +25,7 @@ python scripts/search.py inspect research/moon --match nasa --json
 python scripts/search.py search --resume research/moon --pages 4 --budget 60 --json
 ~~~
 
-For the [standalone archive](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.6.0/downloads/wide-web-search-v1.6.0/wide-web-search.pyz) replace `python scripts/search.py` with `python wide-web-search.pyz`. A wheel or `python -m pip install .` also installs the `wide-web-search` command.
+For the [standalone archive](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.7.0/downloads/wide-web-search-v1.7.0/wide-web-search.pyz) replace `python scripts/search.py` with `python wide-web-search.pyz`. A wheel or `python -m pip install .` also installs the `wide-web-search` command.
 
 | Mode | Default providers | Request budget | Core pages | Soft deadline |
 | --- | ---: | ---: | ---: | ---: |
@@ -38,6 +38,24 @@ The planner rotates names across providers so a small budget can cover more alia
 Fixed-size feeds and indexes can return more than the requested page size. Up to 100 usable records are kept per such response. Retries count toward the budget. The deadline stops new work. Socket operations in progress can finish later. Pass `--no-expand` to disable automatic follow-ups. Use `--sources` to replace the default source set.
 
 The first pass uses the topic and explicit aliases. The second can add translated labels from matching entity records, terms for official statements, recent coverage, criticism, documents, other perspectives and time windows. Use `--languages en,zh`, with the primary language first. Available languages are Chinese, English, Japanese, French, German and Spanish. Supply your own translations for complex questions. A domain preference adds targeted queries. Date options mark uncertain and out-of-range leads while preserving them for inspection.
+
+## Find announcements missing from a feed
+
+Use `feeds ORIGINAL --publisher www.nasa.gov --headlines --out research/nasa` to inspect the same homepage used for feed discovery. This contacts the selected host. Use `headlines ORIGINAL --url https://www.nasa.gov/ --term Moon --out research/pages` to check a specific public listing instead. Links are recorded without opening their destinations.
+
+Try the fictional example offline.
+
+~~~sh
+python scripts/search.py demo --headlines --out research/list-demo
+python scripts/search.py inspect research/list-demo --publisher-group additional
+python scripts/search.py headline-items research/list-demo --status pending
+python scripts/search.py inspect research/list-demo --headline "H1#10" --json
+python scripts/evaluate_headlines.py research/list-demo --labels examples/headline-labels.json
+~~~
+
+Open `report.html` and expand **Publisher additions**. Two original URLs become six. Of the four additions, two came only from feeds, one only from list pages and one from both. Under **Page links**, look for `H1#10`. Its label came from an image alternative. Verify the target before citing it.
+
+Use `headlines ORIGINAL --snapshot https://example.org/news/ news.html --term Moon --out research/saved` to search a supplied HTML snapshot offline. The base URL resolves relative links. For an approved public article use `read RUN --host HOST --headline "H1#3" --out research/read` with a real candidate number and its exact host. Check the retained passages and any remaining gaps. See [evaluation and known mismatches](references/headline-evaluation.md).
 
 ## Check publisher feeds for missing announcements
 

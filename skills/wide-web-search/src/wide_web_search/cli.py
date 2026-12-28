@@ -11,10 +11,14 @@ from . import __version__
 from .analysis import analyze
 from .batches import CONTRIBUTIONS, selection
 from .catalog import settings, source_list
-from .demo import calendar_demo, demo, discovery_demo, feed_demo, update_demo
+from .demo import calendar_demo, demo, discovery_demo, feed_demo, headline_demo, update_demo
 from .engine import search
 from .exchange import compare, load, merge
 from .feed_index import ITEM_FILTERS, item_page
+from .headline_index import FILTERS as HEADLINE_FILTERS
+from .headline_index import PUBLISHER_GROUPS
+from .headline_index import item_page as headline_page
+from .headline_parser import MAX_MATCHES
 from .integrity import verify
 from .leads import KINDS, STATES, lead_page
 from .mentions import SCOPES, mentions
@@ -62,6 +66,8 @@ def parser():
         ("plan", "Plan search tasks offline"),
         ("search", "Search public sources and save evidence"),
         ("read", "Read public HTML on explicitly trusted result hosts and save short excerpts"),
+        ("headline-items", "Review saved publisher link labels and reading progress offline"),
+        ("headlines", "Find unopened links on selected publisher pages or local HTML snapshots"),
         ("feed-items", "Inspect saved feed entries, including omissions and reasons offline"),
         ("feeds", "Check selected publisher feeds or local RSS, Atom and JSON Feed files"),
         ("merge", "Add native-search results or excerpts from JSONL offline"),
@@ -146,6 +152,24 @@ def parser():
             cmd.add_argument(
                 "--verbose", action="store_true", help="Show per-task progress on stderr"
             )
+        if operation in ("inspect", "read", "headline-items"):
+            cmd.add_argument("--headline", default="", help="A list or exact position, e.g. H1, H1#3 or R2/H1#3")
+        if operation == "headline-items":
+            cmd.add_argument("run", type=Path)
+            cmd.add_argument("--status", choices=HEADLINE_FILTERS, default="")
+            cmd.add_argument("--top", type=int, default=30)
+            cmd.add_argument("--offset", type=int, default=0)
+        if operation == "headlines":
+            cmd.add_argument("run", type=Path, help="Saved search to supplement")
+            cmd.add_argument("--url", dest="urls", action="append", default=[],
+                             help="Exact trusted public HTTPS list page. Repeat for up to four pages")
+            cmd.add_argument("--snapshot", dest="snapshots", action="append", nargs=2, default=[],
+                             metavar=("PAGE_URL", "FILE"), help="Read saved HTML offline using its original URL")
+            cmd.add_argument("--term", dest="terms", action="append", default=[],
+                             help="Replace the default search names and details. Repeatable")
+            cmd.add_argument("--max-matches", type=int, default=MAX_MATCHES,
+                             help="Matched links to retain per page (default 500, at most 20000 across all pages)")
+            cmd.add_argument("--timeout", type=float, default=10)
         if operation == "feed-items":
             cmd.add_argument("run", type=Path)
             cmd.add_argument("--feed", default="", help="Feed or exact entry, e.g. F1, F1#2 or R2/F1#3")
@@ -154,6 +178,8 @@ def parser():
             cmd.add_argument("--offset", type=int, default=0)
         if operation == "feeds":
             cmd.add_argument("run", type=Path, help="Saved search to supplement")
+            cmd.add_argument("--headlines", action="store_true",
+                             help="Also check matching links on each selected publisher homepage")
             cmd.add_argument(
                 "--file", dest="files", type=Path, action="append", default=[],
                 help="Saved publisher feed. Repeatable. Local files do not trigger requests",
@@ -195,6 +221,10 @@ def parser():
         if operation == "demo":
             fixture = cmd.add_mutually_exclusive_group()
             fixture.add_argument(
+                "--headlines", action="store_true",
+                help="Compare offline publisher pages with feeds and the original search",
+            )
+            fixture.add_argument(
                 "--feeds", action="store_true",
                 help="Simulate publisher feeds, a correction and related links offline",
             )
@@ -212,7 +242,7 @@ def parser():
             )
         if operation in ("verify", "rebuild"):
             cmd.add_argument("run", type=Path)
-        if operation in ("search", "demo", "merge", "read", "feeds", "rebuild", "combine"):
+        if operation in ("search", "demo", "merge", "read", "feeds", "headlines", "rebuild", "combine"):
             output_options(cmd)
         if operation == "combine":
             cmd.add_argument("runs", nargs="+", type=Path, help="Saved searches in comparison order")
@@ -235,6 +265,8 @@ def parser():
             cmd.add_argument("--top", type=int, default=10)
             cmd.add_argument("--offset", type=int, default=0)
         if operation in ("mentions", "inspect"):
+            cmd.add_argument("--publisher-group", choices=PUBLISHER_GROUPS, default="",
+                             help="Select URLs by discovery across feeds and publisher lists combined")
             cmd.add_argument("--feed", default="", help="Feed or exact entry, e.g. F1, F1#2 or R2/F1#3")
             cmd.add_argument("--feed-change", default="", choices=CONTRIBUTIONS,
                              help="Compare feed entries with all non-feed records in the report")
@@ -361,6 +393,38 @@ def execute(args):
                 if unfiltered:
                     print("Without native filter · " + ", ".join(unfiltered))
         return 0
+    if command == "headline-items":
+        result = headline_page(
+            load(args.run), args.headline, args.status, limit=args.top, offset=args.offset,
+        )
+        if args.json:
+            print(encoded(result))
+        else:
+            for log in result["pages"]:
+                print(f"{log['ref']} · {log['url']} · {log.get('reason', log['status'])} · "
+                      f"{log.get('examined', 0)} labels checked")
+                if log.get("remaining") or log["unindexed_urls"]:
+                    print(f"  {log.get('remaining', 0)} omitted positions · {log['unindexed_urls']} unindexed "
+                          f"candidate URLs on this page · limit {log['max_matches']}")
+            print(f"{result['total']} matching links selected. Check the destination before citing.")
+            for row in result["items"]:
+                label = " · ".join(filter(None, [row["status"], row.get("change"), row.get("read_status")]))
+                print(f"[{row['headline']} #{row['rank']}] {label} · {row['field']} · {row['title']}")
+                for other in row.get("other_labels", []):
+                    print(f"  {other['field']} · {other['title']}")
+                if row["not_shown"]:
+                    print("  Outside saved labels · " + ", ".join(row["not_shown"]))
+                if row["url"]:
+                    print("  " + row["url"])
+                if row.get("result_id"):
+                    print("  " + row["result_id"])
+                for status, words in row.get("term_checks", {}).items():
+                    print("  " + status + " · " + ", ".join(words))
+                if row.get("excerpt_url"):
+                    print("  Saved passage on the same page under " + row["excerpt_url"])
+            if result["next_offset"] is not None:
+                print(f"Continue with --offset {result['next_offset']}")
+        return 0
     if command == "feed-items":
         result = item_page(
             load(args.run), args.feed, args.status, limit=args.top, offset=args.offset,
@@ -438,6 +502,7 @@ def execute(args):
             limit=args.top, offset=args.offset, batch=args.batch, change=args.change,
             window=args.window, publication=args.publication, window_only=args.window_only,
             window_change=args.window_change, feed=args.feed, feed_change=args.feed_change,
+            publisher_group=args.publisher_group,
         )
         if args.json:
             print(encoded(result))
@@ -466,6 +531,7 @@ def execute(args):
                 doc, batch=args.batch, change=args.change,
                 window=args.window, publication=args.publication, window_only=args.window_only,
                 window_change=args.window_change, feed=args.feed, feed_change=args.feed_change,
+                headline=args.headline, publisher_group=args.publisher_group,
             )
             found = [h for h in doc.hits if h["result_id"] == args.result_id]
             if not found:
@@ -478,6 +544,7 @@ def execute(args):
                 batch=args.batch, change=args.change,
                 window=args.window, publication=args.publication, window_only=args.window_only,
                 window_change=args.window_change, feed=args.feed, feed_change=args.feed_change,
+                headline=args.headline, publisher_group=args.publisher_group,
             )
             if args.json:
                 print(encoded(result))
@@ -490,6 +557,8 @@ def execute(args):
                         address = f"{h['batch']} #{h['original_hit']}" if h.get("batch") else f"#{h['hit_id']}"
                         if h.get("feed"):
                             address += f" · {h['feed']['ref']} #{h['feed']['entry']}"
+                        if h.get("headline"):
+                            address += f" · {h['headline']['ref']} #{h['headline']['entry']}"
                         if h.get("window_id"):
                             address += " · " + h["window_id"]
                         print(f"  {address} · {h['source']} · {h['title']}")
@@ -542,6 +611,15 @@ def execute(args):
             from .combine import combine
 
             doc = combine(args.runs)
+        elif command == "headlines":
+            from .headlines import read_headlines
+
+            if folder.exists() and (not folder.is_dir() or any(folder.iterdir())):
+                raise UsageError("output directory is not empty")
+            doc = read_headlines(
+                args.run, urls=args.urls, snapshots=args.snapshots, max_matches=args.max_matches,
+                terms=args.terms, timeout=args.timeout,
+            )
         elif command == "feeds":
             from .feeds import read_feeds
 
@@ -550,7 +628,7 @@ def execute(args):
             doc = read_feeds(
                 args.run, files=args.files, urls=args.urls, publishers=args.publishers,
                 terms=args.terms,
-                keep_all=args.all_entries, timeout=args.timeout,
+                keep_all=args.all_entries, timeout=args.timeout, headlines=args.headlines,
             )
         elif command == "read":
             from .reader import read_pages
@@ -558,10 +636,13 @@ def execute(args):
             if folder.exists() and (not folder.is_dir() or any(folder.iterdir())):
                 raise UsageError("output directory is not empty")
             doc = read_pages(
-                args.run, args.host, limit=args.limit, terms=args.term, timeout=args.timeout
+                args.run, args.host, limit=args.limit, terms=args.term, timeout=args.timeout,
+                headline=args.headline,
             )
         elif command == "demo":
-            if args.feeds:
+            if args.headlines:
+                doc = headline_demo()
+            elif args.feeds:
                 doc = feed_demo()
             elif args.calendar:
                 doc = calendar_demo()
@@ -592,6 +673,14 @@ def execute(args):
         for publisher in info.get("publisher_checks", []):
             print(f"  {publisher['url']} · {publisher.get('reason', publisher['status'])} · "
                   f"{len(publisher['pending'])} pending feeds")
+        if info.get("publisher_coverage"):
+            stats = info["publisher_coverage"]
+            print(f"Publisher additions · {stats['additional_urls']} URLs · "
+                  f"{stats['feed_only']} feeds only · {stats['headline_only']} headlines only · "
+                  f"{stats['both']} found by both")
+        for listing in info.get("headlines", []):
+            print(f"  {listing['ref']} · {listing['url']} · {listing.get('reason', listing['status'])} · "
+                  f"{listing.get('matches', 0)} matching links · {listing['urls']} candidate URLs")
         for feed in info.get("feeds", []):
             prefix = feed["batch"] + "/" if feed.get("batch") else ""
             print(

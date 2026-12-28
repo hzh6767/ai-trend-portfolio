@@ -6,6 +6,8 @@ import re
 from collections import Counter, defaultdict
 
 from .details import marked, targets
+from .headline_index import PUBLISHER_GROUPS
+from .headline_index import select as select_headline
 from .model import PUBLICATION, short_id, unique
 
 CONTRIBUTIONS = ("new_url", "new_evidence", "repeat")
@@ -19,7 +21,7 @@ def evidence(hit):
     # A feed's local F-number and entry position can change on every import.
     # Keep that address for citations without treating it as an article edit.
     return tuple(
-        "" if field == "locator" and hit.get("kind") == "feed_entry" else hit.get(field, "")
+        "" if field == "locator" and (hit.get("feed") or hit.get("headline")) else hit.get(field, "")
         for field in EVIDENCE_FIELDS
     )
 
@@ -178,7 +180,7 @@ def reindex(batches, jobs, hits, results):
 def provenance(hit):
     fields = ("collection_id", "batch", "original_hit", "contribution",
               "window_id", "window", "window_match", "window_only", "original_time_match",
-              "window_change", "comparison_hit_id", "different_fields", "metadata_only", "feed")
+              "window_change", "comparison_hit_id", "different_fields", "metadata_only", "feed", "headline")
     result = {key: hit[key] for key in fields if key in hit}
     when = hit.get("original_time_match", hit.get("time_match"))
     if hit.get("feed") or hit.get("window") or when not in (None, "any"):
@@ -205,8 +207,8 @@ def feed_selection(logs, address):
 
 
 def selection(doc, *, batch="", change="", window="", publication="", window_only=False,
-              window_change="", feed="", feed_change=""):
-    """Every active filter applies to one observation, never to an entire URL."""
+              window_change="", feed="", feed_change="", headline="", publisher_group=""):
+    """Group URLs by publisher discovery, then apply all observation filters to the same hit."""
     labels = {b["id"] for b in doc.audit.get("batches", [])}
     if (batch or change) and not labels:
         raise ValueError("batch or change filters require a combined report")
@@ -215,6 +217,13 @@ def selection(doc, *, batch="", change="", window="", publication="", window_onl
     if change and change not in CONTRIBUTIONS:
         raise ValueError("unknown change type")
 
+    publisher_ids = None
+    if publisher_group:
+        if publisher_group not in PUBLISHER_GROUPS or not doc.audit.get("publisher_coverage"):
+            raise ValueError("choose a publisher group in a report with feeds or headlines")
+        wanted = ("both", "feed_only", "headline_only") if publisher_group == "additional" else (publisher_group,)
+        publisher_ids = {row["id"] for row in doc.results if row.get("publisher_group") in wanted}
+    listing, position = select_headline(doc.audit.get("headlines", []), headline)
     feed, entry = feed_selection(doc.audit.get("feeds", []), feed)
     if feed_change and (not doc.audit.get("feeds") or feed_change not in CONTRIBUTIONS):
         raise ValueError("choose a feed comparison type in a report containing feeds")
@@ -239,6 +248,9 @@ def selection(doc, *, batch="", change="", window="", publication="", window_onl
         return (
             (not batch or hit.get("batch") == batch)
             and (not change or hit.get("contribution") == change)
+            and (publisher_ids is None or hit["result_id"] in publisher_ids)
+            and (not listing or hit.get("headline", {}).get("ref") == listing)
+            and (not position or hit.get("headline", {}).get("entry") == position)
             and (not feed or hit.get("feed", {}).get("ref") == feed)
             and (not entry or hit.get("feed", {}).get("entry") == entry)
             and (not feed_change or hit.get("feed", {}).get("change") == feed_change)

@@ -141,9 +141,9 @@ footer{border-top:1px solid var(--rule);padding-top:18px;margin-top:24px;flex-wr
 .observationPages span{font:13px var(--mono);font-variant-numeric:tabular-nums}
 .observationPages button{font-size:13px;min-height:38px}
 
-#feedHelp,#windowHelp{padding:12px 15px;border:1px solid var(--rule);border-radius:9px;background:white;margin:10px 0}
-#feedHelp .note,#windowHelp .note{margin:5px 0 0}
-#feedTotals,#windowTotals{font-weight:600;font-size:14px}
+#publisherStats,#headlineHelp,#feedHelp,#windowHelp{padding:12px 15px;border:1px solid var(--rule);border-radius:9px;background:white;margin:10px 0}
+#publisherStats .note,#headlineHelp .note,#feedHelp .note,#windowHelp .note{margin:5px 0 0}
+#publisherTotals,#headlineTotals,#feedTotals,#windowTotals{font-weight:600;font-size:14px}
 #feedScope:not([hidden]),#dateScope:not([hidden]){display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));align-items:end;gap:8px 14px;margin:12px 0}
 #feedScope label,#dateScope label{min-width:0;font-size:13px;color:var(--text)}
 #feedScope select,#dateScope select{width:100%;font-size:15px;margin-top:4px;color:var(--ink)}
@@ -154,6 +154,16 @@ footer{border-top:1px solid var(--rule);padding-top:18px;margin-top:24px;flex-wr
 @media (max-width:540px){#feedScope select,#dateScope select{font-size:16px}}
 @media print{#dateScope:not([hidden]),.windowControls{display:none}}
 .feedLogItem{border-top:1px solid var(--rule);margin-top:12px;padding-top:12px;overflow-wrap:anywhere}
-#feedHelp summary{margin-top:8px;color:var(--sea)}
-article[data-feed-ref] button{margin-top:10px;min-height:40px;color:var(--sea)}
-@media print{#feedScope:not([hidden]),article[data-feed-ref] button{display:none}}
+#headlineHelp summary,#feedHelp summary{margin-top:8px;color:var(--sea)}
+article[data-headline-ref] button,article[data-feed-ref] button{margin-top:10px;min-height:40px;color:var(--sea)}
+@media print{#feedScope:not([hidden]),article[data-feed-ref] button,article[data-headline-ref] button{display:none}}
+
+#publisherTotals{color:var(--sea);overflow-wrap:anywhere}
+#publisherGroups,.headlineActions{display:flex;flex-wrap:wrap;gap:6px 8px}
+#publisherGroups{margin:10px 0}
+#publisherGroups button{min-height:38px;font-size:14px;overflow-wrap:anywhere}
+#publisherGroups button[aria-pressed=true]{background:var(--sea);color:white;border-color:var(--sea)}
+article[data-headline-ref] h3{margin-bottom:4px}
+article[data-headline-ref] .evidence{margin-top:8px}
+.secondaryLabel{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 10px;margin:5px 0}
+.secondaryLabel .note{margin:0}

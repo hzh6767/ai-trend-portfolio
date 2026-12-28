@@ -6,7 +6,7 @@
 
 ## 三分钟上手
 
-下载 [wide-web-search-1.6.0.zip](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.6.0/downloads/wide-web-search-v1.6.0/wide-web-search-1.6.0.zip)，解压后进入 `wide-web-search`。也可以直接进入本仓库的 `skills/wide-web-search`。
+下载 [wide-web-search-1.7.0.zip](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.7.0/downloads/wide-web-search-v1.7.0/wide-web-search-1.7.0.zip)，解压后进入 `wide-web-search`。也可以直接进入本仓库的 `skills/wide-web-search`。
 
 ~~~sh
 python scripts/search.py demo --out research/demo
@@ -15,7 +15,7 @@ python scripts/search.py search "月球探测" --alias "lunar exploration" --sit
 
 第一条命令用虚构数据生成离线示例。第二条会把公开检索词发给所选服务。打开输出目录里的 **report.html**，可以筛选来源、展开原始摘要、查找弱相关线索，或者切换到“搜索记录”看哪些查询失败了。报告自带中英文界面，可以离线打开。
 
-也可以直接使用 [单文件程序 wide-web-search.pyz](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.6.0/downloads/wide-web-search-v1.6.0/wide-web-search.pyz)。下载后建议核对 [SHA-256 校验值](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.6.0/downloads/wide-web-search-v1.6.0/SHA256SUMS.txt)。
+也可以直接使用 [单文件程序 wide-web-search.pyz](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.7.0/downloads/wide-web-search-v1.7.0/wide-web-search.pyz)。下载后建议核对 [SHA-256 校验值](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.7.0/downloads/wide-web-search-v1.7.0/SHA256SUMS.txt)。
 
 ~~~sh
 python wide-web-search.pyz search "詹姆斯·韦伯太空望远镜" --alias "James Webb Space Telescope" --mode exhaustive --out research/webb
@@ -32,6 +32,31 @@ python wide-web-search.pyz search "詹姆斯·韦伯太空望远镜" --alias "Ja
 可以向 AI 这样提问。
 
 > 用 $wide-web-search 查 2024 年月球计时标准的进展。先查 NASA 原始公告，再查独立报道和更正。区分原文发布时间与其他网站转载的时间。列出仍有分歧的细节并附链接。
+
+## 从官网列表页找订阅漏掉的链接
+
+有些公告只在首页或新闻列表出现。加上 `--headlines`，程序会复用订阅检查时已取得的首页。也可以直接选定可信的 HTTPS 列表页。此步骤只读指定的页面，候选链接要另行选择才会打开。
+
+下列命令使用虚构数据，运行时无需联网。
+
+~~~sh
+python scripts/search.py demo --headlines --out research/pages
+python scripts/search.py inspect research/pages --publisher-group additional
+python scripts/search.py headline-items research/pages --status pending
+python scripts/search.py inspect research/pages --headline "H1#10" --json
+python scripts/evaluate_headlines.py research/pages --labels examples/headline-labels.json
+~~~
+
+示例中原有 2 个网址，合并后有 6 个。新增的 4 个网址中，有 2 个只来自订阅，1 个只来自列表页，1 个两边都有。打开 `report.html`，展开 **发布者补查** 筛选这几组结果。在 **列表页链接** 搜索 `H1#10`，能看到这条线索来自一张图片的文字说明。
+
+在实际检索目录上运行以下命令会联网。把 `ORIGINAL` 换成已有报告的路径。
+
+~~~sh
+python scripts/search.py feeds ORIGINAL --publisher www.nasa.gov --headlines --term Moon --term lunar --out research/nasa
+python scripts/search.py headline-items research/nasa --status candidate --json
+~~~
+
+在一次月球探测样本中，订阅和首页共把 710 个网址补到 713 个。2 个新网址在两边都出现，1 个只在首页出现。这个数字只适用于当次样本。[核对原文、离线快照与限制](references/formats.md#核对列表页链接) · [评测方法与已知误匹配](references/headline-evaluation.md)
 
 ## 从发布者订阅源补查公告
 

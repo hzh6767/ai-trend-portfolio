@@ -14,6 +14,8 @@ from .catalog import SOURCES, settings
 from .details import content, phrase, trace
 from .engine import Run
 from .feed_index import coverage as feed_coverage
+from .headline_index import coverage as headline_coverage
+from .headline_index import publisher_coverage
 from .leads import summarize as summarize_leads
 from .model import VERSION, Settings, short_id, term_key, unique
 from .urls import canonical, hostname
@@ -183,6 +185,7 @@ def _rank(terms: list[str], groups, sites) -> list[dict]:
                 "via": best.get("via", ""),
                 "kind": best["kind"],
                 **({"feed": best["feed"]} if best.get("feed") else {}),
+                **({"headline": best["headline"]} if best.get("headline") else {}),
                 **({"metadata_only": True} if best.get("metadata_only") else {}),
                 "website_for": unique(h["via"] for h in candidates),
                 "time_match": times,
@@ -298,6 +301,7 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
     groups = _group(cfg, hits, originals)
     feed_logs = metadata.get("feeds", [])
     feeds = feed_coverage(feed_logs, hits)
+    headlines = headline_coverage(metadata, hits)
     results = _rank([q["text"] for q in terms], groups, sites)
     details, detail_overflow = trace(
         cfg, terms, rows, hits, results, checklist=checklist, names=names,
@@ -401,6 +405,24 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
             "detail_limit",
             f"{detail_overflow} further phrases exceeded automatic extraction limits. Add explicit details.",
         )
+    if headlines:
+        if headlines["errors"]:
+            gap("headline_error", "Some publisher pages could not be checked. See headline-items for reasons.")
+        if headlines["remaining"] or headlines["counts"].get("over_limit") or any(
+            x["omitted_terms"] for x in metadata["headlines"]
+        ):
+            gap("headline_limit", "Terms or matching links exceeded a limit. See headline-items for per-page counts.")
+        if headlines["outside_previews"]:
+            gap("headline_previews", "Some terms matched outside the saved link labels. Inspect the original page.")
+        if headlines["pages_with_unchecked_terms"]:
+            gap("headline_terms", "Some pages were checked for different terms. Review unchecked label terms.")
+        if headlines["pending_pages"] or headlines["deferred_pages"]:
+            gap("headline_pending", "Some matched links have not been opened. A caption is only a lead.")
+        if any(
+            any(k not in ("candidate", "over_limit") and v for k, v in values.items())
+            for log in metadata["headlines"] for values in (log["counts"], log.get("omitted_matches", {}))
+        ):
+            gap("headline_other", "Review matching navigation, off-site and ineligible links separately.")
     publishers = metadata.get("publisher_checks", [])
     if any(r["status"] != "found" for r in publishers):
         gap("publisher_missing", "Some publisher homepages yielded no usable feed links.")
@@ -567,6 +589,14 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
         "unresolved_jobs": [x["key"] for x in partial],
         "boundary": "Counts describe this run. Total web recall is unknown. Search results, extracts and repeated URLs are leads, not proof.",
     }
+    if feeds or headlines:
+        audit["publisher_coverage"] = publisher_coverage(hits, results)
+    else:
+        audit.pop("publisher_coverage", None)
+    if headlines:
+        audit["headline_coverage"] = headlines
+    else:
+        audit.pop("headline_coverage", None)
     if feeds:
         audit["feed_coverage"] = feeds
     else:

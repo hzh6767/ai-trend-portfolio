@@ -125,6 +125,49 @@ python scripts/search.py diff research/demo research/combined --json
 
 参阅[离线评测](feed-evaluation.md)和 [MCP 接入](integration.md)。
 
+## 核对列表页链接
+
+`headlines` 检查 1 至 4 个选定的 HTTPS 列表页。`--url` 联网读取，`--snapshot 页面网址 文件` 用页面网址解析相对地址。只用快照时不会联网。`feeds --publisher HOST --headlines` 会复用获取订阅入口时读取的首页。即使没有公开的订阅源，也能检查该页的链接。
+
+~~~sh
+python scripts/search.py headlines RUN --snapshot https://example.org/news/ news.html --term 月球 --term Moon --out research/list
+python scripts/search.py headline-items research/list --status candidate --json
+python scripts/search.py inspect research/list --headline "H1#3" --json
+~~~
+
+这里的 `RUN`、原页面地址、文件和编号要按自己的资料替换。`H1#3` 表示这一页原始 HTML 中第 3 个带 `href` 的超链接，合并报告后可能是 `R2/H1#3`。排除项也占原始序号。`headline-items` 输出的 `next_offset` 为数字时，用 `--offset` 继续。它只翻阅已保留的匹配项。
+
+| 字段 | 核对方法 |
+| --- | --- |
+| `headlines[].url`、`sha256`、`encoding` | 检查页面来源、所处理字节的摘要和编码。快照网址由调用方声明 |
+| `anchors`、`examined`、`skipped` | 总链接数等于已检查数加隐藏、缺少标签、禁止跟随或下载类链接数 |
+| `matches`、`remaining`、`omitted_matches` | 按位置数命中。`remaining` 是未保留的位置数，`omitted_matches` 按原因分类 |
+| `candidate_urls`、`urls`、`unindexed_urls` | 分别表示该页发现的不同候选网址数、已收录数、未收录数。相同网址可以在不同页面重复出现 |
+| `field`、`terms`、`other_labels` | 区分可见链接文字、无障碍名称、标题属性、图片说明。最多保存四段相关文字。`matched` 列出命中词，`not_shown` 提示未显示的部分 |
+| `read_status`、`first_excerpt` | 区分待读、暂缓、失败、无匹配、仅查过其他词和已保存摘录。`shared_page` 表示另一个网址与当前网址共用请求路径，摘录位置需另行核实 |
+| `term_checks` | 按已经执行的正文检索区分 `quoted`、`outside_quotes`、`no_match` 和 `unchecked`。不同时间的页面内容可能变化 |
+
+静态 HTML 每页最多 2 MiB。程序不执行脚本，无法根据外部样式表判断所有链接的可见性。导航区、站外网址、带查询参数的地址、非 HTTPS 和部分非网页格式单独标记。追踪参数会先按网址规则清理。命中词出现在链接里，只能作为线索，不能作为目标页引文。
+
+默认每页保留 500 个匹配位置。优先保留不同的同主机候选网址，再保留重复候选、站外链接和其他位置。原始编号不变。若有截断，使用相同的原始报告和原始快照，另选输出目录，以 `--max-matches 5000` 提高上限。单次页数乘以这个上限不能超过 20,000。报告中的补充记录另有总量限制。
+
+### 按原始编号读正文
+
+确认属于可信发布者后，使用实际候选编号和完整主机名。下方第一条命令访问该主机，第二条离线检查仍未核对的词。
+
+~~~sh
+python scripts/search.py read research/list --host example.org --headline "H1#3" --out research/article
+python scripts/search.py headline-items research/article --status unchecked --json
+~~~
+
+`read` 默认沿用列表页的检索词。重复使用 `--term` 可改为只查特定细节。不得把全文未读取、只查过其他词或没有摘录解释为原文否定某个事实。
+
+### 按发现途径汇总
+
+`publisher_coverage` 以本报告中所有非订阅、非列表、非原文摘录的记录作为基线。新增网址分为 `feed_only`、`headline_only` 和 `both`，三者相加是 `additional_urls`。`known` 表示这些发布渠道也找到了基线中的网址。`additional_with_excerpt` 统计已保存原文摘录的新增网址。`additional_link_only` 统计仍只有列表页链接的新增网址。
+
+`inspect` 和 `mentions` 支持 `--publisher-group additional|feed_only|headline_only|both|known`。分组针对整个网址，其余条件须在同一条记录上同时成立。单独的 `feed_coverage` 与 `headline_coverage` 使用各自的比较范围，请用合并统计查看净新增。
+
 ## 读取原文
 
 `read` 要求主动指定可信发布方的精确主机名。它只处理已有结果中的 HTTPS 页面，拒绝带查询字符串、其他端口、字面 IP、非公开解析地址、重定向和常见二进制文件。每次最多指定 8 个主机并选择 20 个页面，另会请求各站的 `robots.txt`。默认选 5 个页面，按站点规则和最小间隔串行读取。遇到登录表单、明确的摘录限制、抓取禁令或异常响应时保留原因。

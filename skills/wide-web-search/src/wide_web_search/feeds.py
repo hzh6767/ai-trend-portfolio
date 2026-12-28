@@ -14,7 +14,8 @@ from .catalog import settings
 from .details import phrase
 from .exchange import MAX_LINES, load, supplementary_count
 from .feed_discovery import discover
-from .model import clean, short_id, term_key, utc
+from .model import short_id, term_key, utc
+from .publisher_terms import keywords
 from .reader import PublisherSession, allowed_path, excerpt, trusted_host, visible_offset
 from .syndication import MAX_BYTES, Entry, FeedError, parse_feed
 from .transport import FetchError
@@ -24,7 +25,6 @@ FEED_TYPES = (
     "application/xml", "application/rss+xml", "application/atom+xml",
     "application/rdf+xml", "application/feed+json", "application/json", "text/xml", "text/plain",
 )
-MAX_TERMS = 48
 MAX_FRAGMENTS = 3
 
 
@@ -38,20 +38,6 @@ def feed_url(value: str) -> str:
     if not address:
         raise ValueError("use an exact, trusted public HTTPS feed URL without a custom port")
     return address
-
-
-def keywords(audit, terms):
-    if len(terms) > MAX_TERMS or any(not clean(t) or len(t) > 120 for t in terms):
-        raise ValueError("supply up to 48 feed terms of 1–120 characters")
-    supplied = [clean(t) for t in terms]
-    # Give requested names and details priority over automatic expansions.
-    primary = [q["text"] for q in audit["terms"] if q.get("origin") == "user"]
-    defaults = primary + [item["text"] for item in audit["details"] + audit["terms"]]
-    by_key = {}
-    for term in supplied or defaults:
-        by_key.setdefault(term_key(term), term)
-    values = list(by_key.values())
-    return values[:MAX_TERMS], max(0, len(values) - MAX_TERMS)
 
 
 def _positions(fields, patterns):
@@ -214,10 +200,11 @@ def _append(data, cfg, log, patterns, room):
 
 def read_feeds(
     folder: Path, *, files=(), urls=(), publishers=(), terms=(), keep_all=False, timeout=10,
+    headlines=False,
 ) -> Research:
     return _supplement(
         load(folder), files=files, urls=urls, publishers=publishers, terms=terms,
-        keep_all=keep_all, timeout=timeout,
+        keep_all=keep_all, timeout=timeout, headlines=headlines,
     )
 
 
@@ -230,12 +217,15 @@ def from_snapshots(doc: Research, contents, *, terms=(), keep_all=False) -> Rese
 
 def _supplement(
     doc, *, files=(), urls=(), publishers=(), snapshots=(), terms=(), keep_all=False, timeout=10,
+    headlines=False,
 ):
     count = len(files) + len(urls) + len(publishers) + len(snapshots)
     if not 1 <= count <= 8 or not 1 <= timeout <= 30:
         raise ValueError("feeds needs 1–8 inputs and a 1–30 second timeout")
     # Validate every supplied address and path before any request.
     homes = [trusted_host(host) for host in publishers]
+    if headlines and not homes:
+        raise ValueError("use --headlines with --publisher to inspect homepage links")
     if len(homes) > 4 or len(set(homes)) != len(homes):
         raise ValueError("supply up to four distinct trusted publishers")
     addresses = [feed_url(url) for url in urls]
@@ -251,7 +241,9 @@ def _supplement(
     logs, hits = [], []
     hosts = {urlsplit(address).hostname for address in addresses}
     client = PublisherSession(doc.audit, hosts.union(homes), timeout)
-    checks, extra = discover(client, homes, addresses, 8 - len(paths) - len(addresses) - len(snapshots))
+    captured = {} if headlines else None
+    capacity = 8 - len(paths) - len(addresses) - len(snapshots)
+    checks, extra = discover(client, homes, addresses, capacity, capture=captured)
     space = MAX_LINES - supplementary_count(doc.hits)
     inputs = [("file", p, "") for p in paths] + [("snapshot", data, "") for data in snapshots]
     inputs.extend(("publisher" if u in extra else "url", None, u) for u in addresses + extra)
@@ -284,5 +276,14 @@ def _supplement(
     updated = {**doc.audit, "feeds": [*old, *logs], "feeds_at": utc()}
     if checks:
         updated["publisher_checks"] = [*doc.audit.get("publisher_checks", []), *checks]
-    additional_batch(updated, hits, [*logs, *checks], "feeds", updated["feeds_at"])
+    lists = []
+    if headlines:
+        from .headlines import collect
+
+        inputs = [("publisher", c["url"], captured.get(c["url"], c)) for c in checks]
+        lists, extra_hits = collect(doc, cfg, inputs, selected, excess, reserved=len(hits))
+        updated["headlines"] = [*doc.audit.get("headlines", []), *lists]
+        updated["headlines_at"] = updated["feeds_at"]
+        hits.extend(extra_hits)
+    additional_batch(updated, hits, [*logs, *checks, *lists], "feeds", updated["feeds_at"])
     return assemble(cfg, updated, [*doc.hits, *hits])

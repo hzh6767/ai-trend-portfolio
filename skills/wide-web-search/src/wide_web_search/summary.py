@@ -12,12 +12,13 @@ from .timeline import compact
 def page(
     doc: Research, limit=10, offset=0, match="", detail="", *,
     batch="", change="", window="", publication="", window_only=False, window_change="",
-    feed="", feed_change="",
+    feed="", feed_change="", headline="", publisher_group="",
 ) -> dict:
     accepts = selection(doc, batch=batch, change=change, window=window,
                         publication=publication, window_only=window_only, window_change=window_change,
-                        feed=feed, feed_change=feed_change)
-    filtered = bool(batch or change or window or publication or window_only or window_change or feed or feed_change)
+                        feed=feed, feed_change=feed_change, headline=headline, publisher_group=publisher_group)
+    filtered = any((batch, change, window, publication, window_only, window_change,
+                    feed, feed_change, headline, publisher_group))
     needle = term_key(match)
     selected = term_key(detail)
     if selected and not any(term_key(d["text"]) == selected for d in doc.audit["details"]):
@@ -69,7 +70,7 @@ def page(
     for row in rows[offset : offset + limit]:
         item = {key: row[key] for key in fields}
         item["observations"] = len(row["hits"])
-        for key in ("metadata_only", "feed"):
+        for key in ("metadata_only", "feed", "headline", "publisher_group"):
             if row.get(key):
                 item[key] = row[key]
         if "batches" in row:
@@ -82,6 +83,7 @@ def page(
             first = matched[0]
             item["matching_hit"] = {
                 **provenance(first), "hit_id": first["id"],
+                **({"via": first["via"]} if first.get("via") else {}),
                 **{key: first.get(key, "") for key in (
                     "title", "url", "source", "snippet", "query", "quote", "locator",
                 )},
@@ -121,6 +123,11 @@ def summary(doc: Research, limit=10) -> dict:
         "pending_web_queries": a["pending_web_queries"],
         "weak_web_queries": a["weak_web_queries"],
         **({"publisher_checks": a["publisher_checks"]} if a.get("publisher_checks") else {}),
+        **({"publisher_coverage": a["publisher_coverage"]} if a.get("publisher_coverage") else {}),
+        **({"headline_coverage": a["headline_coverage"]} if a.get("headline_coverage") else {}),
+        **({"headlines": [
+            {k: v for k, v in log.items() if k != "items"} for log in a["headlines"]
+        ]} if a.get("headlines") else {}),
         **({"feed_coverage": a["feed_coverage"]} if a.get("feed_coverage") else {}),
         **({"feeds": [
             {k: v for k, v in log.items() if k != "items"} for log in a["feeds"]

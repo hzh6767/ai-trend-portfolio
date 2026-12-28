@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
-from urllib.parse import unquote_plus, urlsplit, urlunsplit
+from urllib.parse import quote, unquote_plus, urlsplit, urlunsplit
 
 TRACKING = frozenset(("fbclid", "gclid", "dclid", "mc_cid", "mc_eid", "msclkid", "igshid"))
 SIGNED = frozenset(("signature", "sig", "x-amz-signature", "x-goog-signature", "token"))
@@ -87,3 +87,19 @@ def canonical(url: str) -> str:
 
 def hostname(url: str) -> str:
     return (urlsplit(url).hostname or "").removeprefix("www.")
+
+
+def allowed_path(url: str, hosts: set[str]) -> str:
+    link = safe_url(url)
+    if not link:
+        return ""
+    parts = urlsplit(link)
+    if parts.scheme != "https" or parts.netloc not in hosts or parts.query:
+        return ""
+    if re.search(
+        r"\.(pdf|zip|gz|mp[34]|jpe?g|webp|gif|png|svg|exe|dmg|csv|docx?)$", parts.path, re.I
+    ):
+        return ""
+    return urlunsplit(
+        ("https", parts.netloc, quote(parts.path, safe="/%-._~!$&'()*+,;=:@"), "", "")
+    )

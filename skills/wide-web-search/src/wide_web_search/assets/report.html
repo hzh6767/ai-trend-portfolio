@@ -39,7 +39,7 @@
     </details>
   </aside>
   <section id="collection">
-    <nav><button id="results" data-t="links" aria-pressed="true"></button><button id="leads" data-t="leads" aria-pressed="false"></button><button id="windows" data-t="windows" aria-pressed="false" hidden></button><button id="feeds" data-t="feeds" aria-pressed="false" hidden></button><button id="jobs" data-t="activity" aria-pressed="false"></button></nav>
+    <nav><button id="results" data-t="links" aria-pressed="true"></button><button id="leads" data-t="leads" aria-pressed="false"></button><button id="windows" data-t="windows" aria-pressed="false" hidden></button><button id="feeds" data-t="feeds" aria-pressed="false" hidden></button><button id="headlines" data-t="headlines" aria-pressed="false" hidden></button><button id="jobs" data-t="activity" aria-pressed="false"></button></nav>
     <p class="note" id="leadHelp" data-t="leadHelp" hidden></p>
     <div id="windowHelp" hidden>
       <p id="windowTotals"></p>
@@ -49,6 +49,17 @@
       <p id="feedTotals"></p>
       <p class="note" data-t="feedHelp"></p>
       <details><summary data-t="feedLog"></summary><div id="feedLogs"></div></details>
+    </div>
+    <details id="publisherStats" hidden>
+      <summary id="publisherTotals"></summary>
+      <p class="note" data-t="group_help"></p>
+      <div id="publisherGroups"></div>
+      <p class="note" id="publisherProgress"></p>
+    </details>
+    <div id="headlineHelp" hidden>
+      <p id="headlineTotals"></p>
+      <p class="note" data-t="headlineHelp"></p>
+      <details><summary data-t="headlineLog"></summary><div id="headlineLogs"></div></details>
     </div>
     <div id="feedScope" hidden>
       <label><span data-t="feedList"></span><select id="feedId"></select></label>

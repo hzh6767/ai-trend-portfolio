@@ -68,6 +68,41 @@ def markdown(doc: Research) -> str:
                 f"| {row['id']} | {escape(row['topic'])} | {row['urls']} | {row['new_urls']} | "
                 f"{row['updated_urls']} | {row['exclusive_urls']} |"
             )
+    if a.get("publisher_coverage"):
+        groups = a["publisher_coverage"]
+        lines += [
+            "", "## 发布者补查合计", "",
+            f"其他来源已有 {groups['baseline_urls']} 个网址，加入订阅和列表页后共有 {groups['combined_urls']} 个。"
+            f"去重后新增 {groups['additional_urls']} 个，其中仅订阅找到 {groups['feed_only']} 个，"
+            f"仅列表页找到 {groups['headline_only']} 个，两者都找到 {groups['both']} 个。",
+            f"新增网址中有 {groups['additional_with_excerpt']} 个附有原文摘录，"
+            f"{groups['additional_link_only']} 个只有链接线索。"
+            f"另有 {groups['known']} 个网址早已出现在其他来源中。",
+            "这里只比较本报告收录的网址。读取正文不会改变发现途径。各渠道单独计算的新增数不能直接相加。",
+        ]
+    if a.get("headline_coverage"):
+        links = a["headline_coverage"]
+        lines += [
+            "", "## 发布者列表页", "",
+            f"在 {links['pages']} 页的 {links['anchors']} 个链接中检查了 {links['examined']} 个标签，"
+            f"命中 {links['matches']} 个，其中 {links['remaining']} 个因上限未保留。"
+            f"同站候选共 {links['urls']} 个网址，有 {links['with_excerpts']} 个可查到页面摘录。",
+            f"有 {links['extra_labels']} 个链接包含多段匹配文字，"
+            f"{links['outside_previews']} 个链接有匹配词未完整显示。",
+            f"另有 {links['with_shared_page']} 个网址与已读网址指向同一页面。页面摘录的具体位置需另行核对。"
+            f"尚待阅读 {links['pending_pages']} 页，暂缓 {links['deferred_pages']} 页。"
+            "链接文字只用于发现线索。请用 `headline-items` 核对位置、排除原因和正文读取状态。",
+            "",
+            "| 编号 | 页面 | 状态 | 全部链接 | 检查标签 | 命中 | 候选网址 | 未收录网址 | 导航区 | 站外 |",
+            "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        ]
+        for log in a["headlines"]:
+            fields = (
+                log["ref"], log["url"], log.get("reason", log["status"]),
+                *(log.get(k, 0) for k in ("anchors", "examined", "matches", "urls", "unindexed_urls")),
+                *(log["counts"].get(k, 0) for k in ("navigation", "off_host")),
+            )
+            lines.append("| " + " | ".join(escape(str(v)) for v in fields) + " |")
     if a.get("feeds") or a.get("publisher_checks"):
         lines += ["", "## 发布者订阅补查", ""]
         for site in a.get("publisher_checks", []):

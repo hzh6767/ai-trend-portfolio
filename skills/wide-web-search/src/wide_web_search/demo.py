@@ -198,3 +198,32 @@ def feed_demo():
         '<pubDate>Sun, 06 Jul 2025 08:00:00 GMT</pubDate></item></channel></rss>'
     ).encode()
     return from_snapshots(demo(), [bulletin, archive])
+
+
+def headline_demo():
+    """Two static publisher pages. Only one URL is missing from the feed demo."""
+    from .analysis import assemble
+    from .headlines import collect
+    from .model import utc
+
+    doc = feed_demo()
+    cfg = settings(**doc.audit["settings"])
+    front = """<!doctype html><html lang="zh">
+    <nav><a href="/archive">海风观测站往期报道</a></nav>
+    <main>
+      <a href="/wind">海风观测站首报与更正</a>
+      <a href="/data">海风观测站完整数据</a>
+      <a href="https://example.net/chart">海风观测站风速图</a>
+      <a href="/find?q=wind">海风观测站搜索结果</a>
+      <a href="/unrelated">海洋颜色专题</a>
+      <a href="/private" hidden>海风观测站旧版</a>
+      <a href="/draft" rel="nofollow">海风观测站草稿</a>
+      <a href="/support"></a>
+      <a href="/instrument"><img alt="海风观测站仪器校准说明"></a>
+    </main></html>"""
+    updates = '<a href="/data" aria-label="海风观测站数据集">下载<img alt="风速测量曲线"></a>'
+    logs, hits = collect(doc, cfg, [
+        ("demo", "https://example.org/news/", front.encode()),
+        ("demo", "https://example.org/updates/", updates.encode()),
+    ], ["海风观测站", "风速"], 0)
+    return assemble(cfg, {**doc.audit, "headlines": logs, "headlines_at": utc()}, [*doc.hits, *hits])

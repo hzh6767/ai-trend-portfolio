@@ -216,6 +216,45 @@ class Distribution(unittest.TestCase):
                 self.invoke(*args)
             self.assertEqual(err.exception.returncode, 2)
 
+    def test_standalone_publisher_pages_and_labeled_positions_from_extracted_skill(self):
+        folder = self.root / "list checks"
+        with ZipFile(self.dist / SKILL) as archive:
+            archive.extractall(self.root / "labels")
+        skill = self.root / "labels/wide-web-search"
+        tool = skill / "scripts/evaluate_headlines.py"
+        app = self.dist / APP
+        demo = json.loads(self.invoke(app, "demo", "--headlines", "--out", folder, "--json"))
+        self.assertEqual(demo["publisher_coverage"]["additional_urls"], 4)
+        selected = json.loads(self.invoke(app, "inspect", folder, "--publisher-group", "both", "--json"))
+        self.assertEqual(selected["results"][0]["url"], "https://example.org/data")
+        row = json.loads(self.invoke(app, "headline-items", folder, "--headline", "H1#10", "--json"))
+        self.assertEqual(row["items"][0]["read_status"], "pending")
+        self.assertTrue(json.loads(self.invoke(app, "verify", folder, "--json"))["ok"])
+        labels = skill / "examples/headline-labels.json"
+        data = json.loads(self.invoke(tool, folder, "--labels", labels, "--json"))
+        self.assertEqual((data["anchors"], data["eligible"], data["excluded"]), (11, 4, 7))
+        self.assertEqual((data["precision"], data["recall"]), (1, 1))
+        self.assertIn("Recovered 4/4", self.invoke(tool, folder, "--labels", labels))
+        subset = json.loads(labels.read_text(encoding="utf-8"))["H1"]
+        subset.update(eligible=[1, 6, 10], excluded=[2])
+        labels.write_text(json.dumps({"H1": subset}), encoding="utf-8")
+        data = json.loads(self.invoke(tool, folder, "--labels", labels, "--json"))
+        self.assertEqual(data["no_saved_label"], ["H1#6"])
+        self.assertEqual(data["label_only"], ["H1#1"])
+        self.assertEqual(data["false_positives"], ["H1#2"])
+        self.assertEqual(data["unlabeled"], 6)
+        self.assertEqual(data["unlabeled_candidates"], 1)
+        self.assertEqual(data["precision"], 0.5)
+        self.assertEqual(data["recall"], 1 / 3)
+        for change in (
+            {"eligible": [0]}, {"eligible": [True]}, {"eligible": [2]}, {"excluded": [2, 2]},
+            {"sha256": "0" * 64}, {"anchors": 9}, {"url": "https://example.org/other/"},
+        ):
+            labels.write_text(json.dumps({"H1": {**subset, **change}}), encoding="utf-8")
+            with self.assertRaises(subprocess.CalledProcessError) as err:
+                self.invoke(tool, folder, "--labels", labels)
+            self.assertEqual(err.exception.returncode, 2)
+
     def test_standalone_finds_the_exact_feed_correction_offline(self):
         app = self.dist / APP
         folder = self.root / "publisher feeds"
@@ -241,4 +280,5 @@ class Distribution(unittest.TestCase):
         self.assertIn("search_mentions", tools)
         self.assertIn("search_leads", tools)
         self.assertTrue({"search_feeds", "search_feed_items"} <= tools)
-        self.assertEqual(len(tools), 10)
+        self.assertTrue({"search_headlines", "search_headline_items"} <= tools)
+        self.assertEqual(len(tools), 12)

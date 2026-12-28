@@ -33,7 +33,7 @@ class MCP(unittest.TestCase):
         )
         self.assertEqual(self.session.request(message("ping"))["result"], {})
         info = self.session.request(message("tools/list"))["result"]["tools"]
-        self.assertEqual(len(info), 10)
+        self.assertEqual(len(info), 12)
         self.assertEqual([t["name"] for t in info if t["annotations"]["openWorldHint"]], ["web_search"])
         combine = next(item for item in info if item["name"] == "search_combine")
         self.assertFalse(combine["annotations"]["openWorldHint"])
@@ -116,6 +116,68 @@ class MCP(unittest.TestCase):
             self.assertEqual(call("search_mentions", {**scoped, "term": "first"})["total"], 0)
             self.assertEqual(call("search_mentions", {**scoped, "term": "revision"})["total"], 1)
             self.assertEqual(call("search_feed_items", {**run, "status": "no_match"})["total"], 1)
+
+    def test_supplied_list_pages_join_feeds_without_fetching_urls_or_mutating_the_seed(self):
+        call = self.session.invoke
+        seed = call("web_search", {"topic": "Moon", "sources": ["wiby"]})
+        pages = [{"url": "https://example.org/index", "html": """
+            <nav><a href="/archive">Moon archive</a></nav>
+            <a href="/result">Moon repeat</a>
+            <a href="/article">Moon report</a>
+            <a href="/new">Moon orbiter</a>
+            <a href="https://example.net/date">Moon abroad</a>"""}]
+        rss = "<rss><channel><item><title>Moon landing</title><link>https://example.org/article</link></item></channel></rss>"
+        with patch.object(self.session, "runner", side_effect=AssertionError("provider")), \
+                patch("wide_web_search.reader.fetch", side_effect=AssertionError("fetch")), \
+                patch("wide_web_search.reader.public_dns", side_effect=AssertionError("DNS")):
+            feed = call("search_feeds", {"run_id": seed["run_id"], "snapshots": [rss]})
+            before = json.dumps(self.session.runs[feed["run_id"]].audit)
+            both = call("search_headlines", {"run_id": feed["run_id"], "snapshots": pages})
+            self.assertEqual(before, json.dumps(self.session.runs[feed["run_id"]].audit))
+            self.assertEqual(both["headline_coverage"]["matches"], 5)
+            self.assertEqual(both["publisher_coverage"]["additional_urls"], 2)
+            self.assertEqual(both["publisher_coverage"]["both"], 1)
+            self.assertEqual(call("search_headline_items", {"run_id": feed["run_id"]})["total"], 0)
+            run = {"run_id": both["run_id"]}
+            first = call("search_headline_items", {**run, "limit": 2})
+            self.assertEqual([x["rank"] for x in first["items"]], [1, 2])
+            second = call("search_headline_items", {**run, "offset": first["next_offset"]})
+            self.assertIsNone(second["next_offset"])
+            self.assertEqual(second["items"][0]["title"], "Moon report")
+            self.assertEqual(call("search_headline_items", {**run, "status": "pending"})["total"], 3)
+            self.assertEqual(call("search_headline_items", {**run, "headline": "H1#1"})["total"], 1)
+            self.assertEqual(call("search_page", {**run, "headline": "H1#1"})["total"], 0)
+            scope = {**run, "headline": "H1#3", "publisher_group": "both"}
+            row = call("search_page", scope)["results"][0]
+            self.assertEqual(row["matching_observations"], 1)
+            self.assertEqual(row["matching_hit"]["title"], "Moon report")
+            evidence = call("search_evidence", {**scope, "result_id": row["id"]})
+            self.assertEqual(evidence["total"], 1)
+            self.assertEqual(evidence["observations"][0]["headline"]["entry"], 3)
+            self.assertEqual(call("search_mentions", {**run, "term": "orbiter"})["total"], 0)
+            self.assertEqual(call("search_mentions", {**run, "term": "landing", "publisher_group": "both"})["total"], 1)
+            self.assertEqual(call("search_mentions", {**run, "term": "landing", "publisher_group": "known"})["total"], 0)
+
+    def test_validate_page_snapshots_and_enforce_session_limits(self):
+        call = self.session.invoke
+        seed = call("web_search", {"topic": "Moon", "sources": ["wiby"]})
+        rid = seed["run_id"]
+        item = {"url": "https://example.org/index", "html": '<a href="/probe">Moon</a>'}
+        for bad in ([], [item, item], [item] * 5, [item["url"]],
+                    [{"url": item["url"], "file": "snapshot.html"}], [{"html": "<p>no base"}],
+                    [{**item, "unknown": 1}], [{**item, "url": "https://example.org/?q=1"}],
+                    [{**item, "html": "月" * 21846}], [{**item, "html": ""}]):
+            with self.assertRaises(ValueError):
+                call("search_headlines", {"run_id": rid, "snapshots": bad})
+        self.assertEqual(list(self.session.runs), [rid])
+        pages = [{**item, "url": item["url"] + str(i)} for i in range(4)]
+        one = call("search_headlines", {"run_id": rid, "snapshots": pages})
+        two = call("search_headlines", {"run_id": one["run_id"], "snapshots": pages})
+        self.assertEqual(two["headline_coverage"]["pages"], 8)
+        with self.assertRaisesRegex(ValueError, "eight"):
+            call("search_headlines", {"run_id": two["run_id"], "snapshots": [item]})
+        with self.assertRaisesRegex(ValueError, "eight"):
+            call("search_combine", {"run_ids": [one["run_id"], two["run_id"]]})
 
     def test_feed_tool_has_no_url_or_file_inputs_and_bounds_use_utf8_bytes(self):
         seed = self.session.invoke("web_search", {"topic": "Moon", "sources": ["wiby"]})

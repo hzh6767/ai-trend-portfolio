@@ -19,6 +19,42 @@
     field_locator:["摘录位置","Locator"],field_publisher:["发布方","Publisher"],
     field_published:["日期","Date"],field_date_kind:["日期类型","Date type"],field_via:["上游链接","Referrer"],
     compareHelp:["同一规范网址的两条样例。差异可能来自摘要、来源或元数据，不能据此断定原文被修改。其余记录可在下方展开。","Two examples for one canonical URL. Snippets, sources or metadata may differ even if the page never changed. Expand the full list below for all observations."],
+    headlines:["列表页链接","Page links"],kind_headlines:["列表页补查","Publisher pages"],
+    headlineGuide:["按实际页面统计保留的链接，包括重复和未收录的条目。","Counts include every saved match on each list page, including repeats and excluded links."],
+    headlineFilter:["搜索链接文字、检索词、网址或 H1#2 等编号","Find labels, terms, URLs or positions like H1#2"],
+    headlineLog:["核对列表页、检索词和跳过原因","Check pages, terms and skipped links"],
+    headlineHelp:["编号沿用原页面的链接顺序。链接文字只供选取线索，不能当作目标页的原文。导航、站外和不符合条件的链接单独列出。",
+      "Numbers follow link order on the original page. Link labels are leads. Check the destination before quoting. Navigation, off-site links and other exclusions are shown separately."],
+    headline_error:["有列表页无法读取，请核查列表页记录。"],
+    headline_limit:["检索词或链接超出上限。请查看各页未收录的数量，必要时用 --max-matches 扩大范围。"],
+    headline_previews:["有检索词未包含在已保存的链接文字中，请查看原列表页。"],
+    headline_pending:["部分命中链接尚未打开。链接文字只供发现线索。"],
+    headline_other:["部分匹配出现在导航、站外或不符合读取条件的链接中，需单独核查。"],
+    label_candidate:["同站候选","Same-host candidate"],label_navigation:["导航或推荐区","Navigation or related"],
+    label_off_host:["站外链接","Different host"],label_query:["含参数，地址已隐藏","Query URL withheld"],
+    label_same_page:["当前页面","Same page"],label_http:["非 HTTPS","HTTP only"],
+    label_unusable:["地址不可用","Unusable URL"],label_other_format:["其他格式或端口","Other format or port"],
+    label_over_limit:["超出收录上限","Over retention limit"],label_pending:["等待读取","Pending"],
+    label_deferred:["暂缓读取","Deferred"],label_read:["有页面摘录","Passages saved"],
+    headline_terms:["部分页面只查过其他检索词，可在列表页链接中筛选尚未核对的词。"],
+    label_other_terms:["只查过其他词","Other terms checked"],
+    label_quoted:["已摘录的检索词","Terms in excerpts"],label_outside_quotes:["命中但未摘录","Matched outside excerpts"],
+    label_unchecked:["尚未核对的词","Unchecked terms"],label_no_match:["已查但未命中","Checked without a match"],
+    label_shared_page:["同页其他网址有摘录","Passage at another URL on this page"],
+    sharedPageHelp:["以下摘录来自同一页面的另一个网址，无法证明它对应当前锚点。","The excerpt is from another URL for the same page. Check which section it describes."],
+    label_no_matching_text:["正文无匹配","No matching passage"],label_error:["读取失败","Read failed"],
+    label_checked:["已检查","Checked"],label_empty:["无匹配","No match"],
+    label_caption:["链接文字","Link text"],label_aria:["无障碍名称","Accessible name"],
+    label_alt:["图片说明","Image alternative"],label_title:["标题属性","Title attribute"],
+    label_hidden:["隐藏","Hidden"],label_unlabeled:["无标签","No label"],label_restricted_link:["限制读取","Restricted"],
+    label_additional:["仅列表页找到","Only on list pages"],label_known:["其他渠道也有","Also found elsewhere"],
+    label_shortened:["只保留部分文字","Partial label"],label_terms:["未显示的匹配词","Matches outside preview"],
+    label_publisher:["发布者页面","Publisher page"],label_show:["查看已存摘录","Show saved passages"],
+    group_additional:["全部新增","All additions"],group_headline_only:["仅列表页","List pages only"],
+    group_feed_only:["仅订阅","Feeds only"],group_both:["两者都找到","Both channels"],
+    group_known:["其他来源已收录","Already in other sources"],
+    group_help:["各组按整份报告的网址去重。读到正文后，发现途径保持不变。可再用下方条件缩小范围。",
+      "Groups count distinct URLs in the full report. Reading a page preserves its discovery group. Apply the filters below to narrow the list."],
     feeds:["订阅条目","Feed entries"],kind_feeds:["订阅补查","Publisher feeds"],
     feedGuide:["按格式统计已检查条目，包含未命中和重复的网址。","Counts show examined entries by format, including non-matches and repeated URLs."],
     feedList:["订阅来源","Publisher feed"],allFeeds:["全部订阅源","All feeds"],
@@ -149,10 +185,14 @@
     const key="feed/"+f.format;
     feedStats[key]=(feedStats[key]||0)+f.items.length;
   }
-  let feedId = "", feedChange = "";
+  let feedId = "", feedChange = "", publisherGroup = "";
+  const listings = a.headlines || [];
+  const labelRows = listings.flatMap(log=>log.items.map(item=>({log,item})));
+  const listingStats = Object.fromEntries(listings.map(log=>[log.ref,log.items.length]));
+  const listingNames = new Map(listings.map(log=>[log.ref,log.ref+" · "+new URL(log.url).hostname]));
   const hasDates = Boolean(cfg.since || cfg.until || a.batches?.some(
     b => b.settings?.since || b.settings?.until));
-  const tabsList = ["results","leads","windows","feeds","jobs"];
+  const tabsList = ["results","leads","windows","feeds","headlines","jobs"];
   const windowStatus = status => "span" + status[0].toUpperCase() + status.slice(1);
   const windowText = w => (w.since || "…") + (w.since && w.since===w.until ? "" : " – "+(w.until || "…"));
   const windowLabel = w => [w.batch,w.id,w.source,windowText(w)].filter(Boolean).join(" · ");
@@ -206,7 +246,7 @@
   }
   function pickBatch(id, kind) {
     batch=id;change=kind;tab="results";page=1;
-    feedId=feedChange="";
+    feedId=feedChange=publisherGroup="";
     windowId=publication="";windowChange="";
     jobLead=null;leadTerm="";source="";detail="";facet="";$("filter").value="";
     draw();
@@ -276,7 +316,7 @@
         || best.rank-h.rank;
       return order>0 ? h : best;
     });
-    const field=(h,k)=>k==="locator" && h.kind==="feed_entry" ? "" : h[k]??"";
+    const field=(h,k)=>k==="locator" && (h.feed || h.headline) ? "" : h[k]??"";
     const changed=a.collection.evidence_fields.filter(k=>field(previous,k)!==field(later,k));
     const title=t("comparePair")+" · "+previous.batch+" / "+later.batch;
     return pair(previous,later,title,changed,change==="new_evidence");
@@ -353,6 +393,7 @@
       $("unserved").append(node("h2",en ? "Page readings" : "原文读取记录"));
       for (const r of a.reads) {
         const info = [r.batch, r.status, r.reason, r.url];
+        if (r.terms?.length) info.push((en ? "Checked · " : "检索词 · ") + r.terms.join(" / "));
         if (r.omitted_paragraphs) info.push(en
           ? r.omitted_paragraphs + " more matching blocks"
           : "另有 " + r.omitted_paragraphs + " 个命中段落");
@@ -381,7 +422,7 @@
       if (row.dates && Object.keys(row.dates).length) b.append(node("span",Object.entries(row.dates).map(([k,n])=>printedDate(k)+" × "+n).join(" · ")));
       if (row.review_urls) b.append(node("span",t("relatedYear")+" · "+row.review_urls,"warn"));
       b.addEventListener("click",()=>{
-        leadTerm="";jobLead=null;
+        leadTerm=publisherGroup="";jobLead=null;
         detail=detail===row.text ? "" : row.text;
         tab="results";page=1;source="";facet="";$("filter").value="";
         draw();
@@ -394,21 +435,23 @@
   function sources() {
     const area=$("sourceList");
     area.replaceChildren();
-    const entries=tab==="feeds";
-    $("sourceGuide").textContent=t(entries?"feedGuide":"guide");
-    const counts=entries ? feedStats : Object.fromEntries(Object.entries(stats).map(([s,v])=>[s,v.urls]));
+    const entries=tab==="feeds", labels=tab==="headlines";
+    $("sourceGuide").textContent=t(entries?"feedGuide":labels?"headlineGuide":"guide");
+    const counts=entries ? feedStats : labels ? listingStats :
+      Object.fromEntries(Object.entries(stats).map(([s,v])=>[s,v.urls]));
     const max=Math.max(1,...Object.values(counts));
     for (const name of ["",...Object.keys(counts)]) {
-      const count=name ? counts[name] : entries ? feedRows.length : c.urls;
+      const count=name ? counts[name] : entries ? feedRows.length : labels ? labelRows.length : c.urls;
+      const label=name && labels ? listingNames.get(name) : name;
       const button=node("button");
       button.setAttribute("aria-pressed",String(name===source));
       const row=node("div",undefined,"row");
-      row.append(node("span",name || t("all")));
-      const issue=name && !entries && Object.keys(stats[name].reasons).length;
+      row.append(node("span",label || t("all")));
+      const issue=name && !entries && !labels && Object.keys(stats[name].reasons).length;
       row.append(node("span",(issue ? "! " : "")+count,issue ? "count warn" : "count"));
       button.append(row);
       if (name) {
-        const bar=node("progress"); bar.max=max; bar.value=count; bar.setAttribute("aria-label",name); button.append(bar);
+        const bar=node("progress"); bar.max=max; bar.value=count; bar.setAttribute("aria-label",label); button.append(bar);
       }
       button.addEventListener("click",()=>{
         source=name; page=1; sources(); show();
@@ -418,11 +461,166 @@
     }
   }
   const feedLabel=r=>[r.ref,r.label || r.url || t("feed_"+r.input)].join(" · ");
-  const feedAddress=(r,x)=>r.ref+" #"+x.rank;
+  const entryAddress=(r,x)=>r.ref+" #"+x.rank;
   const isFeedAddress=q=>/^(?:r[1-9][0-9]*\/)?f[1-9][0-9]* #[1-9][0-9]*$/.test(q);
   const feedTag=h=>node("span",[
     h.feed.ref+" #"+h.feed.entry,t(h.feed.change)
   ].join(" · "),"windowChip");
+
+  function publisherControls() {
+    const groups=a.publisher_coverage, section=$("publisherStats");
+    section.hidden=tab!=="results" || !groups;
+    if (section.hidden) return;
+    const counts=groups.baseline_urls+" → "+groups.combined_urls;
+    $("publisherTotals").textContent=en
+      ? "Publisher additions · "+counts+" URLs · "+groups.additional_urls+" new"
+      : "发布者补查 · "+counts+" 个网址 · 去重新增 "+groups.additional_urls+" 个";
+    const area=$("publisherGroups");
+    area.replaceChildren();
+    for (const name of ["additional","feed_only","headline_only","both","known"]) {
+      const count=name==="additional" ? groups.additional_urls : groups[name];
+      if (!count) continue;
+      const button=node("button",t("group_"+name)+" · "+count);
+      button.type="button";
+      button.dataset.group=name;
+      button.setAttribute("aria-pressed",String(publisherGroup===name));
+      button.onclick=()=>{
+        publisherGroup=publisherGroup===name ? "" : name;
+        page=1;
+        for (const b of area.children) b.setAttribute("aria-pressed",String(b.dataset.group===publisherGroup));
+        show();
+      };
+      area.append(button);
+    }
+    $("publisherProgress").textContent=en
+      ? "Of the new URLs, "+groups.additional_with_excerpt+" have article excerpts and "+
+        groups.additional_link_only+" have only link labels."
+      : "新增网址中，"+groups.additional_with_excerpt+" 个附有原文摘录，"+
+        groups.additional_link_only+" 个只有链接线索。";
+  }
+
+  function openRecord(query,{feed="",passages=false}={}) {
+    feedId=feed;feedChange=publisherGroup=batch=change=publication=windowId=windowChange="";
+    detail=leadTerm="";jobLead=null;page=1;tab="results";
+    source=passages?"page":"";
+    facet=passages?"excerpt":"";
+    $("filter").value=query;
+    draw();
+    $("results").focus({preventScroll:true});
+    $("collection").scrollIntoView();
+  }
+
+  const isLabelAddress=q=>/^(?:r[1-9][0-9]*\/)?h[1-9][0-9]* #[1-9][0-9]*$/.test(q);
+  const headlineTag=h=>node("span",[
+    h.headline.ref+" #"+h.headline.entry,t("label_"+h.headline.field),t("label_"+h.headline.read_status)
+  ].join(" · "),"windowChip");
+
+  function headlineControls() {
+    const info=a.headline_coverage;
+    $("headlines").hidden=!info;
+    $("headlines").textContent=t("headlines")+" ("+labelRows.length+")";
+    $("headlineHelp").hidden=tab!=="headlines";
+    if (!info || tab!=="headlines") return;
+    $("headlineTotals").textContent=en
+      ? info.examined+" of "+info.anchors+" labels checked · "+info.matches+" matched · "+
+        info.urls+" candidate URLs · "+info.with_excerpts+" with saved passages · "+
+        info.pending_pages+" pages pending · "+info.deferred_pages+" deferred"
+      : "共 "+info.anchors+" 个链接，检查 "+info.examined+" 个标签 · 命中 "+info.matches+
+        " 个 · 候选网址 "+info.urls+" 个 · 有摘录 "+info.with_excerpts+" 个 · 待读 "+
+        info.pending_pages+" 页 · 暂缓 "+info.deferred_pages+" 页";
+    if (info.with_shared_page) $("headlineTotals").textContent+=en
+      ? " · "+info.with_shared_page+" share another URL’s page"
+      : " · 另有 "+info.with_shared_page+" 个网址与已读页面共用路径";
+    const logs=$("headlineLogs");
+    logs.replaceChildren();
+    for (const f of listings) {
+      const box=node("div",undefined,"feedLogItem");
+      box.append(node("strong",[f.ref,t("label_"+f.status),f.encoding].filter(Boolean).join(" · ")),
+        node("div",f.url,"mono"));
+      if (f.reason) box.append(node("p",f.reason,"warn"));
+      if (f.retry_after_seconds) box.append(node("p",(en?"Retry after ":"需间隔 ")+f.retry_after_seconds+" s","warn"));
+      if (f.anchors!==undefined) {
+        box.append(node("p",en
+          ? f.examined+" of "+f.anchors+" labels checked · "+f.matches+" matches · "+f.urls+" candidate URLs"
+          : f.anchors+" 个链接中检查 "+f.examined+" 个标签 · 命中 "+f.matches+" 个 · 候选网址 "+f.urls+" 个","note"));
+        if (f.extra_labels) box.append(node("p",(en?"Links with multiple matching labels · ":"有多段匹配文字 · ")+f.extra_labels,"note"));
+        if (f.outside_previews) box.append(node("p",(en?"Links with omitted matches · ":"未显示全部匹配词 · ")+f.outside_previews,"warn"));
+        const skipped=Object.entries(f.skipped).map(([k,n])=>t("label_"+k)+" "+n);
+        if (skipped.length) box.append(node("p",skipped.join(" · "),"note"));
+        if (f.remaining) {
+          const omitted=Object.entries(f.omitted_matches).map(([k,n])=>t("label_"+k)+" "+n);
+          box.append(node("p",[(en?"Matches beyond limit · ":"超出上限的匹配 · ")+f.remaining,...omitted].join(" · "),"warn"));
+        }
+        if (f.unindexed_urls) box.append(node("p",en
+          ? f.unindexed_urls+" distinct candidate URLs on this page were not indexed"
+          : "此页有 "+f.unindexed_urls+" 个不同的候选网址未收录","warn"));
+      }
+      box.append(node("div",[f.checked_at,f.sha256?"SHA-256 "+f.sha256:""].filter(Boolean).join(" · "),"mono"));
+      box.append(node("p",f.terms.join(" / "),"meta"));
+      if (f.omitted_terms) box.append(node("p",(en?"Terms over limit ":"检索词超限 ")+f.omitted_terms,"warn"));
+      logs.append(box);
+    }
+  }
+
+  function headlineMatch({log:f,item:x},query) {
+    if ((batch && f.batch!==batch) || (source && f.ref!==source)) return false;
+    const other=x.other_labels || [];
+    if (facet && ![x.status,x.read_status,x.change,x.field,...Object.keys(x.term_checks || {}),...other.map(row=>row.field)]
+      .some(k=>k && facet==="label_"+k)) return false;
+    if (isLabelAddress(query)) return fold(entryAddress(f,x))===query;
+    return !query || [entryAddress(f,x),f.url,x.url,x.title,x.result_id,...x.matched,...other.map(row=>row.title),
+      t("label_"+x.field),t("label_"+x.status)].some(v=>fold(v).includes(query));
+  }
+
+  function headlineCard({log:f,item:x}) {
+    const card=node("article"), meta=node("div",undefined,"meta");
+    card.dataset.headlineRef=entryAddress(f,x);
+    meta.append(node("span",entryAddress(f,x),"position"),node("span",t("label_"+x.field)),
+      node("span",t("label_"+x.status),x.status==="candidate"?"tag ok":"tag skipped"));
+    if (x.status==="navigation" && x.address!=="candidate") meta.append(node("span",t("label_"+x.address),"tag"));
+    if (x.change) meta.append(node("span",t("label_"+x.change),"tag"));
+    if (x.read_status) meta.append(node("span",t("label_"+x.read_status),x.read_status==="read"?"tag ok":"tag"));
+    const title=node("h3");
+    title.append(x.url ? link(x.url,x.title) : node("span",x.title));
+    card.append(meta,title);
+    if (x.url) card.append(node("div",x.url,"mono"));
+    card.append(node("p",x.matched.join(" / "),"meta"));
+    if (Array.from(x.title).length<x.length) card.append(node("p",t("label_shortened"),"note"));
+    for (const extra of x.other_labels || []) {
+      const label=node("div",undefined,"secondaryLabel");
+      label.append(node("span",t("label_"+extra.field),"tag"),node("span",extra.title));
+      if (Array.from(extra.title).length<extra.length) label.append(node("span",t("label_shortened"),"note"));
+      card.append(label);
+    }
+    if (x.not_shown.length) card.append(node("p",t("label_terms")+" · "+x.not_shown.join(" / "),"warn"));
+    const from=node("div",t("label_publisher")+" · ","meta");
+    from.append(link(f.url,f.url));
+    card.append(from);
+    for (const [status,terms] of Object.entries(x.term_checks || {})) {
+      card.append(node("p",t("label_"+status)+" · "+terms.join(" / "),status==="unchecked"?"warn":"note"));
+    }
+    if (x.hit_id) {
+      const controls=node("div",undefined,"headlineActions");
+      const inspect=node("button",t("feedEvidence"));
+      inspect.type="button";
+      inspect.onclick=()=>openRecord(entryAddress(f,x));
+      controls.append(inspect);
+      if (x.first_excerpt) {
+        const first=hits[x.first_excerpt-1];
+        const passage=node("div",undefined,"evidence");
+        if (x.excerpt_url) passage.append(node("p",t("sharedPageHelp"),"warn"),link(x.excerpt_url,x.excerpt_url));
+        passage.append(node("strong",t("field_quote")+" · #"+first.id+" · "+first.locator),
+          node("blockquote",first.quote));
+        card.append(passage);
+        const showPassages=node("button",t("label_show")+" ("+x.excerpt_count+")");
+        showPassages.type="button";
+        showPassages.onclick=()=>openRecord(first.result_id,{passages:true});
+        controls.append(showPassages);
+      }
+      card.append(controls);
+    }
+    return card;
+  }
 
   function feedControls() {
     const active=tab==="feeds";
@@ -483,8 +681,8 @@
 
   function feedCard({log:f,item:x}) {
     const card=node("article"),meta=node("div",undefined,"meta");
-    card.dataset.feedRef=feedAddress(f,x);
-    meta.append(node("span",feedAddress(f,x),"position"),
+    card.dataset.feedRef=entryAddress(f,x);
+    meta.append(node("span",entryAddress(f,x),"position"),
       node("span",t("feed_"+x.status),x.status==="matched"?"tag ok":"tag skipped"),
       node("span",f.label || f.format?.toUpperCase()));
     if (x.published) meta.append(node("span",day(x)));
@@ -508,14 +706,7 @@
       }
       const button=node("button",t("feedEvidence"));
       button.type="button";
-      button.onclick=()=>{
-        feedId=f.ref;feedChange="";batch=change=publication=windowId=windowChange="";
-        source=detail=leadTerm=facet="";jobLead=null;page=1;tab="results";
-        $("filter").value=feedAddress(f,x);
-        draw();
-        $("results").focus({preventScroll:true});
-        $("collection").scrollIntoView();
-      };
+      button.onclick=()=>openRecord(entryAddress(f,x),{feed:f.ref});
       card.append(button);
     }
     if (x.related) {
@@ -540,9 +731,9 @@
       || (facet==="feed_preview" && x.partial_text) || (facet==="feed_unread" && x.unread_content)
       || (facet==="feed_unretained" && x.matched.length && !x.hit_ids.length)
     )) return false;
-    if (isFeedAddress(query) && fold(feedAddress(f,x))!==query) return false;
+    if (isFeedAddress(query) && fold(entryAddress(f,x))!==query) return false;
     const contains=part=>fold(part).includes(query);
-    const matchEntry=!query || [feedAddress(f,x),f.label,x.title,x.url,x.published,...x.matched].some(contains)
+    const matchEntry=!query || [entryAddress(f,x),f.label,x.title,x.url,x.published,...x.matched].some(contains)
       || x.related?.some(r=>[r.text,r.url,...r.matched].some(contains));
     if (matchEntry && !feedChange) return true;
     return x.hit_ids.some(id=>{
@@ -558,7 +749,7 @@
     $("windows").hidden=!intervals.length;
     $("windows").textContent=t("windows")+" ("+intervals.length+")";
     $("windowHelp").hidden=!overview;
-    $("dateScope").hidden=tab==="feeds" || overview || (!intervals.length && (!hasDates || log));
+    $("dateScope").hidden=tab==="feeds" || tab==="headlines" || overview || (!intervals.length && (!hasDates || log));
     $("windowScope").hidden=!intervals.length;
     $("pubScope").hidden=!hasDates || log;
     $("impactScope").hidden=!intervals.length || log;
@@ -639,15 +830,21 @@
   function tabs() {
     dateControls();
     feedControls();
+    publisherControls();
+    headlineControls();
     for (const key of tabsList) $(key).setAttribute("aria-pressed",String(tab===key));
     $("leads").textContent=t("leads")+" ("+leads.length+")";
     $("leadHelp").hidden=tab!=="leads";
-    $("change").hidden=tab==="jobs" || tab==="windows" || tab==="feeds";
-    const searchLabel=t(tab==="feeds" ? "feedFilter" : tab==="leads" ? "leadFilter" : tab==="windows" ? "dateFilter" : "filter");
+    $("change").hidden=["jobs","windows","feeds","headlines"].includes(tab);
+    const searchLabel=t(tab==="headlines" ? "headlineFilter" : tab==="feeds" ? "feedFilter" : tab==="leads" ? "leadFilter" : tab==="windows" ? "dateFilter" : "filter");
     $("filter").placeholder=searchLabel;
     $("filter").setAttribute("aria-label",searchLabel);
     const options=tab==="leads"
       ? ["leadIdentifier","leadQuantity","leadDate","leadNew","leadPending","leadPartial","leadChecked"]
+      : tab==="headlines" ? ["candidate","additional","known","pending","deferred","read","shared_page","no_matching_text","error",
+        "other_terms","unchecked","no_match","quoted","outside_quotes",
+        "navigation","off_host","query","same_page","other_format","http","unusable","over_limit",
+        "caption","aria","alt","title"].map(k=>"label_"+k)
       : tab==="feeds" ? ["feed_matched","feed_no_match","feed_kept_unmatched","feed_related_only",
         "feed_unretained","feed_no_url","feed_no_text","feed_over_limit","feed_held","feed_links",
         "feed_preview","feed_unread"]
@@ -683,6 +880,9 @@
     if (facet==="linked" && !hit.via) return false;
     if (facet==="websites" && hit.kind!=="website_candidate") return false;
     if (facet==="excerpt" && !hit.quote) return false;
+    if (listings.length && isLabelAddress(query)) {
+      return !!hit.headline && fold(hit.headline.ref+" #"+hit.headline.entry)===query;
+    }
     if (feeds.length && isFeedAddress(query)) {
       return !!hit.feed && fold(hit.feed.ref+" #"+hit.feed.entry)===query;
     }
@@ -720,12 +920,14 @@
     const lead=best?.hit || (filtered ? entries[0] : x);
     meta.append(node("span","#"+x.position,"position"),node("span",x.host),node("span",day(lead)));
     if (["weak","partial","link_only"].includes(x.match_type)) meta.append(node("span",t(x.match_type),"tag skipped"));
+    if (x.publisher_group) meta.append(node("span",t("group_"+x.publisher_group),"tag"));
     if (x.website_for?.length) meta.append(node("span",t("websiteNote"),"tag"));
     const when = lead.original_time_match || lead.time_match;
     if (when && when!=="any") meta.append(node("span",t(when),"tag"));
     if (x.time_match==="conflict" && when!=="conflict") meta.append(node("span",t("conflict"),"tag skipped"));
     if (lead.window) meta.append(windowTag(lead));
     if (lead.feed) meta.append(feedTag(lead));
+    if (lead.headline) meta.append(headlineTag(lead));
     if (lead.metadata_only) meta.append(node("span",t("metadataTag"),"tag skipped"));
     if (x.batches) meta.append(node("span",x.batches.join(" / "),"tag"));
     if (lead.batch) meta.append(node("span",origin(lead),"tag ok"));
@@ -784,8 +986,9 @@
         }
         if (v.window) hit.append(windowTag(v));
         if (v.feed) hit.append(feedTag(v));
+        if (v.headline) hit.append(headlineTag(v));
         if (v.metadata_only) hit.append(node("span",t("metadataTag"),"tag skipped"));
-        if ((batch || change || feedId || feedChange || isFeedAddress(query) || windowId || publication || windowChange) && included.has(index)) {
+        if ((batch || change || feedId || feedChange || isFeedAddress(query) || isLabelAddress(query) || windowId || publication || windowChange) && included.has(index)) {
           hit.classList.add("matchedInput");
         }
         hit.append(node("div",[v.source,v.query,"#"+v.rank,v.publisher,day(v)].filter(Boolean).join(" · "),"meta"));
@@ -864,6 +1067,7 @@
   }
   function match(x,query) {
     if (tab==="feeds") return feedMatch(x,query);
+    if (tab==="headlines") return headlineMatch(x,query);
     if (tab==="leads") {
       if (facet && facet!==leadKey(x.status) && facet!==leadKey(x.kind)) return false;
       return leadHits(x,query).length>0;
@@ -887,6 +1091,8 @@
       if (["error","empty","skipped","ok"].includes(facet) && x.status!==facet) return false;
       return !query || [x.text,x.source,x.reason,x.lang,x.angle,x.entity?.qid,x.entity?.label,x.window_id,x.window?.since,x.window?.until].some(v=>fold(v).includes(query));
     }
+    if (publisherGroup==="additional" ? !x.publisher_group || x.publisher_group==="known" :
+        publisherGroup && publisherGroup!==x.publisher_group) return false;
     if (source && !x.sources.includes(source)) return false;
     if (detail && !x.detail_matches?.includes(detail) && !Object.hasOwn(x.date_review||{},detail)) return false;
     if (["weak","partial"].includes(facet) && x.match_type!==facet) return false;
@@ -896,26 +1102,26 @@
     return x.hits.some(id=>accepts(hits[id-1],x,query));
   }
   function show() {
-    const rows=tab==="feeds" ? feedRows : tab==="jobs" ? a.jobs : tab==="windows" ? intervals : tab==="leads" ? leads : results;
+    const rows=tab==="headlines" ? labelRows : tab==="feeds" ? feedRows : tab==="jobs" ? a.jobs : tab==="windows" ? intervals : tab==="leads" ? leads : results;
     let query=fold($("filter").value.trim());
-    if (feeds.length && (tab==="results" || tab==="feeds")) {
-      query=query.replace(/^((?:r[1-9][0-9]*\/)?f[1-9][0-9]*)\s*#([1-9][0-9]*)$/,"$1 #$2");
+    if ((feeds.length || listings.length) && ["results","feeds","headlines"].includes(tab)) {
+      query=query.replace(/^((?:r[1-9][0-9]*\/)?[fh][1-9][0-9]*)\s*#([1-9][0-9]*)$/,"$1 #$2");
     }
     const visible=rows.filter(x=>match(x,query));
     const pages=Math.max(1,Math.ceil(visible.length/limit));
     page=Math.max(1,Math.min(pages,page));
     $("page").textContent=page+" / "+pages;
     $("prev").disabled=page===1; $("next").disabled=page===pages;
-    const label=tab==="feeds"?"feeds":tab==="jobs"?"plan":tab==="windows"?"windows":tab==="leads"?"leads":"urls";
+    const label=tab==="headlines"?"headlines":tab==="feeds"?"feeds":tab==="jobs"?"plan":tab==="windows"?"windows":tab==="leads"?"leads":"urls";
     const selected=intervals.find(w=>w.id===windowId);
     $("current").textContent=[
-      batch,change?t(change):"",feedId,feedChange?t("feeds")+" · "+t(feedChange):"",selected ? windowLabel({...selected,batch:""}) : "",
+      batch,change?t(change):"",publisherGroup?t("group_"+publisherGroup):"",feedId,feedChange?t("feeds")+" · "+t(feedChange):"",selected ? windowLabel({...selected,batch:""}) : "",
       publication?t(publication):"",windowChange?t("windows")+" · "+t(windowChange):"",
       source || (selected ? "" : t("all")),jobLead?.term||leadTerm||detail,
       visible.length+" / "+rows.length,t(label)
     ].filter(Boolean).join(" · ");
     $("cards").replaceChildren();
-    const render=tab==="feeds"?feedCard:tab==="jobs"?jobCard:tab==="windows"?windowCard:tab==="leads"?leadCard:resultCard;
+    const render=tab==="headlines"?headlineCard:tab==="feeds"?feedCard:tab==="jobs"?jobCard:tab==="windows"?windowCard:tab==="leads"?leadCard:resultCard;
     for (const x of visible.slice((page-1)*limit,page*limit)) $("cards").append(render(x,query));
     if (!visible.length) $("cards").append(node("p",t("none")));
   }
@@ -947,9 +1153,14 @@
     if (windowChange) feedId=feedChange="";
     page=1;feedControls();show();
   };
-  $("reset").onclick=()=>{page=1;feedId=feedChange="";windowId=publication="";windowChange="";batch="";change="";source="";facet="";detail="";leadTerm="";jobLead=null;$("filter").value="";draw();};
+  $("reset").onclick=()=>{page=1;feedId=feedChange=publisherGroup="";windowId=publication="";windowChange="";batch="";change="";source="";facet="";detail="";leadTerm="";jobLead=null;$("filter").value="";draw();};
   for (const key of tabsList) $(key).onclick=()=>{
-    if (tab!==key) $("filter").value="";
+    if (tab!==key) {
+      $("filter").value="";
+      publisherGroup="";
+      if (tab==="headlines" || key==="headlines") source="";
+    }
+    if (key==="headlines") change=publication=windowChange=windowId="";
     if (key==="jobs" || key==="windows") { change=publication="";windowChange=""; }
     if (key==="windows") windowId="";
     if (key==="feeds") {

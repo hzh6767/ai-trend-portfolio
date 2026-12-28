@@ -19,7 +19,7 @@ def combine_documents(inputs) -> Research:
     batches, hits, jobs, reads, feeds = [], [], [], [], []
     known = set()
     terms, followups = {}, {}
-    checks = []
+    checks, headlines = [], []
     input_count = 0
     for doc, files in inputs:
         input_count += 1
@@ -48,6 +48,7 @@ def combine_documents(inputs) -> Research:
         reads.extend(remap(read) for read in audit.get("reads", []))
         feeds.extend(remap(log) for log in audit.get("feeds", []))
         checks.extend(remap(check) for check in audit.get("publisher_checks", []))
+        headlines.extend(remap(row) for row in audit.get("headlines", []))
         for group, index in (("terms", terms), ("followups", followups)):
             for item in audit[group]:
                 index.setdefault((item["text"], item["lang"]), item)
@@ -74,6 +75,7 @@ def combine_documents(inputs) -> Research:
         **({"reads": reads} if reads else {}),
         **({"feeds": feeds} if feeds else {}),
         **({"publisher_checks": checks} if checks else {}),
+        **({"headlines": headlines} if headlines else {}),
         **({"demo": True} if any(r.get("demo") for r in batches) else {}),
     }
     return assemble(cfg, metadata, hits)

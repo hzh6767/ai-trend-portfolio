@@ -16,7 +16,7 @@ import unicodedata
 from datetime import date
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import quote, urlsplit, urlunsplit
+from urllib.parse import urlsplit
 from urllib.robotparser import RobotFileParser
 
 from .analysis import assemble
@@ -24,10 +24,11 @@ from .batches import additional_batch
 from .catalog import settings
 from .details import phrase
 from .exchange import MAX_LINES, load, supplementary_count
+from .headline_index import select as select_headline
 from .model import RequestSpec, clean, short_id, term_key, unique, utc
 from .publisher_text import decode
 from .transport import AGENT, FetchError, fetch, publisher_restricts_excerpts
-from .urls import domain, safe_url
+from .urls import allowed_path, domain
 
 SKIP = {
     "script",
@@ -298,22 +299,6 @@ def public_dns(host):
         raise FetchError("dns_unavailable") from exc
 
 
-def allowed_path(url: str, hosts: set[str]) -> str:
-    link = safe_url(url)
-    if not link:
-        return ""
-    parts = urlsplit(link)
-    if parts.scheme != "https" or parts.netloc not in hosts or parts.query:
-        return ""
-    if re.search(
-        r"\.(pdf|zip|gz|mp[34]|jpe?g|webp|gif|png|svg|exe|dmg|csv|docx?)$", parts.path, re.I
-    ):
-        return ""
-    return urlunsplit(
-        ("https", parts.netloc, quote(parts.path, safe="/%-._~!$&'()*+,;=:@"), "", "")
-    )
-
-
 def rules_for(host, timeout):
     public_dns(host)
     endpoint = "https://" + host + "/robots.txt"
@@ -379,7 +364,7 @@ class PublisherSession:
         self.available = {}
         self.stopped = {
             urlsplit(r["url"]).hostname
-            for group in ("reads", "feeds", "publisher_checks")
+            for group in ("reads", "feeds", "publisher_checks", "headlines")
             for r in audit.get(group, [])
             if r.get("host_stopped") and urlsplit(r["url"]).hostname in self.hosts
         }
@@ -420,7 +405,7 @@ class PublisherSession:
             raise
 
 
-def read_pages(folder: Path, hosts: list[str], *, limit=5, terms=(), timeout=10):
+def read_pages(folder: Path, hosts: list[str], *, limit=5, terms=(), timeout=10, headline=""):
     """Fetch only eligible indexed URLs on the user's exact list of trusted publishers."""
     if not 1 <= len(hosts) <= 8 or not 1 <= limit <= 20 or not 1 <= timeout <= 30:
         raise ValueError("read accepts 1–8 trusted hosts, 1–20 pages and a 1–30 second timeout")
@@ -429,9 +414,20 @@ def read_pages(folder: Path, hosts: list[str], *, limit=5, terms=(), timeout=10)
     chosen = {trusted_host(h) for h in hosts}
     doc = load(folder)
     cfg = settings(**doc.audit["settings"])
-    keywords = unique(
-        [clean(t) for t in terms] or [x["text"] for x in doc.audit["terms"] + doc.audit["details"]]
-    )
+    selected = None
+    defaults = [x["text"] for x in doc.audit["terms"] + doc.audit["details"]]
+    if headline:
+        logs = doc.audit.get("headlines", [])
+        ref, position = select_headline(logs, headline)
+        log = next(x for x in logs if x["ref"] == ref)
+        selected = {
+            row["result_id"] for row in log["items"]
+            if row["status"] == "candidate" and (not position or row["rank"] == position)
+        }
+        if not selected:
+            raise ValueError("no eligible article links at that headline position")
+        defaults = log["terms"]
+    keywords = unique([clean(t) for t in terms] or defaults)
     # An attempted page must not occupy the first slot of every continuation
     # just because it yielded no excerpt. Compare the term set across invocations.
     fingerprint = {term_key(t) for t in keywords}
@@ -447,6 +443,8 @@ def read_pages(folder: Path, hosts: list[str], *, limit=5, terms=(), timeout=10)
     queue = {}
     deferred = set()
     for row in doc.results:
+        if selected is not None and row["id"] not in selected:
+            continue
         url = allowed_path(row["url"], chosen)
         if not url or url in done:
             continue
@@ -505,7 +503,9 @@ def read_pages(folder: Path, hosts: list[str], *, limit=5, terms=(), timeout=10)
                 hits.append(
                     {
                         "url": row["url"],
-                        "title": clean(article.title, 500) or row["title"],
+                        # A search title or list caption may say things the page never said.
+                        # A URL supplies display text without adding a searchable title.
+                        "title": clean(article.title, 500) or row["url"],
                         "query": cfg.topic,
                         "lang": cfg.languages[0],
                         "rank": row["position"],
@@ -543,6 +543,7 @@ def read_pages(folder: Path, hosts: list[str], *, limit=5, terms=(), timeout=10)
         "read_at": utc(),
         "read_scope": {
             "hosts": sorted(chosen),
+            **({"headline": headline} if headline else {}),
             "eligible": len(set(queue) | deferred),
             "attempted": len(attempted),
             "pending": len(queue.keys() - attempted - deferred),

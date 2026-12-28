@@ -508,6 +508,87 @@ class Mentions(unittest.TestCase):
             with self.subTest(width=width):
                 self.exercise_report(doc, exercise, width)
 
+    @unittest.skipUnless(CHROME, "set CHROME_BIN to run the report checks")
+    def test_headlines_in_chrome(self):
+        from tests.test_reader import RULES
+        from wide_web_search.demo import headline_demo
+        from wide_web_search.reader import read_pages
+
+        render.export(headline_demo(), self.root / "publisher")
+        with patch("wide_web_search.reader.public_dns"), patch("wide_web_search.reader.time.sleep"), patch(
+            "wide_web_search.reader.fetch", side_effect=[RULES, "<p>海风观测站仪器编号 HF-27。</p>".encode()]
+        ):
+            doc = read_pages(self.root / "publisher", ["example.org"], headline="H1#10")
+        exercise = r"""
+;(() => {
+  const done=text=>window.parent.document.body.textContent=text;
+  try {
+    const el=id=>document.getElementById(id);
+    const cards=()=>[...el("cards").querySelectorAll("article")];
+    const check=(ok,name)=>{if(!ok) throw new Error(name);};
+    const fits=()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1;
+    const choose=(id,value)=>{
+      el(id).value=value;
+      el(id).dispatchEvent(new Event(id==="filter"?"input":"change"));
+    };
+    const group=name=>el("publisherGroups").querySelector('[data-group="'+name+'"]');
+    const headline=()=>cards()[0].dataset.headlineRef;
+    check(!el("headlines").hidden && cards().length===6 && fits(),"all URLs");
+    el("publisherTotals").click();
+    check(el("publisherTotals").textContent.includes("2 → 6") && fits(),"combined counts");
+    for (const [key,n] of Object.entries({additional:4,feed_only:2,headline_only:1,known:1,both:1})) {
+      group(key).click();
+      check(cards().length===n && group(key).getAttribute("aria-pressed")==="true",key);
+    }
+    choose("feedId","F2");
+    check(cards().length===0,"intersect groups and feed");
+    el("headlines").click();
+    check(el("feedScope").hidden && el("publisherStats").hidden && el("dateScope").hidden,"no other controls");
+    check(cards().length===7 && fits(),"all matching positions, including navigation");
+    check(el("headlineTotals").textContent.includes("检查 8 个标签"),"checked count");
+    el("headlineHelp").querySelector("summary").click();
+    check(el("headlineLogs").textContent.includes("SHA-256") && fits(),"audit");
+    check(el("headlineLogs").textContent.includes("限制读取 1"),"restricted link");
+    el("headlineHelp").querySelector("summary").click();
+    choose("filter","H1#1");
+    check(cards().length===1 && headline()==="H1 #1" && !cards()[0].querySelector("button"),"exact navigation");
+    choose("filter","h1 #10");
+    check(cards().length===1 && headline()==="H1 #10","exact double digit position");
+    check(cards()[0].querySelector("blockquote").textContent.includes("HF-27"),"saved passage");
+    el("lang").click();
+    check(cards().length===1 && cards()[0].textContent.includes("Image alternative") && fits(),"field");
+    el("cards").querySelector(".headlineActions button").click();
+    check(cards().length===1 && el("filter").value==="H1 #10" && fits(),"locate headline");
+    check(el("cards").querySelectorAll(".hit.matchedInput").length===1,"one highlighted label");
+    choose("filter","H1#1");
+    check(!cards().length,"unretained position cannot select another hit");
+    el("headlines").click();
+    choose("facet","label_query");
+    check(cards().length===1 && !cards()[0].querySelector("h3 a"),"query link withheld");
+    choose("facet","label_candidate");
+    check(cards().length===4,"duplicates remain separate");
+    choose("facet","label_pending");
+    check(cards().length===3,"unread links");
+    el("sourceList").querySelectorAll("button")[2].click();
+    check(cards().length===1 && headline()==="H2 #1" && fits(),"narrow by page");
+    choose("facet","label_alt");
+    choose("filter","测量曲线");
+    check(cards().length===1 && cards()[0].querySelector(".secondaryLabel").textContent.includes("风速"),"alternate");
+    el("reset").click();
+    choose("facet","label_read");
+    check(cards().length===1 && headline()==="H1 #10","read links");
+    el("cards").querySelectorAll(".headlineActions button")[1].click();
+    check(cards().length===1 && el("facet").value==="excerpt" && el("cards").textContent.includes("HF-27"),"passage");
+    el("reset").click();
+    check(cards().length===6 && !el("feedId").value && fits(),"clear");
+    done("Checks complete");
+  } catch (error) { done("Report error "+error.message); }
+})();
+"""
+        for width in (320, 768, 1280):
+            with self.subTest(width=width):
+                self.exercise_report(doc, exercise, width)
+
     def exercise_report(self, doc, exercise, width=None):
         original = render.asset
 

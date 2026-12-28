@@ -1,0 +1,16 @@
+{
+  "H1": {
+    "url": "https://example.org/news/",
+    "sha256": "b0503da7510f60dadab2a47ffdac67ec9ef2acb352a44db20abfb0e955a48649",
+    "anchors": 10,
+    "eligible": [2, 3, 10],
+    "excluded": [1, 4, 5, 6, 7, 8, 9]
+  },
+  "H2": {
+    "url": "https://example.org/updates/",
+    "sha256": "4aad5910a97327ab22901a81c877e8739c3b12da3bcc4eaa7937afb74be0241a",
+    "anchors": 1,
+    "eligible": [1],
+    "excluded": []
+  }
+}

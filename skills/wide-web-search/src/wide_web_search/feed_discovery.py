@@ -97,7 +97,7 @@ class FeedLinks(HTMLParser):
         return links, len(known) - len(links)
 
 
-def discover(client, hosts, supplied, capacity):
+def discover(client, hosts, supplied, capacity, *, capture=None):
     """Use one slot per publisher before looking for a second feed on any host."""
     checks, selected = [], []
     known = set(supplied)
@@ -117,6 +117,8 @@ def discover(client, hosts, supplied, capacity):
             markup.feed(text)
             markup.close()
             links, omitted = markup.candidates()
+            if capture is not None:
+                capture[url] = data
             record.update(
                 status="found" if links else "none", candidates=links, omitted=omitted,
                 excluded=markup.excluded,
