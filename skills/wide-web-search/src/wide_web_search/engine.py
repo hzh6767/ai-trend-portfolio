@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import time
-from collections import Counter
+from collections import Counter, defaultdict, deque
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import asdict, dataclass, replace
+from heapq import heapify, heappop, heappush
 from pathlib import Path
 
 from .catalog import SOURCES, configured
@@ -30,8 +31,11 @@ class Run:
     attempts: int
 
 
+SHARED_SERVICES = {"brave-news": "brave", "wiki-links": "wikipedia"}
+
+
 def service(name: str) -> str:
-    return {"brave-news": "brave", "wiki-links": "wikipedia"}.get(name, name)
+    return SHARED_SERVICES.get(name, name)
 
 
 def _attempt(task: Task, cfg: Settings, fetcher, timeout: float):
@@ -128,9 +132,6 @@ class Scheduler:
         return pending
 
     def blocker(self, job):
-        group = service(job.source)
-        if group in self.stopped:
-            return "source_stopped/" + self.stopped[group]
         if not configured(job.source):
             return "not_configured"
         if job.source == "openlibrary" and len(job.question.text) < 3:
@@ -154,13 +155,19 @@ class Scheduler:
                     for p in range(2, job.page)
                 ):
                     return "repeated_cursor"
+        # An exhausted result set stays exhausted even if a different
+        # query later stops the service. Do not turn it into a coverage gap.
+        group = service(job.source)
+        if group in self.stopped:
+            return "source_stopped/" + self.stopped[group]
         if self.used >= self.cfg.budget:
             return "budget"
         if time.monotonic() >= self.deadline:
             return "deadline"
         return ""
 
-    def complete(self, job, response, pending):
+    def complete(self, job, response) -> bool:
+        """Record a response and indicate whether its request needs a retry."""
         group = service(job.source)
         now = time.monotonic()
         delay = max(SOURCES[job.source].interval, response.get("backoff", 0))
@@ -193,49 +200,64 @@ class Scheduler:
                     "reason": response["reason"],
                     "fetched_at": response["fetched_at"],
                 }
-                pending.insert(0, job)
-                return
+                return True
             self.failures[group] += 1
             if self.failures[group] >= 2:
                 self.stopped[group] = "repeated_errors"
         else:
             self.failures[group] = 0
         self.finish(job, response)
+        return False
 
     def phase(self, jobs: list[Task], pool):
-        pending = self.preload(jobs)
+        # Only one request per service can run at a time. Keep later jobs
+        # behind their own service's head instead of recalculating every page
+        # dependency on every wake-up. Original positions preserve global priority.
+        queues = defaultdict(deque)
+        for position, job in enumerate(self.preload(jobs)):
+            queues[service(job.source)].append((position, job))
+        retries = 0
         active = {}
-        while pending or active:
+        while queues or active:
             occupied = {service(job.source) for job in active.values()}
-            remaining = []
+            ready = [(q[0][0], name) for name, q in queues.items() if name not in occupied]
+            heapify(ready)
             wake = []
-            for job in pending:
+            while ready and len(active) < self.cfg.workers:
+                _, group = heappop(ready)
+                queue = queues[group]
+                _, job = queue[0]
                 reason = self.blocker(job)
-                if reason and reason != "wait":
-                    self.skip(job, reason)
-                    continue
-                group = service(job.source)
-                if reason == "wait" or group in occupied or len(active) >= self.cfg.workers:
-                    remaining.append(job)
-                    continue
+                # All earlier pages share this service and precede their
+                # successors. An outstanding parent would occupy this group.
+                if reason == "wait":
+                    raise RuntimeError("invalid pagination order")
                 now = time.monotonic()
-                ready = self.available.get(group, 0)
-                if ready >= self.deadline or now >= self.deadline:
-                    self.skip(job, "cooldown" if ready >= self.deadline else "deadline")
-                elif ready > now:
-                    remaining.append(job)
-                    wake.append(ready)
-                else:
-                    self.used += 1
-                    self.attempts[job.key] += 1
-                    timeout = min(self.cfg.timeout, max(0.01, self.deadline - now))
-                    if job.page > 1 and job.source in ("wikidata", "wiki-links"):
-                        previous = self.rows[replace(job, page=job.page - 1).key]
-                        job = replace(job, cursor=previous["cursor"])
-                    future = pool.submit(_attempt, job, self.cfg, self.fetcher, timeout)
-                    active[future] = job
-                    occupied.add(group)
-            pending = remaining
+                available = self.available.get(group, 0)
+                if not reason:
+                    if available >= self.deadline:
+                        reason = "cooldown"
+                    elif now >= self.deadline:
+                        reason = "deadline"
+                    elif available > now:
+                        wake.append(available)
+                        continue
+                queue.popleft()
+                if not queue:
+                    del queues[group]
+                if reason:
+                    self.skip(job, reason)
+                    if queue:
+                        heappush(ready, (queue[0][0], group))
+                    continue
+                self.used += 1
+                self.attempts[job.key] += 1
+                timeout = min(self.cfg.timeout, max(0.01, self.deadline - now))
+                if job.page > 1 and job.source in ("wikidata", "wiki-links"):
+                    previous = self.rows[replace(job, page=job.page - 1).key]
+                    job = replace(job, cursor=previous["cursor"])
+                future = pool.submit(_attempt, job, self.cfg, self.fetcher, timeout)
+                active[future] = job
             if active:
                 wait_for = (
                     max(0, min(wake) - time.monotonic())
@@ -244,11 +266,12 @@ class Scheduler:
                 )
                 done, _ = wait(active, timeout=wait_for, return_when=FIRST_COMPLETED)
                 for future in done:
-                    self.complete(active.pop(future), future.result(), pending)
+                    job = active.pop(future)
+                    if self.complete(job, future.result()):
+                        retries += 1
+                        queues[service(job.source)].appendleft((-retries, job))
             elif wake:
                 time.sleep(max(0, min(wake) - time.monotonic()))
-            elif pending:
-                raise RuntimeError("invalid pagination order")
 
 
 def early_queries(cfg, initial, opening, scheduler):

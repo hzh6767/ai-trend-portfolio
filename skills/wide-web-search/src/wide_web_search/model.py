@@ -8,6 +8,7 @@ import re
 import unicodedata
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timezone
+from functools import cached_property
 
 LANGUAGES = ("en", "zh", "ja", "fr", "de", "es")
 MODES = ("quick", "deep", "exhaustive")
@@ -145,7 +146,7 @@ class Task:
     cursor: str = ""
     window: Window | None = None
 
-    @property
+    @cached_property
     def key(self) -> str:
         if self.entity:
             return short_id([self.source, "P856", self.entity.qid, self.size])
