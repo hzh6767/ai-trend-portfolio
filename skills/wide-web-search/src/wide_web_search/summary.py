@@ -67,6 +67,8 @@ def page(
     for row in rows[offset : offset + limit]:
         item = {key: row[key] for key in fields}
         item["observations"] = len(row["hits"])
+        if row.get("metadata_only"):
+            item["metadata_only"] = True
         if "batches" in row:
             for key in ("collection_id", "batches", "updated_in", "variants"):
                 item[key] = row[key]

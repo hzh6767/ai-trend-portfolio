@@ -3,6 +3,7 @@
   const $ = id => document.getElementById(id);
   const {audit:a, results, hits} = JSON.parse($("data").textContent);
   const cfg = a.settings, c = a.counts, stats = a.source_stats;
+  const capped = new Set(a.capped_jobs), unresolved = new Set(a.unresolved_jobs);
   const words = {
     boundary:["数字只描述本轮检索。摘要、外部链接和重复出现的报道都需要核对原文，无法据此推算全网召回率。",
       "Counts describe this run. Verify excerpts, outgoing links and syndicated stories at the original source. Total web recall is unknown."],
@@ -458,6 +459,7 @@
       : tab==="windows" ? ["spanAdditional","spanOutside","spanPartial","spanUnchecked","spanResults","spanEmpty"]
       : tab==="jobs" ? ["unresolvedOnly","error","empty","skipped","ok","cached","limited"] :
       ["multiple","duplicate","linked","websites","excerpt","weak","partial",...(cfg.since||cfg.until ? ["conflict"] : [])];
+    if (c.metadata_only_hits && (tab==="results" || tab==="jobs")) options.push("metadataTag");
     $("facet").replaceChildren();
     for (const key of ["",...options]) {
       const option=node("option",t(key || "any"));
@@ -480,6 +482,7 @@
   function accepts(hit,row,query) {
     if (!batchMatches(hit) || (source && source!==hit.source)) return false;
     if ((detail || leadTerm) && !selectedFields(hit).length) return false;
+    if (facet==="metadataTag" && !hit.metadata_only) return false;
     if (facet==="linked" && !hit.via) return false;
     if (facet==="websites" && hit.kind!=="website_candidate") return false;
     if (facet==="excerpt" && !hit.quote) return false;
@@ -513,7 +516,7 @@
     const el=node("article"), meta=node("div",undefined,"meta");
     const entries=x.hits.map(id=>hits[id-1]).filter(hit=>accepts(hit,x,query));
     const best=(leadTerm || detail) ? bestEvidence(entries) : null;
-    const filtered=batch || change || source || query || windowId || windowChange || publication || ["websites","linked","excerpt"].includes(facet);
+    const filtered=batch || change || source || query || windowId || windowChange || publication || ["websites","linked","excerpt","metadataTag"].includes(facet);
     const lead=best?.hit || (filtered ? entries[0] : x);
     meta.append(node("span","#"+x.position,"position"),node("span",x.host),node("span",day(lead)));
     if (["weak","partial","link_only"].includes(x.match_type)) meta.append(node("span",t(x.match_type),"tag skipped"));
@@ -649,7 +652,7 @@
     if (x.batch) meta.append(node("span",x.batch,"tag"));
     if (x.window) meta.append(windowTag(x));
     if (x.cached) meta.append(node("span",t("cached"),"tag"));
-    if (a.capped_jobs.includes(x.key)) meta.append(node("span",t("limited"),"tag"));
+    if (capped.has(x.key)) meta.append(node("span",t("limited"),"tag"));
     const info=[t("page")+" "+x.page,x.count+" "+t("retrieved"),t("request")+" "+x.attempts,x.lang,x.angle,x.fetched_at];
     el.append(meta,node("h3",x.text),node("p",info.filter(Boolean).join(" · "),"meta"));
     if (x.entity) el.append(link(x.origin,x.entity.qid+" · "+x.entity.label));
@@ -674,9 +677,10 @@
       if (windowId && x.window_id!==windowId) return false;
       if (jobLead && (x.origin!==jobLead.origin || !["lead","lead_variant"].includes(x.angle))) return false;
       if (source && source!==x.source) return false;
-      if (facet==="unresolvedOnly" && !a.unresolved_jobs.includes(x.key)) return false;
+      if (facet==="unresolvedOnly" && !unresolved.has(x.key)) return false;
       if (facet==="cached" && !x.cached) return false;
-      if (facet==="limited" && !a.capped_jobs.includes(x.key)) return false;
+      if (facet==="metadataTag" && !(x.metadata_only && x.count)) return false;
+      if (facet==="limited" && !capped.has(x.key)) return false;
       if (["error","empty","skipped","ok"].includes(facet) && x.status!==facet) return false;
       return !query || [x.text,x.source,x.reason,x.lang,x.angle,x.entity?.qid,x.entity?.label,x.window_id,x.window?.since,x.window?.until].some(v=>fold(v).includes(query));
     }

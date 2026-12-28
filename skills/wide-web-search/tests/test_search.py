@@ -225,6 +225,7 @@ class Engine(unittest.TestCase):
         self.assertEqual(seen[1]["query"], ["(Moon) AND publicationYear:[2023 TO 2023]"])
         self.assertNotIn("metadata_only", doc.hits[0])
         self.assertTrue(doc.hits[1]["metadata_only"])
+        self.assertEqual(doc.audit["counts"]["metadata_only_hits"], 1)
         self.assertTrue(cached.rows[1]["metadata_only"])
         self.assertEqual(doc.audit["warnings"]["datacite_descriptions_omitted"], 1)
         self.assertIn("metadata_only", {g["code"] for g in doc.audit["gaps"]})

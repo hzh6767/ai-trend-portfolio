@@ -177,6 +177,7 @@ def rank(cfg: Settings, terms: list[str], hits: list[dict], *, sites=None, origi
                 "publisher": best.get("publisher", ""),
                 "via": best.get("via", ""),
                 "kind": best["kind"],
+                **({"metadata_only": True} if best.get("metadata_only") else {}),
                 "website_for": unique(h["via"] for h in candidates),
                 "time_match": times,
                 "sources": sorted(best_ranks),
@@ -478,6 +479,7 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
         )
     counts = {
         "hits": len(hits),
+        "metadata_only_hits": sum(bool(h.get("metadata_only")) for h in hits),
         "urls": len(results),
         "website_candidates": sum(bool(r["website_for"]) for r in results),
         "details": len(details),
