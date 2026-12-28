@@ -18,6 +18,7 @@ from wide_web_search.demo import demo, discovery_demo
 from wide_web_search.exchange import load, merge
 from wide_web_search.mcp import Session
 from wide_web_search.mentions import mentions
+from wide_web_search.model import Item
 from wide_web_search.storage import write_lines
 from wide_web_search.summary import page
 
@@ -300,6 +301,50 @@ class Mentions(unittest.TestCase):
         for width in (320, 768, 1280):
             with self.subTest(width=width):
                 self.exercise_report(doc, exercise.replace("EXPECTED_WIDTH", str(width)), width)
+
+    @unittest.skipUnless(CHROME, "set CHROME_BIN to run the report checks")
+    def test_long_observation_list_in_chrome(self):
+        doc = sample([
+            Item("https://example.org/repeat", "Station", f"Observation number {i}")
+            for i in range(1, 54)
+        ])
+        exercise = r"""
+(() => {
+  const done = text => { window.parent.document.body.textContent=text; };
+  try {
+    const check=(ok,name)=>{if(!ok) throw new Error(name);};
+    const el=id=>document.getElementById(id);
+    const entries=()=>Array.from(document.querySelectorAll("#cards .hit"),n=>Number(n.dataset.hitId));
+    document.querySelector("article summary").click();
+    const [back,next]=document.querySelectorAll(".observationPages button");
+    check(back.disabled && !next.disabled,"first controls");
+    check(entries().length===20 && entries()[0]===1,"initial window");
+    const all=entries();
+    next.click();
+    check(!back.disabled && !next.disabled,"middle controls");
+    all.push(...entries());
+    next.click();
+    check(entries().length===13 && next.disabled,"partial last window");
+    all.push(...entries());
+    check(all.length===53 && all.every((value,i)=>value===i+1),"complete and ordered");
+    back.click();
+    check(entries()[0]===21 && !next.disabled,"previous");
+    el("filter").value="number 53";
+    el("filter").dispatchEvent(new Event("input"));
+    check(entries()[0]===53 && entries().length===20,"matching original moves to front");
+    const filtered=entries();
+    document.querySelector(".observationPages button:last-child").click();
+    filtered.push(...entries());
+    document.querySelector(".observationPages button:last-child").click();
+    filtered.push(...entries());
+    check(filtered.length===53 && new Set(filtered).size===53,"no lost or duplicated IDs");
+    el("reset").click();
+    check(entries()[0]===1 && document.documentElement.scrollWidth<=document.documentElement.clientWidth+1,"reset and fit");
+    done("Checks complete");
+  } catch (error) { done("Report error "+error.message); }
+})();
+"""
+        self.exercise_report(doc, exercise, 320)
 
     def exercise_report(self, doc, exercise, width=None):
         original = render.asset

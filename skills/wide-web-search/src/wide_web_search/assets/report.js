@@ -392,24 +392,49 @@
     tags.append(node("span",x.id,"mono")); el.append(tags);
     const details=node("details");
     details.append(node("summary",t("from")+" ("+x.hits.length+")"));
-    for (const index of x.hits) {
-      const v=hits[index-1], hit=node("div",undefined,"hit");
-      if (v.batch) {
-        hit.append(node("strong",origin(v),"meta"));
-        if ((batch || change) && entries.includes(v)) hit.classList.add("matchedInput");
+    const included=new Set(entries.map(v=>v.id));
+    // Bring filtered observations to the front without renumbering any record.
+    const indices=entries.length===x.hits.length ? x.hits :
+      [...included,...x.hits.filter(id=>!included.has(id))];
+    const records=node("div",undefined,"observations");
+    const step=20;
+    const controls=node("div",undefined,"observationPages");
+    const previous=node("button",t("back")),next=node("button",t("next"));
+    const label=node("span");
+    label.setAttribute("role","status");
+    previous.type=next.type="button";
+    controls.append(previous,label,next);
+    if (indices.length>step) details.append(controls);
+    details.append(records);
+    const showRecords=offset=>{
+      records.replaceChildren();
+      const end=Math.min(offset+step,indices.length);
+      label.textContent=(offset+1)+"–"+end+" / "+indices.length;
+      previous.disabled=offset===0;
+      next.disabled=end===indices.length;
+      previous.onclick=()=>showRecords(Math.max(0,offset-step));
+      next.onclick=()=>showRecords(offset+step);
+      for (const index of indices.slice(offset,end)) {
+        const v=hits[index-1], hit=node("div",undefined,"hit");
+        hit.dataset.hitId=String(index);
+        if (v.batch) {
+          hit.append(node("strong",origin(v),"meta"));
+          if ((batch || change) && included.has(index)) hit.classList.add("matchedInput");
+        }
+        hit.append(node("div",[v.source,v.query,"#"+v.rank,v.publisher,day(v)].filter(Boolean).join(" · "),"meta"));
+        if ((leadTerm || detail) && selectedFields(v).length) {
+          const exact=selectedFields(v).some(item=>item.status==="match");
+          hit.append(node("span",(leadTerm || detail)+" · #"+v.id,exact?"tag ok":"tag skipped"));
+        }
+        hit.append(node("p",v.title));
+        if (v.snippet && v.snippet!==v.quote) hit.append(node("p",v.snippet));
+        if (v.quote) hit.append(node("blockquote",v.quote),node("p",v.locator));
+        if (v.via) hit.append(link(v.via,t("via")+" "+v.via),node("br"));
+        hit.append(link(v.url,v.url),node("p",t("visited")+" "+v.fetched_at,"meta"));
+        records.append(hit);
       }
-      hit.append(node("div",[v.source,v.query,"#"+v.rank,v.publisher,day(v)].filter(Boolean).join(" · "),"meta"));
-      if ((leadTerm || detail) && selectedFields(v).length) {
-        const exact=selectedFields(v).some(item=>item.status==="match");
-        hit.append(node("span",(leadTerm || detail)+" · #"+v.id,exact?"tag ok":"tag skipped"));
-      }
-      hit.append(node("p",v.title));
-      if (v.snippet && v.snippet!==v.quote) hit.append(node("p",v.snippet));
-      if (v.quote) hit.append(node("blockquote",v.quote),node("p",v.locator));
-      if (v.via) hit.append(link(v.via,t("via")+" "+v.via),node("br"));
-      hit.append(link(v.url,v.url),node("p",t("visited")+" "+v.fetched_at,"meta"));
-      details.append(hit);
-    }
+    };
+    showRecords(0);
     el.append(details);
     return el;
   }

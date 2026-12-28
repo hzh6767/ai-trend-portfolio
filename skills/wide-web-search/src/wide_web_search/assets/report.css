@@ -136,3 +136,7 @@ footer{border-top:1px solid var(--rule);padding-top:18px;margin-top:24px;flex-wr
   .metric{overflow-wrap:anywhere}
 }
 @media print{#batchTools,.runActions{display:none}}
+
+.observationPages{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:12px 0}
+.observationPages span{font:13px var(--mono);font-variant-numeric:tabular-nums}
+.observationPages button{font-size:13px;min-height:38px}

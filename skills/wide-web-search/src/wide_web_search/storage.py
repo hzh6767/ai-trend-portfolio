@@ -16,15 +16,20 @@ def encoded(value, *, pretty=False):
     return json.dumps(value, ensure_ascii=False, allow_nan=False, indent=2 if pretty else None)
 
 
-def write(path: Path, data: str):
+def write_chunks(path: Path, chunks):
+    """Replace the previous file only after the last chunk succeeds."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix="." + path.name + ".")
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
-            stream.write(data)
+            stream.writelines(chunks)
         os.replace(tmp, path)
     finally:
         Path(tmp).unlink(missing_ok=True)
+
+
+def write(path: Path, data: str):
+    write_chunks(path, (data,))
 
 
 def write_json(path: Path, value):
@@ -32,7 +37,7 @@ def write_json(path: Path, value):
 
 
 def write_lines(path: Path, rows):
-    write(path, "".join(encoded(row) + "\n" for row in rows))
+    write_chunks(path, (encoded(row) + "\n" for row in rows))
 
 
 def read_json(path: Path):

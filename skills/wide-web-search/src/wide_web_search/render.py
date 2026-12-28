@@ -13,7 +13,7 @@ from urllib.parse import quote
 from .analysis import Research
 from .integrity import SCHEMA, seal
 from .model import unique
-from .storage import encoded, write, write_json, write_lines
+from .storage import encoded, write, write_chunks, write_json, write_lines
 from .urls import safe_url
 
 
@@ -175,20 +175,38 @@ def asset(name):
     return files("wide_web_search").joinpath("assets").joinpath(name).read_text(encoding="utf-8")
 
 
-def web_report(doc: Research) -> str:
+def html_parts(doc: Research):
+    """Stream the large result and hit arrays while preserving the exact JSON layout."""
     script = asset("report.js")
     hashcode = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
-    payload = encoded({"audit": doc.audit, "results": doc.results, "hits": doc.hits})
-    # Data lives in a non-executable script element. Replace the HTML parser's
-    # delimiters even inside untrusted snippets, URLs and query text.
-    payload = payload.replace("&", r"\u0026").replace("<", r"\u003c").replace(">", r"\u003e")
-    return (
+    before, after = (
         asset("report.html")
         .replace("@@CSP@@", hashcode)
         .replace("@@STYLE@@", asset("report.css"))
         .replace("@@SCRIPT@@", script)
-        .replace("@@DATA@@", payload)
+        .split("@@DATA@@")
     )
+
+    def literal(value):
+        # Escape the HTML parser's delimiters even inside untrusted query text.
+        return encoded(value).replace("&", r"\u0026").replace("<", r"\u003c").replace(">", r"\u003e")
+
+    yield before
+    yield '{"audit": '
+    yield literal(doc.audit)
+    for field, rows in (("results", doc.results), ("hits", doc.hits)):
+        yield ', "' + field + '": ['
+        for index, row in enumerate(rows):
+            if index:
+                yield ", "
+            yield literal(row)
+        yield "]"
+    yield "}"
+    yield after
+
+
+def web_report(doc: Research) -> str:
+    return "".join(html_parts(doc))
 
 
 def export(doc: Research, folder: Path):
@@ -201,5 +219,5 @@ def export(doc: Research, folder: Path):
     write(folder / "pending.txt", "".join(q + "\n" for q in a["pending_web_queries"]))
     write(folder / "weak.txt", "".join(q + "\n" for q in a["weak_web_queries"]))
     write(folder / "report.md", markdown(doc))
-    write(folder / "report.html", web_report(doc))
+    write_chunks(folder / "report.html", html_parts(doc))
     seal(folder)
