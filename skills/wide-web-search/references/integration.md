@@ -37,11 +37,12 @@ Some clients launch a server with a minimal environment. When required, explicit
 | --- | --- | --- |
 | `search_plan` | `topic` plus optional search settings | Offline task count and proposed web queries |
 | `web_search` | `topic` plus optional settings and `limit` | Run ID, top results, coverage and pending queries |
-| `search_page` | `run_id`, optional `detail`, `match`, `offset`, `limit` | Filtered results and `next_offset` |
+| `search_combine` | Two or three distinct `run_ids` and optional `limit` | A new run ID, per-input contributions and combined results |
+| `search_page` | `run_id`, optional `detail`, `match`, `batch`, `change`, `offset`, `limit` | Filtered results and `next_offset` |
 | `search_leads` | `run_id`, optional `kind`, `status`, `offset`, `limit` | Observed identifiers, measurements and dates, example text, progress and planned wordings |
-| `search_mentions` | `run_id`, `term`, optional `also`, `scope`, `dates`, `offset`, `limit` | Matching observations, the actual fields and locations, year discrepancies and `next_offset` |
-| `search_evidence` | `run_id` and `result_id` | All observed titles, URLs, snippets and query provenance for the ID |
-| `search_audit` | `run_id`, optional `offset` | Provider counts and paginated unfinished or capped queries |
+| `search_mentions` | `run_id`, `term`, optional `also`, `scope`, `dates`, `batch`, `change`, `offset`, `limit` | Matching observations, the actual fields and locations, year discrepancies and `next_offset` |
+| `search_evidence` | `run_id`, `result_id`, optional `batch`, `change`, `offset`, `limit` | A page of observations, `total`, `offset` and `next_offset` |
+| `search_audit` | `run_id`, optional `offset` | Provider counts, collection statistics and paginated unfinished or capped queries |
 
 Example tool arguments for `web_search` follow.
 
@@ -68,6 +69,14 @@ Deep mode shares the search budget with up to three observed leads. To disable a
 Call `search_leads` with `{"run_id":"…","status":"new"}` to review unscheduled candidates. Other statuses include `pending` for plans with no completed response, `partial` for some completed responses and `checked` for all requests completed, including empty ones. Use `kind` to select `identifier`, `quantity` or `date`. Keep following `next_offset`. Inspect the exact example field, the full set of `queries` and the `new_matching_urls` count. A new matching URL is a lead for verification.
 
 For a new detail after the initial search, use `search_mentions` with the retained run ID. A request such as `{"run_id":"…","term":"1935.3","also":["Moon"]}` looks for both terms within one observation. Use a scope of `all`, `title`, `snippet` or `quote`. The optional `dates` setting accepts `all` and `exact`. Follow `next_offset` until null. This lookup is local. It cannot inspect the unseen body of a page.
+
+### Compare searches without issuing new requests
+
+1. Save the run IDs from two or three `web_search` calls. Call `search_combine` with `{"run_ids":["FIRST","SECOND"],"limit":5}`, substituting the actual IDs. Check `collection.runs` and save the new `run_id`. Each original or combined run uses one of three memory slots. The oldest run is evicted when a fourth is added.
+2. Call `search_page` with `{"run_id":"TOTAL","batch":"R2","change":"new_evidence"}`. Read `matching_hit` and `matching_observations`. Also check `new_url`. A URL with additional evidence can have other observations marked `repeat`. Use `search_mentions` with the same filters and a `term` to read the actual matching fields.
+3. Call `search_evidence` with `{"run_id":"TOTAL","result_id":"RESULT_ID","limit":10}` to inspect that URL across inputs. The default page now holds 10 observations and the maximum is 20. Continue with the same arguments and `offset` set to the previous `next_offset` until it is null. Clients that previously used only the first response should add this loop.
+
+Input order determines what counts as new. A difference can be another snippet or metadata value. Preserve original identifiers and check the source before reporting a correction. A collection may contain up to 12 original searches. To add a search, combine the latest collection with a fresh run. An original cannot appear twice in the same collection. Use the CLI for lasting files and separate network checkpoints.
 
 ## Optional services
 

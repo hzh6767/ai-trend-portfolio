@@ -6,7 +6,7 @@ Research public information in several languages, preserve every observation tha
 
 ## Start with a local example
 
-Extract [the 1.3.0 skill ZIP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.3.0/downloads/wide-web-search-v1.3.0/wide-web-search-1.3.0.zip) or enter `skills/wide-web-search` in this repository. Run these commands from that directory.
+Extract [the 1.4.0 skill ZIP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.4.0/downloads/wide-web-search-v1.4.0/wide-web-search-1.4.0.zip) or enter `skills/wide-web-search` in this repository. Run these commands from that directory.
 
 ~~~sh
 python scripts/search.py demo --out research/demo
@@ -25,7 +25,7 @@ python scripts/search.py inspect research/moon --match nasa --json
 python scripts/search.py search --resume research/moon --pages 4 --budget 60 --json
 ~~~
 
-For the [standalone archive](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.3.0/downloads/wide-web-search-v1.3.0/wide-web-search.pyz) replace `python scripts/search.py` with `python wide-web-search.pyz`. A wheel or `python -m pip install .` also installs the `wide-web-search` command.
+For the [standalone archive](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.4.0/downloads/wide-web-search-v1.4.0/wide-web-search.pyz) replace `python scripts/search.py` with `python wide-web-search.pyz`. A wheel or `python -m pip install .` also installs the `wide-web-search` command.
 
 | Mode | Default providers | Request budget | Core pages | Soft deadline |
 | --- | ---: | ---: | ---: | ---: |
@@ -55,6 +55,25 @@ Open `research/station/report.html`, select **English**, then **Discovered leads
 Use `--status new` for unscheduled suggestions, `pending` when no planned lookup completed, `partial` for incomplete plans or `checked` when all planned queries received responses. Empty responses count as completed. A lead can still be unrelated or incorrect. `--kind` accepts `identifier`, `quantity` or `date`. Use `next_offset` for pagination.
 
 Automatic lookups share the normal budget and respect provider cooldowns. Only first-page results for the original topic and aliases seed lookups. Additional discoveries remain available offline, including in quick mode and with `--no-expand`. The index holds up to 64 new terms per observation and 2,000 terms per report. Inspect `limits`, then use `mentions` to search the underlying text directly.
+
+## What did another search add?
+
+Use `combine` to bring together saved searches in other languages, different wordings or later rounds. This local exercise models a correction at a fictional weather station.
+
+~~~sh
+python scripts/search.py demo --discovery --out research/first
+python scripts/search.py demo --update --out research/second
+python scripts/search.py combine research/first research/second --out research/both --json
+python scripts/search.py inspect research/both --batch R2 --change new_evidence --json
+python scripts/search.py mentions research/both "HF-27" --also "7.2m/s" --batch R2 --json
+python scripts/search.py verify research/both --json
+~~~
+
+Open `research/both/report.html` and select **English**. Under **What each input adds**, select **Additional evidence** for R2. Compare the readings of `6.5 m/s` and `7.2 m/s` for HF-27. The two inputs contain nine observations for six URLs. The second input contributes one new URL, one different snippet for an existing URL and one repeat. Expand **Show observations** to browse every record in groups of 20.
+
+`R1`, `R2` and later labels follow input order. The `change` filter accepts `new_url`, `new_evidence` and `repeat`. A different title, snippet or metadata field can come from a different index or query. Verify the original document before reporting a revision. Filters on a batch and a detail must hold in the same observation. Inspect `matching_hit` and page through the results.
+
+`combine` checks each input's core files against its manifest. Review older reports before rebuilding them. For outside JSON Lines data use `merge`. For a two-way list of additions, absences and changes use `diff`. Resume individual network runs in their original directories.
 
 ## Check key details
 

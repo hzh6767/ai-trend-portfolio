@@ -6,7 +6,7 @@
 
 ## 三分钟上手
 
-下载 [wide-web-search-1.3.0.zip](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.3.0/downloads/wide-web-search-v1.3.0/wide-web-search-1.3.0.zip)，解压后进入 `wide-web-search`。也可以直接进入本仓库的 `skills/wide-web-search`。
+下载 [wide-web-search-1.4.0.zip](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.4.0/downloads/wide-web-search-v1.4.0/wide-web-search-1.4.0.zip)，解压后进入 `wide-web-search`。也可以直接进入本仓库的 `skills/wide-web-search`。
 
 ~~~sh
 python scripts/search.py demo --out research/demo
@@ -15,7 +15,7 @@ python scripts/search.py search "月球探测" --alias "lunar exploration" --sit
 
 第一条命令用虚构数据生成离线示例。第二条会把公开检索词发给所选服务。打开输出目录里的 **report.html**，可以筛选来源、展开原始摘要、查找弱相关线索，或者切换到“搜索记录”看哪些查询失败了。报告自带中英文界面，可以离线打开。
 
-也可以直接使用 [单文件程序 wide-web-search.pyz](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.3.0/downloads/wide-web-search-v1.3.0/wide-web-search.pyz)。下载后建议核对 [SHA-256 校验值](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.3.0/downloads/wide-web-search-v1.3.0/SHA256SUMS.txt)。
+也可以直接使用 [单文件程序 wide-web-search.pyz](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.4.0/downloads/wide-web-search-v1.4.0/wide-web-search.pyz)。下载后建议核对 [SHA-256 校验值](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.4.0/downloads/wide-web-search-v1.4.0/SHA256SUMS.txt)。
 
 ~~~sh
 python wide-web-search.pyz search "詹姆斯·韦伯太空望远镜" --alias "James Webb Space Telescope" --mode exhaustive --out research/webb
@@ -26,7 +26,7 @@ python wide-web-search.pyz search "詹姆斯·韦伯太空望远镜" --alias "Ja
 ## 给 AI 使用
 
 - **Skill**　把整个 `wide-web-search` 目录放进宿主支持的技能目录。Codex 可使用项目的 `.agents/skills/wide-web-search/`。目录内应能直接看到 `SKILL.md` 和 `scripts/`。
-- **MCP**　执行 `python scripts/search.py mcp` 启动本地标准输入输出服务。支持规划、检索、翻页、核对每次命中和查看缺口。[客户端配置示例](references/integration.md)
+- **MCP**　执行 `python scripts/search.py mcp` 启动本地标准输入输出服务。支持规划、检索、合并多轮结果、逐条核对和查看缺口。[客户端配置示例](references/integration.md)
 - **无脚本环境**　AI 也可以按 [SKILL.md](SKILL.md) 的分步方法使用宿主自带搜索工具，再将结果导入本工具。
 
 可以向 AI 这样提问。
@@ -51,6 +51,24 @@ python scripts/search.py mentions research/station "6.5m/s" --also "海风观测
 - 默认深度最多选 3 个新词，全面模式最多选 6 个。每个词最多安排两项追查，优先手工指定的未命中细节、网站和日期条件。多语言追查只会使用已有主题和你提供的别名。
 - 选 `--status new` 查看没列入自动计划的线索，`pending` 看还没有成功响应的计划，`partial` 看部分完成的计划，`checked` 看收到全部响应的计划。空结果也属于完成。要判断事实，仍需核对原文和独立来源。
 - 追查返回的新词会留在清单里，不再自动发起下一轮请求。使用 `quick` 或 `--no-expand` 可以关闭自动追查。已保存的材料仍可离线整理。[识别范围和索引限制](references/formats.md)
+
+## 第二轮搜到了哪些新信息
+
+同一个网址再次出现，摘要里可能多了一个数值或一条更正。`combine` 会把多份已保存的报告合在一起，保留每条原始记录。可以把不同语言、不同关键词或不同时间的搜索放在一起比较。
+
+~~~sh
+python scripts/search.py demo --discovery --out research/first
+python scripts/search.py demo --update --out research/second
+python scripts/search.py combine research/first research/second --out research/both --json
+python scripts/search.py inspect research/both --batch R2 --change new_evidence --json
+python scripts/search.py mentions research/both "HF-27" --also "7.2m/s" --batch R2 --json
+python scripts/search.py verify research/both --json
+~~~
+
+打开 `research/both/report.html`，在 **每轮补到了什么** 里点 R2 的 **旧网址的新内容**。示例中，测站 HF-27 的风速从 `6.5 m/s` 更正为 `7.2 m/s`。两轮共 9 条记录、6 个网址。第二轮有 1 个新网址、1 个旧网址的新摘要，另有 1 条重复记录。展开 **查看检索出处** 可按每页 20 条浏览同一个网址的所有记录。
+
+- `R1`、`R2` 按命令里的目录顺序编号。`new_url` 表示之前几轮都没有这个网址，`new_evidence` 表示已有网址出现不同的文字或元数据，`repeat` 表示之前已有相同内容。检索服务更换摘要或日期字段也会造成差异，需核对原始页面。
+- `combine` 在本地处理带校验清单的报告。旧目录请先核对内容，再用 `rebuild` 重建。用 `merge` 导入其他工具的 JSON Lines 记录，用 `diff` 对比两次搜索的增减。继续联网用各自的原始检索目录。[逐条对照的字段与边界](references/formats.md#合并多轮搜索)
 
 ## 核对容易遗漏的细节
 

@@ -34,6 +34,26 @@
 
 `--detail` 与 `--since` 的用途不同。前者检查内容里有没有出现某一天，后者按来源提供的发布日期标记时间范围。事件发生日期、报道日期和网页修改时间应分别核对。
 
+## 合并多轮搜索
+
+`combine FIRST SECOND ... --out TOTAL` 按提供的顺序组合两个或更多报告。程序先用各目录的 `manifest.json` 核对 `audit.json` 和 `hits.jsonl`。旧报告要先人工核对并重建。合并不发起请求，原目录保留各自的搜索进度。合并后的目录可继续 `read` 或 `merge`，没有统一的联网检查点。
+
+| 输出 | 读法 |
+| --- | --- |
+| `audit.json → batches` | `R1`、`R2` 等原始输入的配置、时间、任务数、记录数、缺口与快照标识。文件输入附两份核心文件的校验值 |
+| `audit.json → collection.runs` | 每轮独立网址数 `urls`、仅当轮出现的网址数 `exclusive_urls`、本轮首次出现的网址和主机数 `new_urls`、`new_hosts`，以及旧网址中有新记录内容的数量 `updated_urls` |
+| `audit.json → collection` | `shared_urls` 和 `updated_urls` 在整份报告中按网址去重。`variants` 按网址统计不同内容再求和 |
+| `results.jsonl` | `batches` 记录网址来自哪些输入，`updated_in` 列出旧网址出现新内容的轮次。每个服务仍只用最佳名次参与排序 |
+| `hits.jsonl` | `batch` 和 `original_hit` 定位原始输入与行号。`id` 是合并后的行号。任务编号带轮次前缀，避免不同轮次相同查询的记录串在一起 |
+| `hits.jsonl → contribution` | `new_url` 为前面几轮从未出现的网址。旧网址的记录分为 `new_evidence` 和 `repeat`，分别表示前几轮没有、已有相同内容 |
+
+内容比较使用 `title`、`snippet`、`quote`、`locator`、`publisher`、`published`、`date_kind` 和 `via`，字段清单见 `collection.evidence_fields`。仅检索服务、查询词、采集时间或排名不同不产生新的内容。首轮所有记录都标为 `new_url`。同轮的相同网址只对照此前各轮，统计新增网址时仍只计一次。`new_variants` 统计本轮首次出现的不同内容，包含新网址和旧网址。报告中的两条对照样例优先选同一来源、同一查询的记录。对照结果不能证明网页曾被修改，也不能证明转载互相独立。
+
+- `inspect TOTAL --batch R2 --change new_evidence --json` 按网址翻页。`matching_hit`、`matching_observations` 给出第一条匹配记录和符合条件的记录数。代表网址的标题和摘要可能来自其他轮次。`--id` 可以搭配 `--batch`、`--change` 查看原始记录，不能同时使用 `--detail` 或 `--match`。
+- `mentions TOTAL TERM --also OTHER --batch R2 --json` 按命中记录翻页。词语和筛选条件须在同一条记录中成立。别把两个版本的说法拼成一条证据。
+- 不同检索范围的合并报告以首份主题命名，保留各轮名称、细节、站点、语言和来源。日期范围不同会标记 `mixed_dates`，原检索的日期归类保存在 `original_time_match`，不强加共同日期范围。
+- 再次组合会依次展开原有输入、重编轮次并重算相对增量。重复提交同一个快照会被拒绝。对已合并的报告做后续导入或阅读会分别追加 `merge` 或 `read` 轮次。请保留输入目录，按各轮记录的时间和访问范围复查。
+
 ## 用原生搜索结果补充
 
 JSON Lines 使用 UTF-8，每行一个对象。`url` 和 `title` 必填，附上 `quote` 时还要提供 `locator`。`source` 使用不超过 48 个字符的英文标识。这里是虚构的格式示例。
@@ -69,7 +89,7 @@ python scripts/search.py diff research/demo research/combined --json
 
 导出结束时写入 `manifest.json`。清单记录八个输出文件的字节数和 SHA-256。清单不覆盖联网继续检索使用的 `run.json` 和 `.checkpoint/`。运行 `verify RUN --json` 后，`files` 按文件名列出 `ok`、`changed`、`missing`、`missing_entry` 或 `unreadable`。没有清单和清单格式不正确会分别返回 `missing_manifest` 和 `invalid_manifest`。
 
-`inspect`、`mentions`、`merge`、`read`、`rebuild` 和 `diff` 会先核对 `audit.json` 和 `hits.jsonl`。新版导出缺少清单或这两个文件不匹配时，程序停止重新分析。派生文件有变化时可用 `rebuild RUN --out NEW` 生成新的离线目录。旧版无清单的报告仍会检查命中行数，新清单只从重建的时间开始记录。需要联网续查时请继续使用原检索目录。
+`inspect`、`mentions`、`leads`、`combine`、`merge`、`read`、`rebuild` 和 `diff` 会先核对 `audit.json` 和 `hits.jsonl`。新版导出缺少清单或这两个文件不匹配时，程序停止重新分析。派生文件有变化时可用 `rebuild RUN --out NEW` 生成新的离线目录。旧版无清单的报告仍会检查命中行数，新清单只从重建的时间开始记录。需要联网续查时请继续使用原检索目录。
 
 ## 覆盖记录与退出码
 
