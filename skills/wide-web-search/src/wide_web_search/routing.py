@@ -82,25 +82,43 @@ def allocate(cfg, primary, jobs, remaining):
             priority.append(job)
         else:
             ordinary.append(job)
-    # Keep parent pages ahead of later pages. Never promote a credentialed
-    # provider or consume another request to measure a provider's yield.
+    # A source returning nothing in the first language may be precisely
+    # the one that needs a translation. Try a new language before more
+    # variants on productive sources. Never promote a paid or failed route.
+    tried = {(r["source"], r["lang"]) for r in primary if r["status"] in ("ok", "empty")}
+
+    def explore(job):
+        source = job.source
+        return (
+            job.page == 1 and job.question.angle == "translation"
+            and not SOURCES[source].setting and not stats[source]["errors"]
+            and not stats[source]["matched_urls"] and (source, job.question.lang) not in tried
+        )
+
     def rank(job):
-        return job.page, bool(SOURCES[job.source].setting), _quality(stats[job.source])
+        return job.page, bool(SOURCES[job.source].setting), not explore(job), _quality(stats[job.source])
 
     ordinary.sort(key=rank)
     sample = set()
     rest = []
-    slots = min(remaining // 3, limit(cfg))
+    slots = min(remaining // 3, limit(cfg) * 2)
     for job in ordinary:
-        if (
-            len(sample) < slots and job.page == 1 and job.source not in sample
-            and not SOURCES[job.source].setting and stats[job.source]["matched_urls"]
-            and not stats[job.source]["errors"]
-        ):
+        if len(sample) < slots and job.source not in sample and explore(job):
             priority.append(job)
             sample.add(job.source)
         else:
             rest.append(job)
+
+    # Keep parent pages first and interleave providers within each page.
+    # A long list of hits from one index should not consume every slot.
+    visits = Counter((j.page, j.source) for j in priority)
+
+    def turn(job):
+        key = job.page, job.source
+        visits[key] += 1
+        return job.page, bool(SOURCES[job.source].setting), visits[key]
+
+    rest.sort(key=turn)
     return priority, rest
 
 

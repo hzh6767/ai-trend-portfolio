@@ -14,10 +14,10 @@ from wide_web_search.catalog import SOURCES, settings
 from wide_web_search.combine import combine_documents
 from wide_web_search.engine import search
 from wide_web_search.exchange import load
-from wide_web_search.model import utc
+from wide_web_search.model import Question, Task, utc
 from wide_web_search.planner import preview
 from wide_web_search.render import export
-from wide_web_search.routing import summarize
+from wide_web_search.routing import allocate, summarize
 
 
 def item(title, host="sample.test", path="one"):
@@ -177,6 +177,25 @@ class RoutingTests(unittest.TestCase):
         self.assertIn(query["source"], ("wikipedia", "hn"))
         self.assertEqual(query["text"], '"Aster"')
         self.assertEqual(len(run.rows), len({r["key"] for r in run.rows}))
+
+    def test_translation_reaches_an_unserved_language_before_a_repeat(self):
+        cfg = replace(self.cfg, sources=("hn", "crossref", "archive", "brave", "arxiv"))
+
+        def first(source, **response):
+            return dict(source=source, text="星星", lang="zh", angle="base", **response)
+
+        rows = [first("hn", **ok(item("星星"))), first("crossref", **ok()),
+                first("archive", **ok(item("星星"))), first("brave", **ok()),
+                first("arxiv", **{**ok(), "status": "error"})]
+        q = Question("Stars", "en", "translation")
+        jobs = [Task(s, q, 1, 8) for s in cfg.sources]
+        jobs.insert(1, Task("hn", Question("Star", "en", "translation"), 1, 8))
+        chosen, rest = allocate(cfg, rows, jobs, 9)
+        self.assertEqual([j.source for j in chosen], ["crossref"])
+        self.assertEqual([j.source for j in rest], ["hn", "archive", "arxiv", "hn", "brave"])
+        self.assertCountEqual(chosen + rest, jobs)
+        rows[1]["lang"] = "en"
+        self.assertFalse(allocate(cfg, rows, jobs, 9)[0])
 
     def test_matching_yield_beats_earlier_empty_sources_for_the_last_slot(self):
         cfg = replace(self.cfg, sources=("hn", "crossref"), pages=2, budget=3)
