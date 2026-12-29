@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from .analysis import Research
 from .batches import provenance, selection
+from .focus import FOCUS, SENSES
 from .mentions import preview_evidence
 from .model import term_key
 from .sitemap_index import compact_checks
@@ -13,8 +14,10 @@ from .timeline import compact
 def page(
     doc: Research, limit=10, offset=0, match="", detail="", *,
     batch="", change="", window="", publication="", window_only=False, window_change="",
-    feed="", feed_change="", headline="", sitemap="", publisher_group="",
+    feed="", feed_change="", headline="", sitemap="", publisher_group="", focus="all", sense="",
 ) -> dict:
+    if focus not in FOCUS or (sense and sense not in SENSES):
+        raise ValueError("unknown focus or sense")
     accepts = selection(doc, batch=batch, change=change, window=window,
                         publication=publication, window_only=window_only, window_change=window_change,
                         feed=feed, feed_change=feed_change, headline=headline,
@@ -42,6 +45,14 @@ def page(
         )
 
     def matches(row):
+        label = row.get("focus", {})
+        if sense and sense != label.get("sense"):
+            return False
+        if focus == "recommended":
+            if label.get("level") == "other":
+                return False
+        elif focus != "all" and focus != label.get("level"):
+            return False
         if selected and not any(
             term_key(v) == selected
             for v in [*row.get("detail_matches", []), *row.get("date_review", {})]
@@ -74,7 +85,7 @@ def page(
         item["observations"] = len(row["hits"])
         if row.get("pdf"):
             item.update(pdf=row["pdf"], page=row["page"])
-        for key in ("metadata_only", "feed", "headline", "sitemap", "publisher_group"):
+        for key in ("focus", "metadata_only", "feed", "headline", "sitemap", "publisher_group"):
             if row.get(key):
                 item[key] = row[key]
         if "batches" in row:
@@ -116,6 +127,7 @@ def summary(doc: Research, limit=10) -> dict:
         "topic": a["settings"]["topic"],
         "finished": a["finished"],
         "counts": a["counts"],
+        **{key: a[key] for key in ("focus", "adaptive_search") if key in a},
         **({"collection": a["collection"]} if a.get("collection") else {}),
         **({"date_search": compact(a["date_search"])} if a.get("date_search") else {}),
         "terms": a["terms"],

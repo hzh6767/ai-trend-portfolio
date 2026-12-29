@@ -96,6 +96,22 @@
       <label id="pubScope"><span data-t="byPublication"></span><select id="publication"></select></label>
       <label id="impactScope"><span data-t="byImpact"></span><select id="windowChange"></select></label>
     </div>
+    <div id="focusScope" hidden>
+      <div class="focusTools">
+        <div id="focusLevels" role="group">
+          <button type="button" data-focus="recommended" aria-controls="cards"></button>
+          <button type="button" data-focus="all" aria-controls="cards"></button>
+          <button type="button" data-focus="primary" aria-controls="cards"></button>
+          <button type="button" data-focus="related" aria-controls="cards"></button>
+          <button type="button" data-focus="other" aria-controls="cards"></button>
+        </div>
+        <select id="focusSense" aria-controls="cards"></select>
+      </div>
+      <div class="focusNote">
+        <span id="focusStatus" aria-live="polite"></span>
+        <button type="button" id="focusClear" data-t="focusClear" aria-controls="cards" hidden></button>
+      </div>
+    </div>
     <div class="tools">
       <input id="filter" type="search" autocomplete="off">
       <select id="facet"></select>

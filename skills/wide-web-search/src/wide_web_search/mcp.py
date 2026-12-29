@@ -16,6 +16,7 @@ from .combine import combine_documents
 from .engine import search
 from .feed_index import ITEM_FILTERS, item_page
 from .feeds import from_snapshots
+from .focus import FOCUS, SENSES
 from .headline_index import FILTERS as HEADLINE_FILTERS
 from .headline_index import PUBLISHER_GROUPS
 from .headline_index import item_page as headline_page
@@ -251,6 +252,8 @@ def tools(allowed):
             "Read or filter a previous result set in this session without new requests.",
             {
                 **run, **filters, **headline, **sitemap,
+                "focus": {"type": "string", "enum": list(FOCUS)},
+                "sense": {"type": "string", "enum": list(SENSES)},
                 "detail": string(120),
                 "match": string(180),
                 "limit": number(1, 20),
@@ -443,6 +446,7 @@ class Session:
             return {
                 "run_id": run_id,
                 "source_stats": a["source_stats"],
+                **{key: a[key] for key in ("focus", "adaptive_search") if key in a},
                 **({"collection": a["collection"]} if a.get("collection") else {}),
                 "term_coverage": a["term_coverage"],
                 "details": a["details"],

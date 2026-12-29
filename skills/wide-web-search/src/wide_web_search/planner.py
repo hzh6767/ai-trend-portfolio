@@ -7,7 +7,7 @@ from collections import Counter
 from dataclasses import replace
 from datetime import date, timedelta
 
-from . import windows
+from . import adaptive, windows
 from .catalog import SOURCES
 from .details import targets
 from .leads import KINDS, LEAD_ANGLES, automatic_limit
@@ -246,24 +246,39 @@ def tasks(cfg: Settings, terms: list[Question], extra: list[Question], priority=
         index = KINDS.index(kind) if kind in KINDS else 0
         return lead_sources[(index + offset) % len(lead_sources)]
 
-    if leads:
+    probes = [q for q in extra if q.angle == "adaptive"]
+    if leads or probes:
         for q in extra:
             if q.angle in ("site", "time"):
                 eligible = [
                     s for s in cfg.sources
                     if (SOURCES[s].category == "web" and s != "wiby")
-                    or (q.angle == "time" and SOURCES[s].category == "news")
+                    or (q.angle == "time" and SOURCES[s].category == "news" and s != "kocpc")
                 ]
                 if eligible:
                     add(eligible[0], q)
         for q in leads:
             add(channel(q, 0), q)
 
+    # A title index in Taiwan can use an exact spelling variant much more
+    # directly than a generic news suffix. This moves one existing lookup.
+    if "kocpc" in cfg.sources:
+        for q in terms:
+            if q.angle == "script_variant" and q.lang == "zh":
+                add("kocpc", q)
+                break
+    # These questions target one responsive index each. Leave explicit
+    # details, site and date probes ahead of them and never fan them out.
+    names = {(q.text, q.lang) for q in terms}
+    for q in probes:
+        if (q.text, q.lang) not in names:
+            job = adaptive.task(cfg, q)
+            plan.setdefault(job.key, job)
     base([q for q in terms if q.angle not in ("base", "alias")])
     for job in dated:
         plan.setdefault(job.key, job)
     for q in extra:
-        if q.angle in LEAD_ANGLES:
+        if q.angle in LEAD_ANGLES or q.angle == "adaptive":
             continue
         if q.angle == "detail":
             for name in channels:
@@ -276,7 +291,8 @@ def tasks(cfg: Settings, terms: list[Question], extra: list[Question], priority=
                     category == "web"
                     and (name != "wiby" or q.angle in ("exact", "primary", "counterpoint"))
                 )
-                or (category == "news" and q.angle in ("recent", "time", "corrections", "year"))
+                or (category == "news" and name != "kocpc"
+                    and q.angle in ("recent", "time", "corrections", "year"))
                 or (
                     category == "papers"
                     and q.angle == "counterpoint"
@@ -324,6 +340,7 @@ def preview(cfg: Settings) -> dict:
         "jobs_before_live_expansion": len(jobs),
         "opening_tasks": opening_size(cfg),
         "automatic_lead_limit": automatic_limit(cfg),
+        "adaptive_task_limit": adaptive.limit(cfg),
         "details": [
             dict(text=t.text, origin=t.origin, query=t.query, lang=t.lang) for t in targets(cfg)[0]
         ],

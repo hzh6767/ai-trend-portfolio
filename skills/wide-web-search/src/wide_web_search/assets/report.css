@@ -72,6 +72,25 @@ nav button[aria-pressed=true]{font-weight:700;color:var(--sea);border-color:var(
 input{flex:1 1 235px}
 select{max-width:100%;flex:0 1 190px}
 #current{margin:12px 0;overflow-wrap:anywhere}
+#focusScope{margin:12px 0 14px}
+.focusTools,#focusLevels,.focusNote{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.focusTools{gap:8px 12px}
+#focusLevels{flex:1 1 auto;min-width:0}
+#focusLevels button,#focusSense{font-size:14px;min-height:40px;padding:6px 10px}
+#focusLevels button{overflow-wrap:anywhere}
+#focusLevels button[aria-pressed=true]{background:var(--sea);border-color:var(--sea);color:white;font-weight:600}
+#focusLevels .count{margin-left:6px;font-variant-numeric:tabular-nums}
+#focusSense{flex:0 1 auto}
+.focusNote{font-size:13px;color:var(--text);margin-top:6px;gap:4px 10px;overflow-wrap:anywhere}
+#focusClear{color:var(--sea);text-decoration:underline;text-underline-offset:3px;padding:3px 5px;background:transparent;border:0}
+.tag.focus-related{background:#e6eef6;color:#245471}
+.tag.focus-other{background:#f1efea;color:#625646}
+@media(max-width:540px){
+  #focusLevels{flex:1 1 100%}
+  #focusLevels button{min-height:44px;flex:1 1 auto}
+  #focusSense{width:100%;font-size:16px;min-height:44px}
+}
+@media print{.focusTools,#focusClear{display:none}}
 article{padding:18px 20px;margin-bottom:12px;background:white;border:1px solid var(--rule);border-radius:10px;overflow-wrap:anywhere}
 .meta{display:flex;gap:5px 12px;align-items:center;flex-wrap:wrap}
 .meta .position{font-family:var(--mono);font-weight:640;color:var(--sea)}

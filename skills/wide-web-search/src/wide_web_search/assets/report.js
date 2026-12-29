@@ -5,6 +5,16 @@
   const cfg = a.settings, c = a.counts, stats = a.source_stats;
   const capped = new Set(a.capped_jobs), unresolved = new Set(a.unresolved_jobs);
   const words = {
+    focusLabel:["按相关性筛选","Filter by relevance"],
+    focusSense:["按含义筛选","Filter by meaning"],
+    focusMeanings:["全部含义","All meanings"],
+    focusClear:["清除分类筛选","Clear category filters"],
+    focus_recommended:["隐藏弱相关","Hide weak matches"],focus_all:["全部","All"],
+    focus_primary:["核心","Primary"],focus_related:["延伸","Related"],focus_other:["弱相关","Weak"],
+    sense_business:["公司与产品","Companies and products"],sense_nature:["自然与食品","Nature and food"],
+    sense_software:["软件与开发","Software and development"],sense_culture:["文化与作品","Arts and culture"],
+    sense_places:["地名与地理","Places and geography"],sense_science:["科研与技术","Science and technology"],
+    sense_people:["人物","People"],sense_media:["媒体","Media"],sense_general:["其他","Other"],
     pdfs:["PDF 文档","PDFs"],kind_pdfs:["PDF 核对","PDF checks"],
     pdfGuide:["按文件所在的主机筛选。","Filter by the host of the document."],
     pdfFilter:["查找文件、页码、关键词或已保存的摘录","Search files, pages, terms or saved quotations"],
@@ -287,6 +297,14 @@
   const leadKey = key => "lead" + key[0].toUpperCase() + key.slice(1);
   const limit = 15;
   const t = key => words[key]?.[en] ?? key;
+  const focusLevels = ["primary","related","other"];
+  const levelOf = x => focusLevels.includes(x.focus?.level) ? x.focus.level : "";
+  const senseOf = x => levelOf(x) && typeof x.focus.sense==="string" ? x.focus.sense.trim() : "";
+  const senseName = key => words["sense_"+key]?.[en] || key;
+  const hasFocus = results.some(levelOf), hasOther = results.some(x=>levelOf(x)==="other");
+  const senses = [...new Set(results.map(senseOf).filter(Boolean))];
+  // An empty mode follows the context. An explicit choice stacks with other filters.
+  let focusMode="", focusSense="";
   const node = (tag, text, cls) => {
     const el = document.createElement(tag);
     if (text !== undefined) el.textContent = text;
@@ -315,6 +333,7 @@
     return hit.batch+" #"+hit.original_hit+" · "+t(hit.contribution);
   }
   function pickBatch(id, kind) {
+    focusMode=focusSense="";
     batch=id;change=kind;tab="results";page=1;
     feedId=feedChange=publisherGroup="";
     windowId=publication="";windowChange="";
@@ -499,6 +518,7 @@
       b.addEventListener("click",()=>{
         leadTerm=publisherGroup="";jobLead=null;
         detail=detail===row.text ? "" : row.text;
+        focusMode=focusSense="";
         tab="results";page=1;source="";facet="";$("filter").value="";
         draw();
         $("collection").scrollIntoView();
@@ -1485,6 +1505,7 @@
         windowId=x.id;
         batch=x.batch||"";
         tab=label==="windowLog" ? "jobs" : "results";
+        focusMode=focusSense="";
         windowChange=label==="windowExtra" ? "new_url" : label==="windowUpdated" ? "new_evidence" : "";
         change=publication=facet=source=detail=leadTerm="";
         jobLead=null;page=1;$("filter").value="";
@@ -1544,6 +1565,7 @@
     $("facet").value=facet;
   }
   const fold = text => String(text || "").normalize("NFKC").toLowerCase();
+  const isResultId = query => /^w[0-9a-f]{16}$/.test(query);
 
   function selectedFields(hit) {
     if (leadTerm) {
@@ -1563,7 +1585,7 @@
     if (facet==="websites" && hit.kind!=="website_candidate") return false;
     if (facet==="excerpt" && !hit.quote) return false;
     if (facet==="onlyOCR" && !hit.pdf?.ocr || facet==="excludeOCR" && hit.pdf?.ocr) return false;
-    if (/^w[0-9a-f]{16}$/.test(query)) return fold(row.id)===query;
+    if (isResultId(query)) return fold(row.id)===query;
     if ((listings.length || maps.length) && isLabelAddress(query)) {
       const origin=hit.headline || hit.sitemap;
       return !!origin && fold(origin.ref+" #"+origin.entry)===query;
@@ -1608,6 +1630,11 @@
     const filtered=batch || change || source || query || feedId || feedChange || windowId || windowChange || publication || ["websites","linked","excerpt","onlyOCR","excludeOCR","metadataTag"].includes(facet);
     const lead=best?.hit || (filtered ? entries[0] : x);
     meta.append(node("span","#"+x.position,"position"),node("span",x.host),node("span",day(lead)));
+    const level=levelOf(x), sense=senseOf(x);
+    if (level) {
+      const label=t("focus_"+level)+(sense?" · "+senseName(sense):"");
+      meta.append(node("span",label,"tag focus-"+level));
+    }
     if (["weak","partial","link_only"].includes(x.match_type)) meta.append(node("span",t(x.match_type),"tag skipped"));
     if (x.publisher_group) meta.append(node("span",t("group_"+x.publisher_group),"tag"));
     if (x.website_for?.length) meta.append(node("span",t("websiteNote"),"tag"));
@@ -1752,6 +1779,7 @@
       button.onclick=()=>{
         const log=key==="leadLog";
         tab=log?"jobs":"results";page=1;facet="";detail="";
+        focusMode=focusSense="";
         leadTerm=log?"":x.term;
         if (log) { source="";batch="";change="";windowId=publication="";windowChange=""; }
         jobLead=log?x:null;
@@ -1816,6 +1844,60 @@
     if (["inside","outside","uncertain","unknown","conflict"].includes(facet) && x.time_match!==facet) return false;
     return x.hits.some(id=>accepts(hits[id-1],x,query));
   }
+  function focusResults(rows,query) {
+    // Never lose an exact observation, publisher entry or return-from-PDF target.
+    const exact=isResultId(query) || (feeds.length && isFeedAddress(query))
+      || ((listings.length || maps.length) && isLabelAddress(query));
+    const scope=$("focusScope");
+    scope.hidden=tab!=="results" || !hasFocus || Boolean(exact);
+    if (scope.hidden) return rows;
+    const narrowed=query || source || facet || batch || change || detail || leadTerm ||
+      publisherGroup || feedId || feedChange || publication || windowId || windowChange;
+    const mode=focusMode || (hasOther && !narrowed && !focusSense ? "recommended" : "all");
+    const counts={all:0,primary:0,related:0,other:0};
+    const meanings=new Map();
+    const visible=rows.filter(x=>{
+      const level=levelOf(x), sense=senseOf(x);
+      const bySense=!focusSense || sense===focusSense;
+      const byLevel=mode==="all" || (mode==="recommended" ? level!=="other" : level===mode);
+      if (bySense) {
+        counts.all++;
+        if (level) counts[level]++;
+      }
+      // Picking a meaning explicitly opens all levels unless one was selected.
+      if ((!focusMode || byLevel) && sense) meanings.set(sense,(meanings.get(sense)||0)+1);
+      return bySense && byLevel;
+    });
+    const group=$("focusLevels");
+    group.setAttribute("aria-label",t("focusLabel"));
+    for (const b of group.children) {
+      const key=b.dataset.focus;
+      b.hidden=!hasOther && (key==="recommended" || key==="other");
+      b.setAttribute("aria-pressed",String(key===mode));
+      b.textContent=t("focus_"+key);
+      if (key!=="recommended") b.append(node("span",counts[key],"count"));
+    }
+    const select=$("focusSense");
+    select.hidden=!senses.length;
+    select.setAttribute("aria-label",t("focusSense"));
+    select.replaceChildren();
+    for (const sense of ["",...senses]) {
+      const text=sense ? senseName(sense)+" ("+(meanings.get(sense)||0)+")" : t("focusMeanings");
+      const option=node("option",text);
+      option.value=sense;
+      select.append(option);
+    }
+    select.value=focusSense;
+    const hidden=rows.length-visible.length;
+    const weak=mode==="recommended" && !focusSense;
+    const note=hidden
+      ? (en ? hidden+(weak?" weak or namesake":"")+(hidden===1?" match hidden":" matches hidden")
+        : "已收起 "+hidden+(weak?" 条弱相关或同名结果":" 条结果"))
+      : (en ? "Showing all matches" : "已显示全部匹配结果");
+    $("focusStatus").textContent=(en?"Automatic labels · ":"自动分类 · ")+note;
+    $("focusClear").hidden=!focusSense;
+    return visible;
+  }
   function show() {
     const rows=tab==="pdfs" ? pdfRows : tab==="sitemaps" ? mapRows : tab==="headlines" ? labelRows : tab==="feeds" ? feedRows : tab==="jobs" ? a.jobs : tab==="windows" ? intervals : tab==="leads" ? leads : results;
     let query=fold($("filter").value.trim());
@@ -1823,7 +1905,8 @@
       query=query.replace(/^((?:r[1-9][0-9]*\/)?[fhm][1-9][0-9]*)\s*#([1-9][0-9]*)$/,"$1 #$2");
     }
     if (tab!=="results" || facet!=="excerpt" || query!==fold(passageLink?.query)) passageLink=null;
-    const visible=rows.filter(x=>match(x,query));
+    const matched=rows.filter(x=>match(x,query));
+    const visible=focusResults(matched,query);
     const pages=Math.max(1,Math.ceil(visible.length/limit));
     page=Math.max(1,Math.min(pages,page));
     $("page").textContent=page+" / "+pages;
@@ -1839,12 +1922,24 @@
     $("cards").replaceChildren();
     const render=tab==="pdfs"?pdfCard:listTab(tab)?linkCard:tab==="feeds"?feedCard:tab==="jobs"?jobCard:tab==="windows"?windowCard:tab==="leads"?leadCard:resultCard;
     for (const x of visible.slice((page-1)*limit,page*limit)) $("cards").append(render(x,query));
-    if (!visible.length) $("cards").append(node("p",t("none")));
+    if (!visible.length) {
+      const hidden=en ? "All matches are hidden by category." : "匹配的结果都被分类筛选收起了。";
+      $("cards").append(node("p",matched.length ? hidden : t("none")));
+    }
   }
   function draw(){ headline();inputList();checklist();sources();tabs();show(); }
   $("sourcePanel").open=!matchMedia("(max-width:850px)").matches;
   $("lang").onclick=()=>{en=1-en;draw();};
   $("filter").oninput=()=>{page=1;show();};
+  for (const button of $("focusLevels").children) button.onclick=()=>{
+    focusMode=button.dataset.focus;
+    page=1;show();
+  };
+  $("focusSense").onchange=()=>{focusSense=$("focusSense").value;page=1;show();};
+  $("focusClear").onclick=()=>{
+    focusMode="all";focusSense="";page=1;show();
+    $("focusLevels").querySelector('[data-focus="all"]').focus({preventScroll:true});
+  };
   $("labelTerm").onchange=()=>{page=1;labelTerm=$("labelTerm").value;labelControls();show();};
   $("facet").onchange=()=>{page=1;facet=$("facet").value;show();};
   $("batch").onchange=()=>{batch=$("batch").value;page=1;inputList();labelControls();show();};
@@ -1870,7 +1965,7 @@
     if (windowChange) feedId=feedChange="";
     page=1;feedControls();show();
   };
-  $("reset").onclick=()=>{page=1;labelTerm=feedId=feedChange=publisherGroup="";windowId=publication="";windowChange="";batch="";change="";source="";facet="";detail="";leadTerm="";jobLead=null;$("filter").value="";draw();};
+  $("reset").onclick=()=>{page=1;focusMode=focusSense="";labelTerm=feedId=feedChange=publisherGroup="";windowId=publication="";windowChange="";batch="";change="";source="";facet="";detail="";leadTerm="";jobLead=null;$("filter").value="";draw();};
   for (const key of tabsList) $(key).onclick=()=>{
     if (tab!==key) {
       labelTerm="";

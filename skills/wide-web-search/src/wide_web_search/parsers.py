@@ -347,8 +347,33 @@ def wiki(task: Task, obj: dict) -> Batch:
                 language = _wiki_text(label, "lang")
                 if language:
                     propose(batch, task, match, _wiki_text(label, "title"), language, link)
-        detail = plain(row.get("snippet")) if name == "wikinews" else _wiki_text(row, "extract")
+        detail = _wiki_text(row, "extract") if name == "wikipedia" else plain(row.get("snippet"))
         batch.items.append(Item(link, title, detail))
+    return batch
+
+
+def kocpc(task: Task, rows: list) -> Batch:
+    """Read public article metadata only. The lookahead belongs to the next page."""
+    batch = Batch(more=len(rows) > task.size)
+    for row in rows[: task.size]:
+        link = safe_url(row.get("link")) if isinstance(row, dict) else ""
+        if not re.fullmatch(r"https://www\.kocpc\.com\.tw/archives/[0-9]+/?", link):
+            batch.dropped += 1
+            continue
+        title = row.get("title")
+        text = title.get("rendered") if isinstance(title, dict) else ""
+        try:
+            day = datetime.fromisoformat(row.get("date", "")).date().isoformat()
+        except (ValueError, TypeError):
+            day = ""
+        batch.items.append(
+            Item(
+                link,
+                plain(text) if isinstance(text, str) else "",
+                published=day,
+                publisher="電腦王阿達",
+            )
+        )
     return batch
 
 
@@ -542,7 +567,11 @@ def parse(task: Task, data: bytes) -> Batch:
             batch = xml_feed(task, data)
         else:
             obj = json.loads(data)
-            if task.source == "wiby" and isinstance(obj, list):
+            if task.source == "kocpc":
+                if not isinstance(obj, list):
+                    raise FetchError("unexpected_json")
+                batch = kocpc(task, obj)
+            elif task.source == "wiby" and isinstance(obj, list):
                 batch = Batch()
                 for row in obj:
                     if not isinstance(row, dict) or not row.get("URL"):
@@ -562,7 +591,7 @@ def parse(task: Task, data: bytes) -> Batch:
             else:
                 batch = (
                     wiki(task, obj)
-                    if task.source in ("wikipedia", "wikidata", "wikinews", "wiki-links")
+                    if task.source in WIKI_OFFSETS or task.source in ("wikidata", "wiki-links")
                     else other_json(task, obj)
                 )
         # Some feeds and indexes ignore page sizes. Preserve the whole natural

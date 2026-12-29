@@ -49,6 +49,22 @@ SOURCES = {
     "hn": Source("Hacker News via Algolia", "community", 1),
     "stackoverflow": Source("Stack Overflow", "community", 1),
     "gdelt": Source("GDELT DOC", "news", 5.2, False, note="Recent news. Availability varies."),
+    "wiktionary": Source(
+        "Wiktionary", "reference", note="Definitions, spellings, translations and usage examples."
+    ),
+    "wikiquote": Source(
+        "Wikiquote", "reference", note="Community quotations. Check attribution in original sources."
+    ),
+    "kocpc": Source(
+        "電腦王阿達",
+        "news",
+        2.5,
+        note="Taiwan technology news. Article titles and dates only. Try Traditional Chinese.",
+    ),
+    "wikibooks": Source("Wikibooks", "books", note="Textbooks, how-to guides and recipes."),
+    "wikisource": Source(
+        "Wikisource", "archives", note="Transcriptions of historical, legal and literary texts."
+    ),
     "bocha": Source("Bocha Web Search", "web", 1.2, setting="BOCHA_API_KEY"),
     "brave": Source("Brave Web Search", "web", 1.2, setting="BRAVE_SEARCH_API_KEY"),
     "brave-news": Source("Brave News", "news", 1.2, setting="BRAVE_SEARCH_API_KEY"),
@@ -64,10 +80,12 @@ SOURCES = {
 QUICK = ("duckduckgo", "wikipedia", "wikinews", "crossref", "hn", "wiby", "wiki-links", "wikidata")
 DEEP = QUICK + ("bing-news", "google-news", "arxiv", "archive", "github", "datacite", "openlibrary")
 PUBLIC = tuple(key for key, source in SOURCES.items() if not source.setting)
+ZH_DEEP = ("wiktionary", "wikiquote", "kocpc")
+ZH_DEFAULTS = {"deep": ZH_DEEP, "exhaustive": ZH_DEEP + ("wikibooks", "wikisource")}
 DEFAULTS = {
     "quick": (QUICK, 1, 10, 30),
     "deep": (DEEP, 2, 42, 90),
-    "exhaustive": (PUBLIC, 3, 110, 210),
+    "exhaustive": (tuple(k for k in PUBLIC if k not in ZH_DEFAULTS["exhaustive"]), 3, 110, 210),
 }
 
 
@@ -90,6 +108,10 @@ def source_list() -> list[dict]:
             "setting": entry.setting,
             "configured": configured(name),
             "modes": [mode for mode, (names, *_) in DEFAULTS.items() if name in names],
+            **(
+                {"zh_first_modes": [m for m, names in ZH_DEFAULTS.items() if name in names]}
+                if name in ZH_DEFAULTS["exhaustive"] else {}
+            ),
             "pagination": entry.pages,
             **({"date_filter": {
                 "field": RULES[name].field, "date_kind": RULES[name].date_kind,
@@ -135,6 +157,10 @@ def settings(
         )
     if sources is None:
         sources = defaults
+        # A saved run includes its explicit source list. Only fresh searches
+        # whose primary language is Chinese gain the additional indexes.
+        if isinstance(languages, (list, tuple)) and languages and languages[0] == "zh":
+            sources += ZH_DEFAULTS.get(mode, ())
     for values, label in (
         (sources, "sources"),
         (languages, "languages"),

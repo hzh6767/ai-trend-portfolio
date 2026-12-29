@@ -25,6 +25,7 @@ from .demo import (
 from .engine import search
 from .exchange import compare, load, merge
 from .feed_index import ITEM_FILTERS, item_page
+from .focus import FOCUS, SENSES
 from .headline_index import FILTERS as HEADLINE_FILTERS
 from .headline_index import PUBLISHER_GROUPS
 from .headline_index import item_page as headline_page
@@ -420,6 +421,9 @@ def parser():
                 default="",
                 help="Only results mentioning a checklist detail in their content",
             )
+            cmd.add_argument("--focus", choices=FOCUS, default="all",
+                             help="Filter ranked URLs. recommended excludes the other group")
+            cmd.add_argument("--sense", choices=SENSES, default="", help="Filter by inferred context")
             cmd.add_argument("--id", dest="result_id", help="Return all observations for one W… ID")
             cmd.add_argument("--top", type=int, default=12)
             cmd.add_argument("--offset", type=int, default=0)
@@ -868,7 +872,7 @@ def execute(args):
         if not 1 <= args.top <= 100 or args.offset < 0:
             raise UsageError("use a nonnegative offset and --top in 1..100")
         doc = load(args.run)
-        if args.result_id and (args.detail or args.match):
+        if args.result_id and (args.detail or args.match or args.sense or args.focus != "all"):
             raise UsageError("use either --id or the filtering options")
         if args.result_id:
             accepts = selection(
@@ -884,7 +888,7 @@ def execute(args):
             print(encoded({"observations": items}, pretty=not args.json))
         else:
             result = page(
-                doc, args.top, args.offset, args.match, args.detail,
+                doc, args.top, args.offset, args.match, args.detail, focus=args.focus, sense=args.sense,
                 batch=args.batch, change=args.change,
                 window=args.window, publication=args.publication, window_only=args.window_only,
                 window_change=args.window_change, feed=args.feed, feed_change=args.feed_change,
@@ -1039,6 +1043,10 @@ def execute(args):
         print(
             f"{info['topic']} · {c['urls']} URLs · {c['hosts']} hosts · {c['unresolved']} unresolved tasks"
         )
+        if focus := info.get("focus"):
+            print(f"Focus · {focus['intent']} · {focus['levels']}")
+        if adaptive := info.get("adaptive_search"):
+            print(f"Adaptive · {adaptive['attempts']} requests · {adaptive['new_urls']} new URLs")
         if "collection" in info:
             for run in info["collection"]["runs"]:
                 print(

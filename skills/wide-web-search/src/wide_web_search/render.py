@@ -137,6 +137,17 @@ def markdown(doc: Research) -> str:
         "## 待核对",
         "",
     ]
+    if focus := a.get("focus"):
+        levels = focus["levels"]
+        lines[-2:-2] = [
+            f"推测意图 {focus['intent']} · 核心 {levels.get('primary', 0)} · "
+            f"延伸 {levels.get('related', 0)} · 弱相关 {levels.get('other', 0)}。"
+            "分类可能有误，可在 HTML 报告中查看全部网址。", "",
+        ]
+    if adaptive := a.get("adaptive_search"):
+        lines[-2:-2] = [
+            f"自动补搜使用 {adaptive['attempts']} 次请求，新增 {adaptive['new_urls']} 个网址。", "",
+        ]
     for gap in a["gaps"]:
         lines.append("- " + escape(gap["detail"]))
     if not a["gaps"]:
@@ -449,6 +460,8 @@ def markdown(doc: Research) -> str:
         lines.append(f"### {x['position']}. [{escape(x['title'])}](<{md_url(x['url'])}>)")
         lines.append("")
         info = [x["id"], x["host"], ", ".join(x["sources"])]
+        if f := x.get("focus"):
+            info.extend([f["level"], f["sense"]])
         if x.get("batches"):
             info.append(" / ".join(x["batches"]))
             if x["updated_in"]:

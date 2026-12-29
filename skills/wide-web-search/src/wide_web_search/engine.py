@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass, replace
 from heapq import heapify, heappop, heappush
 from pathlib import Path
 
+from . import adaptive
 from .catalog import SOURCES, configured
 from .details import missing_queries
 from .endpoints import request_for
@@ -31,7 +32,11 @@ class Run:
     attempts: int
 
 
-SHARED_SERVICES = {"brave-news": "brave", "wiki-links": "wikipedia"}
+SHARED_SERVICES = {
+    "brave-news": "brave", "wiki-links": "wikipedia",
+    # Pace the additional Wikimedia projects together across phases and resumes.
+    **dict.fromkeys(("wiktionary", "wikiquote", "wikibooks", "wikisource"), "wiki-projects"),
+}
 
 
 def service(name: str) -> str:
@@ -373,8 +378,16 @@ def search(
         ]
         leads = unique([*chosen, *discover(cfg, primary)])[:automatic_limit(cfg)]
         extra = angles(cfg, terms, dominant) + alternatives(cfg, leads)
+        unavailable = {
+            s for s in cfg.sources if service(s) in scheduler.stopped
+            or scheduler.available.get(service(s), 0) >= scheduler.deadline
+        }
+        probes = adaptive.propose(cfg, primary, unavailable)
+        extra.extend(probes)
         if cache:
             cache.retain(terms, extra)
+            if resume:
+                extra = adaptive.retain(cfg, extra, probes, cache, time.time())
         priority = missing_queries(cfg, primary)
         base_keys = {j.key for j in initial}
         later = [j for j in tasks(cfg, terms, extra, priority) if j.key not in base_keys]

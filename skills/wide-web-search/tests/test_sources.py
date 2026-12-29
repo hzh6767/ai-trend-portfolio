@@ -46,6 +46,17 @@ JSON = {
     "wikinews": {
         "query": {"search": [{"title": "Moon launch", "snippet": "<span>Moon</span> report"}]}
     },
+    "wiktionary": {"query": {"search": [{"title": "月球", "snippet": "Moon"}]}},
+    "wikiquote": {"query": {"search": [{"title": "月球", "snippet": "月球语录"}]}},
+    "wikibooks": {"query": {"search": [{"title": "天文/月球", "snippet": "天文课本"}]}},
+    "wikisource": {"query": {"search": [{"title": "静夜思", "snippet": "举头望明月"}]}},
+    "kocpc": [
+        {
+            "link": "https://www.kocpc.com.tw/archives/1234",
+            "title": {"rendered": "蘋果的新產品"},
+            "date": "2024-09-10T12:00:00",
+        }
+    ],
     "crossref": {
         "message": {
             "total-results": 3,

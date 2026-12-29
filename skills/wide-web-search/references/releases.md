@@ -1,4 +1,26 @@
-# Wide Web Search 1.12.1
+# Wide Web Search 1.13.0
+
+[Skill ZIP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.13.0/downloads/wide-web-search-v1.13.0/wide-web-search-1.13.0.zip) · [Python CLI / MCP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.13.0/downloads/wide-web-search-v1.13.0/wide-web-search.pyz) · [SHA-256](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.13.0/downloads/wide-web-search-v1.13.0/SHA256SUMS.txt) · [GitHub files](https://github.com/hzh6767/ai-trend-portfolio/tree/releases/wide-web-search-v1.13.0/downloads/wide-web-search-v1.13.0)
+
+## 识别同名含义，按语境排序
+
+- 搜索「苹果」可以分开查看公司和水果。中英文分类器在本地运行，结合查询意图和本轮词汇调整排序。HTML 报告默认收起弱相关网址，选择「全部」即可恢复。命令行和 MCP 仍可翻阅每条原始记录。
+- 中文优先的深度模式新增维基词典、维基语录和電腦王阿達。穷尽模式还增加维基教科书和维基文库。指定来源时沿用你的选择。
+- 首轮缺少站点、语言或新闻线索等情况可触发自动补搜。深度模式最多两项，穷尽模式最多四项，使用原请求额度。审计记录列出触发原因、请求状态和去重后的新增网址。
+
+## Try it offline
+
+Use Python 3.10 or newer. The demo uses fictional data. Open the HTML report to switch between relevance levels, or page through all URLs using `inspect`. Relevance and meaning are estimates. Check original sources before citing a result.
+
+~~~sh
+python wide-web-search.pyz demo --publisher-rounds 5 --out research/round-demo --json
+python wide-web-search.pyz inspect research/round-demo --focus recommended --json
+python wide-web-search.pyz verify research/round-demo --json
+~~~
+
+---
+
+## Previous release · 1.12.1
 
 [Skill ZIP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.12.1/downloads/wide-web-search-v1.12.1/wide-web-search-1.12.1.zip) · [Python CLI / MCP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.12.1/downloads/wide-web-search-v1.12.1/wide-web-search.pyz) · [SHA-256](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.12.1/downloads/wide-web-search-v1.12.1/SHA256SUMS.txt) · [GitHub files](https://github.com/hzh6767/ai-trend-portfolio/tree/releases/wide-web-search-v1.12.1/downloads/wide-web-search-v1.12.1)
 

@@ -9,12 +9,14 @@ from dataclasses import asdict, dataclass
 from urllib.parse import urlsplit
 
 from . import timeline
+from .adaptive import summarize as summarize_adaptive
 from .batches import reindex, research_context
 from .catalog import SOURCES, settings
 from .details import content, phrase, trace
 from .engine import Run
 from .feed_index import coverage as feed_coverage
 from .feed_index import reconcile
+from .focus import rerank
 from .headline_index import coverage as headline_coverage
 from .headline_index import publisher_coverage
 from .leads import summarize as summarize_leads
@@ -138,7 +140,7 @@ def _group(cfg: Settings, hits: list[dict], originals):
     return groups
 
 
-def _rank(terms: list[str], groups, sites) -> list[dict]:
+def _rank(cfg, terms: list[str], groups, sites, multiple):
     """Reciprocal rank fusion. Each source contributes at most once per URL."""
     results = []
     for link, records in groups.items():
@@ -229,14 +231,15 @@ def _rank(terms: list[str], groups, sites) -> list[dict]:
             }
         )
     # Diminish repeated hosts and repeated headlines. Every document remains available.
-    results.sort(key=lambda x: (-x["score"], x["id"]))
+    focus = rerank(cfg, terms, results, multiple=multiple)
+    results.sort(key=lambda x: (-x["display_score"], x["id"]))
     seen = Counter()
     repeats = Counter()
     for item in results:
         host = item["host"]
         key = title_key(item["title"])
-        factor = math.sqrt(1 + 0.32 * seen[host] + (repeats[key] if key else 0))
-        item["display_score"] = round(item["score"] / factor, 8)
+        factor = math.sqrt(1 + 0.20 * seen[host] + (2 * repeats[key] if key else 0))
+        item["display_score"] = round(item["display_score"] / factor, 8)
         repeats[key] += 1
         seen[host] += 1
     results.sort(key=lambda x: (-x["display_score"], x["id"]))
@@ -247,7 +250,7 @@ def _rank(terms: list[str], groups, sites) -> list[dict]:
         if key:
             item["same_title_as"] = first_titles.get(key, "")
             first_titles.setdefault(key, item["id"])
-    return results
+    return results, focus
 
 
 def _source_stats(cfg, rows, hits):
@@ -321,7 +324,8 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
     headlines = headline_coverage(metadata, hits)
     sitemaps = sitemap_coverage(metadata, hits)
     pdfs = pdf_coverage(metadata, hits)
-    results = _rank([q["text"] for q in terms], groups, sites)
+    multiple = len({term_key(c.topic) for c in originals.values()}) > 1
+    results, focus = _rank(cfg, [q["text"] for q in terms], groups, sites, multiple)
     details, detail_overflow = trace(
         cfg, terms, rows, hits, results, checklist=checklist, names=names,
     )
@@ -649,6 +653,7 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
         **({"collection": collection} if collection else {}),
         **({"date_search": date_search} if date_search else {}),
         "counts": counts,
+        "focus": focus,
         "details": details,
         "leads": leads,
         "term_coverage": coverage,
@@ -666,6 +671,11 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
         "unresolved_jobs": [x["key"] for x in partial],
         "boundary": "Counts describe this run. Total web recall is unknown. Search results, extracts and repeated URLs are leads, not proof.",
     }
+    adaptive = summarize_adaptive(rows, hits)
+    if adaptive:
+        audit["adaptive_search"] = adaptive
+    else:
+        audit.pop("adaptive_search", None)
     if pdfs:
         audit["pdf_coverage"] = pdfs
     else:

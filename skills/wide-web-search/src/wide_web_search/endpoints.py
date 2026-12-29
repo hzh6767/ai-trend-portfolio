@@ -7,7 +7,7 @@ import os
 from urllib.parse import urlencode
 
 from .catalog import SOURCES, configured
-from .model import CURSOR_SOURCES, RequestSpec, Task
+from .model import CURSOR_SOURCES, WIKI_OFFSETS, RequestSpec, Task
 from .transport import FetchError
 from .urls import safe_url
 from .windows import parameters
@@ -75,9 +75,9 @@ def request_for(task: Task, languages: tuple[str, ...]) -> RequestSpec:
             format="json",
             formatversion=2,
         )
-    if name in ("wikipedia", "wikinews"):
+    if name in WIKI_OFFSETS:
         endpoint = f"https://{lang}.{name}.org/w/api.php"
-        if name == "wikinews":
+        if WIKI_OFFSETS[name] == "sroffset":
             return get(
                 endpoint,
                 action="query",
@@ -115,6 +115,18 @@ def request_for(task: Task, languages: tuple[str, ...]) -> RequestSpec:
             **({"continue": task.cursor or offset} if page > 1 else {}),
             limit=n,
             format="json",
+        )
+    if name == "kocpc":
+        # One lookahead slot distinguishes a full final page from further
+        # matches. The next offset advances by n, so no article is skipped.
+        return get(
+            "https://www.kocpc.com.tw/wp-json/wp/v2/posts",
+            {"Accept": "application/json"},
+            search=q,
+            orderby="relevance",
+            per_page=n + 1,
+            offset=offset,
+            _fields="link,title,date",
         )
     if name == "bing-news":
         market = {

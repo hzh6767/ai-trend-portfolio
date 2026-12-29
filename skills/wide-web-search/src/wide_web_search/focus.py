@@ -1,0 +1,337 @@
+"""Local bilingual nearest-centroid ranking. Never discard a URL or infer verification."""
+
+from __future__ import annotations
+
+import math
+import re
+from collections import Counter
+from urllib.parse import urlsplit
+
+from .model import term_key
+
+# Small, inspectable seed documents. Shared terms (e.g. technology) get lower
+# weight. The second pass learns additional associations from this run only.
+_SEEDS = {
+    "business": (
+        "company corporation inc ltd corp multinational manufacturer brand computer "
+        "technology device products hardware smartphone mobile phone laptop tablet processor "
+        "chip silicon electronics earnings revenue stock market launch retailer automotive cars "
+        "公司 企业 企業 集团 集團 品牌 科技 产品 產品 手机 手機 电脑 電腦 发布 發表 智能 "
+        "数码 數位 设备 裝置 芯片 晶片 处理器 處理器 财报 財報 营收 營收 股价 股價 汽车 汽車"
+    ),
+    "nature": (
+        "animal mammal wildlife species habitat bird reptile snake edible tree plant "
+        "fruit crop orchard juice food farming agriculture botanical recipe nutrition "
+        "cultivar harvest garden organic vegetable seed yeast forest grain diet "
+        "水果 果实 果實 果树 果樹 果汁 果园 果園 果属 果屬 果族 植物 乔木 喬木 品种 品種 营养 營養 "
+        "种植 種植 农业 農業 栽培 采收 採收 食物 食品 食谱 食譜 热量 熱量 动物 動物 物种 物種 哺乳 爬行"
+    ),
+    "software": (
+        "programming language software operating system developer repository source code "
+        "framework compiler library package runtime database kernel script documentation "
+        "编程 編程 开发 開發 程式 语言 語言 软件 軟體 系统 系統 代码 代碼 开源 開源 数据库 資料庫 文档 文件"
+    ),
+    "culture": (
+        "novel literature poem book writer story song music singer film album movie "
+        "cinema television series band lyrics soundtrack game comic character fiction stories melody "
+        "小说 小說 文学 文學 歌曲 音乐 音樂 专辑 專輯 电影 電影 作品 电视剧 戲劇 动漫 動漫 乐队 樂團 游戏 遊戲 漫画 漫畫 八音 音盒 曲集"
+    ),
+    "media": (
+        "newspaper journalism tabloid magazine periodical press broadcaster journalist "
+        "日报 日報 报纸 報紙 周刊 週刊 杂志 雜誌 报社 報社 媒体 媒體 记者 記者"
+    ),
+    "places": (
+        "city village island mountain lake river railway station district town county "
+        "municipality province valley capital airport street geography "
+        "地名 城市 地区 地區 街道 车站 車站 铁路 鐵路 地铁 地鐵 捷運 机场 機場 岛屿 島嶼 河流 山脉 山脈"
+    ),
+    "science": (
+        "study research scientific experiment chemistry element planet metal physics "
+        "astronomy orbit satellite medical medicine analysis learning diffusion algorithm "
+        "model neural dataset theory quantum laboratory "
+        "科学 科學 研究 论文 論文 实验 實驗 化学 化學 元素 医学 醫學 物理 行星 天文 算法 模型 学习 學習"
+    ),
+    "people": (
+        "person surname born biography actor actress musician politician athlete scientist "
+        "professor businessman entrepreneur footballer player "
+        "人物 姓氏 出生 演员 演員 歌手 作家 传记 傳記 教授 球员 球員 企业家 企業家"
+    ),
+}
+SENSES = (*_SEEDS, "general")
+FOCUS = ("all", "recommended", "primary", "related", "other")
+_TOKENS = re.compile(r"[\u3400-\u9fff]+|[a-z0-9]{2,}")
+_SUFFIX = re.compile(r"(?:\s+(?:inc|corp|co|ltd|company|corporation)\.?|公司|集团|集團)$")
+_ACRONYM = re.compile(r"^([A-Z]{3,12}):\s")
+_INDEX = re.compile(
+    r"\bdisambiguation\b|\bmay (?:also )?refer to\s*:|消歧[义義]|可以?指(?:以下|下列)|可能(?:是指|指)[：:]"
+)
+# A longer legal name or newspaper title may be a different entity even
+# when the generic context (e.g. business) matches perfectly.
+_ORGANIZATION = re.compile(
+    r"[\u3400-\u9fff（）()]{0,18}?(?:有限(?:责任|責任)?公司|有限公司|日报|日報|周刊|週刊|报社|報社)"
+)
+_STOP = frozenset(
+    [
+        "is",
+        "to",
+        "of",
+        "as",
+        "on",
+        "or",
+        "by",
+        "the",
+        "an",
+        "and",
+        "in",
+        "for",
+        "with",
+        "from",
+        "at",
+        "it",
+        "that",
+        "are",
+        "this",
+        "was",
+        "be",
+    ]
+)
+
+
+def _tokens(text):
+    for word in _TOKENS.findall(text):
+        if word.isascii():
+            if word not in _STOP:
+                yield (
+                    word[:-1]
+                    if len(word) > 4 and word.endswith("s") and not word.endswith("ss")
+                    else word
+                )
+        else:
+            for i in range(len(word) - 1):
+                yield word[i : i + 2]
+
+
+def _unit(weights):
+    norm = math.sqrt(sum(x * x for x in weights.values())) or 1
+    return {k: v / norm for k, v in weights.items()}
+
+
+def _dot(left, right):
+    return sum(v * right.get(k, 0) for k, v in left.items())
+
+
+def _fit():
+    samples = {k: Counter(_tokens(text)) for k, text in _SEEDS.items()}
+    counts = Counter(t for sample in samples.values() for t in sample)
+    idf = {t: math.log((1 + len(samples)) / (1 + n)) for t, n in counts.items()}
+    return idf, {k: _unit({t: idf[t] for t in doc}) for k, doc in samples.items()}
+
+
+_IDF, _PROTOTYPES = _fit()
+
+
+def _classify(words, feedback=None):
+    features = _unit({k: _IDF[k] * math.sqrt(v) for k, v in words.items() if k in _IDF})
+    local = _unit(words) if feedback else {}
+    scores = {
+        k: _dot(features, proto) + 0.65 * _dot(local, feedback[k])
+        if feedback and k in feedback
+        else _dot(features, proto)
+        for k, proto in _PROTOTYPES.items()
+    }
+    first, second = sorted(scores, key=scores.get, reverse=True)[:2]
+    if scores[first] < 0.04 or scores[first] - scores[second] < 0.008:
+        return "general", 0.0
+    return first, round(scores[first], 4)
+
+
+def _matches(text, terms):
+    for q in terms:
+        if q.isascii() and q:
+            if re.search(r"(?<![a-z0-9])" + re.escape(q) + r"(?![a-z0-9])", text):
+                return True
+        elif q and q in text:
+            return True
+    return False
+
+
+def _features(item, terms, excluded, language):
+    title = term_key(item["title"])
+    excerpt = term_key(item["snippet"][:700])
+    site = bool(item["website_for"])
+    label = title.split(" · ", 1)[0] if site else title
+    exact = label in terms or _SUFFIX.sub("", label) in terms
+    index = bool(_INDEX.search(title) or _INDEX.search(excerpt[:210]))
+    compound = not exact and any(
+        _ORGANIZATION.match(title, title.index(name) + len(name))
+        for name in terms
+        if name and name in title
+    )
+    if index:
+        exact = False
+    heading = _matches(title, terms)
+    mention = heading or _matches(excerpt, terms)
+    words = Counter(_tokens(title))
+    words.update(words.copy())
+    words.update(_tokens(excerpt))
+    for word in excluded:
+        words.pop(word, None)
+    sense, confidence = _classify(words)
+    if exact and _SUFFIX.search(label):
+        sense = "business"
+    root = urlsplit(item["url"]).path.strip("/").lower()
+    locale = language.split("-")[0]
+    local = locale == "zh" and (
+        item["host"].endswith((".cn", ".tw", ".hk")) or root in {"cn", "tw", "hk"}
+    )
+    native = locale == "zh" and bool(re.search(r"[\u3400-\u9fff]", title))
+    acronym = _ACRONYM.match(item["title"])
+    return dict(
+        words=words,
+        sense=sense,
+        similarity=confidence,
+        exact=exact,
+        heading=heading,
+        mention=mention,
+        native=native,
+        index=index,
+        compound=compound,
+        site=site,
+        local=local,
+        root=not root,
+        acronym=bool(acronym and term_key(acronym[1]) in terms),
+    )
+
+
+def _feedback(results, features):
+    """Bounded pseudo-relevance feedback from unambiguous subject headings."""
+    prototypes = {}
+    sources = {}
+    for r, f in zip(results, features, strict=True):
+        sense = f["sense"]
+        if f["exact"] and not f["site"] and sense != "general":
+            sources.setdefault(sense, set()).add(r["host"])
+            model = prototypes.setdefault(sense, Counter())
+            model.update(_unit(f["words"]))
+    # Many minor homonyms from one catalog should not outweigh a subject
+    # represented on several hosts. Leave all senses available as filters.
+    supported = {k for k, hosts in sources.items() if len(hosts) > 1}
+    return {
+        k: _unit(dict(v.most_common(96)))
+        for k, v in prototypes.items()
+        if not supported or k in supported
+    }
+
+
+def _related_terms(results, features, active):
+    """Vocabulary shared by at least three hosts. May rescue, never promote to primary."""
+    hosts = {}
+    for r, f in zip(results, features, strict=True):
+        if f["heading"] and not f["index"] and not f["compound"] and f["sense"] in active:
+            for token in f["words"]:
+                if token not in _IDF and not token.isdigit():
+                    hosts.setdefault(token, set()).add(r["host"])
+    return {word for word, names in hosts.items() if len(names) >= 3}
+
+
+def rerank(cfg, terms, results, *, multiple=False):
+    """Score the entire set before host diversity. Preserve the original RRF score."""
+    names = tuple(dict.fromkeys(term_key(s) for s in terms if s))
+    excluded = set(_tokens(" ".join(names))) - _IDF.keys()
+    intent = "general" if multiple else _classify(Counter(_tokens(term_key(cfg.topic))))[0]
+    # A qualifier may occur separately from the subject ("Orion company").
+    # Only split explicit qualifiers, keeping the full query for exact titles.
+    data = [_features(r, names, excluded, cfg.languages[0]) for r in results]
+    if intent != "general" and not multiple:
+        subject = " ".join(word for word in term_key(cfg.topic).split() if word not in _IDF)
+        if subject == term_key(cfg.topic):
+            subject = re.sub(
+                r"[\u3400-\u9fff]{2}$", lambda m: "" if m[0] in _IDF else m[0], subject
+            ).strip()
+        if len(subject) >= 2 and subject not in names:
+            for item, f in zip(results, data, strict=True):
+                f["heading"] |= _matches(term_key(item["title"]), [subject])
+                f["mention"] |= f["heading"] or _matches(term_key(item["snippet"]), [subject])
+    feedback = _feedback(results, data)
+    active = {intent} if intent != "general" else set(feedback)
+    # The entity description may be the only available subject heading.
+    if intent == "general":
+        active.update(
+            x["sense"] for x in data if x["site"] and x["exact"] and x["sense"] != "general"
+        )
+    shared = _related_terms(results, data, active)
+    domains = {
+        r["host"]: f["sense"]
+        for r, f in zip(results, data, strict=True)
+        if f["site"] and f["exact"] and f["sense"] in active
+    }
+    for r, f in zip(results, data, strict=True):
+        sense, sim = f["sense"], f["similarity"]
+        if not f["exact"] and feedback:
+            sense, sim = _classify(f["words"], feedback)
+        signals = []
+        if f["exact"]:
+            signals.append("subject")
+        elif f["heading"]:
+            signals.append("title")
+        elif f["mention"]:
+            signals.append("excerpt")
+        if f["index"]:
+            sense, sim = "general", 0.0
+        elif r["host"] in domains:
+            sense = domains[r["host"]]
+            signals.append("entity_domain")
+        aligned = sense in active
+        if aligned:
+            signals.append("intent" if intent != "general" else "context")
+        conflict = active and sense not in active and sense != "general"
+        if f["index"] or (f["compound"] and not conflict):
+            signals.append("disambiguation" if f["index"] else "qualified_name")
+            level = "related"
+        elif not active or multiple:
+            level = "primary" if f["heading"] or f["site"] else "related"
+        elif f["acronym"] and not aligned:
+            level = "other"
+            signals.append("acronym")
+        elif not f["mention"] and r["host"] not in domains:
+            level = "related" if aligned or r["matched"] or r.get("pdf") else "other"
+        elif conflict:
+            level = (
+                "other"
+                if intent != "general" or sense in {"media", "culture", "places", "people"}
+                else "related"
+            )
+            signals.append("different_context")
+        elif f["exact"] or (aligned and (f["heading"] or r["host"] in domains)):
+            level = "primary"
+        else:
+            level = "related"
+        if level == "other" and not f["mention"] and len(shared.intersection(f["words"])) >= 2:
+            signals.append("shared_context")
+            level = "related"
+        factor = {"primary": 1.5, "related": 0.9, "other": 0.32}[level]
+        if f["exact"] and (aligned or not active):
+            factor *= 1.55
+        if aligned:
+            factor *= 1.1 + min(sim, 0.35)
+        if not r["snippet"] and not f["site"]:
+            signals.append("title_only")
+            factor *= 0.84
+        if f["native"]:
+            factor *= 1.22
+        if f["site"] and f["exact"]:
+            factor *= 1.6 if f["local"] else 1.2 if f["root"] else 0.62
+            if f["local"]:
+                signals.append("local_site")
+        if "wikidata" in r["sources"] and not f["site"]:
+            factor *= 0.70
+        r["focus"] = {"level": level, "sense": sense, "signals": signals, "similarity": sim}
+        r["display_score"] = r["score"] * factor
+    inferred = "unknown" if not active else next(iter(active)) if len(active) == 1 else "mixed"
+    return {
+        "intent": inferred,
+        "basis": "query" if intent != "general" else "headings" if active else "unknown",
+        "contexts": sorted(active),
+        "levels": dict(Counter(r["focus"]["level"] for r in results)),
+        "senses": dict(Counter(r["focus"]["sense"] for r in results)),
+    }
