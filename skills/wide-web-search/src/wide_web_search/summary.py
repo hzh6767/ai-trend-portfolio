@@ -14,7 +14,7 @@ from .timeline import compact
 def page(
     doc: Research, limit=10, offset=0, match="", detail="", *,
     batch="", change="", window="", publication="", window_only=False, window_change="",
-    feed="", feed_change="", headline="", sitemap="", publisher_group="", focus="all", sense="",
+    feed="", feed_change="", headline="", sitemap="", publisher_group="", focus="all", sense="", distinct=False,
 ) -> dict:
     if focus not in FOCUS or (sense and sense not in SENSES):
         raise ValueError("unknown focus or sense")
@@ -63,6 +63,12 @@ def page(
         return any(matching_hit(doc.hits[index - 1]) for index in row["hits"])
 
     rows = [row for row in doc.results if matches(row)]
+    if distinct:
+        # Filter first so the only relevant copy is never lost.
+        representatives = {}
+        for row in rows:
+            representatives.setdefault(row.get("same_content_as", row["id"]), row)
+        rows = list(representatives.values())
     fields = (
         "id",
         "title",
@@ -85,7 +91,8 @@ def page(
         item["observations"] = len(row["hits"])
         if row.get("pdf"):
             item.update(pdf=row["pdf"], page=row["page"])
-        for key in ("focus", "metadata_only", "feed", "headline", "sitemap", "publisher_group"):
+        for key in ("focus", "metadata_only", "feed", "headline", "sitemap", "publisher_group",
+                    "content_group", "same_content_as"):
             if row.get(key):
                 item[key] = row[key]
         if "batches" in row:
@@ -121,13 +128,24 @@ def page(
     }
 
 
+def diagnostics(a, *, full=False):
+    fields = {k: a[k] for k in ("focus", "adaptive_search", "routing", "history") if k in a}
+    if a.get("semantic"):
+        fields["semantic"] = {k: v for k, v in a["semantic"].items() if k != "scores"}
+    if a.get("corroboration"):
+        fields["corroboration"] = {
+            k: v for k, v in a["corroboration"].items() if full or k != "checks"
+        }
+    return fields
+
+
 def summary(doc: Research, limit=10) -> dict:
     a = doc.audit
     return {
         "topic": a["settings"]["topic"],
         "finished": a["finished"],
         "counts": a["counts"],
-        **{key: a[key] for key in ("focus", "adaptive_search") if key in a},
+        **diagnostics(a),
         **({"collection": a["collection"]} if a.get("collection") else {}),
         **({"date_search": compact(a["date_search"])} if a.get("date_search") else {}),
         "terms": a["terms"],

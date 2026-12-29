@@ -6,7 +6,7 @@
 
 ## 三分钟上手
 
-下载 [wide-web-search-1.13.0.zip](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.13.0/downloads/wide-web-search-v1.13.0/wide-web-search-1.13.0.zip)，解压后进入 `wide-web-search`。也可以直接进入本仓库的 `skills/wide-web-search`。
+下载 [wide-web-search-1.14.0.zip](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.14.0/downloads/wide-web-search-v1.14.0/wide-web-search-1.14.0.zip)，解压后进入 `wide-web-search`。也可以直接进入本仓库的 `skills/wide-web-search`。
 
 ~~~sh
 python scripts/search.py demo --out research/demo
@@ -15,7 +15,7 @@ python scripts/search.py search "月球探测" --alias "lunar exploration" --sit
 
 第一条命令用虚构数据生成离线示例。第二条会把公开检索词发给所选服务。打开输出目录里的 **report.html**，可以筛选来源、展开原始摘要、查找弱相关线索，或者切换到“搜索记录”看哪些查询失败了。报告自带中英文界面，可以离线打开。
 
-也可以直接使用 [单文件程序 wide-web-search.pyz](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.13.0/downloads/wide-web-search-v1.13.0/wide-web-search.pyz)。下载后建议核对 [SHA-256 校验值](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.13.0/downloads/wide-web-search-v1.13.0/SHA256SUMS.txt)。
+也可以直接使用 [单文件程序 wide-web-search.pyz](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.14.0/downloads/wide-web-search-v1.14.0/wide-web-search.pyz)。下载后建议核对 [SHA-256 校验值](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.14.0/downloads/wide-web-search-v1.14.0/SHA256SUMS.txt)。
 
 ~~~sh
 python wide-web-search.pyz search "詹姆斯·韦伯太空望远镜" --alias "James Webb Space Telescope" --mode exhaustive --out research/webb
@@ -280,6 +280,21 @@ python scripts/search.py mentions research/demo "2025-07-03" --dates exact --top
 每条结果都指出命中的标题、摘要或摘录。指定 `--also` 时，词语必须出现在同一条记录中。可以只查 `--scope quote` 保存的摘录。默认保留同月同日但年份不明或不同的线索，标为 `date_review`。用 `--dates exact` 限制到有准确命中的字段。需要翻页时，把 `next_offset` 的值传给 `--offset`。
 
 在网页报告中点选细节，卡片会显示包含该词的记录及原始链接。再选来源时，两个条件须在同一条记录里成立。一个网址可能对应多条不同的摘要，可以展开逐条核对。
+
+## 继续搜索，核对新证据
+
+已有一份或多份同主题报告时，使用 `update` 预览可复用的查询，再把增量写入新目录。请使用自己生成或已经审核过检索范围的报告。搜索会发送其中的公开主题和别名。
+
+~~~sh
+python scripts/search.py update research/moon --alias "月球勘探" --budget 12 --dry-run
+python scripts/search.py update research/moon --alias "月球勘探" --budget 12 --out research/moon-next
+python scripts/search.py inspect research/moon-next --distinct --json
+~~~
+
+- 默认复用成功页和空页。`--refresh` 允许重查，用于核对内容变化。下一次可直接对 `research/moon-next` 运行 `update`。只想离线合并多轮结果时使用 `combine`。
+- 深度模式先观察各来源返回的相关网址及主机数量，再调整剩余请求。发现足够明确的子主题时，最多递归检索 2 次，另可为失败的查询补查 1 次。穷尽模式上限分别为 4 和 2。请求、重试和补查共用原预算。
+- HTML 报告能按相似内容折叠转载，查看跨来源的数值、日期或表述差异。保留全部网址和命中，便于回到每份原始材料核实。
+- 默认使用本轮词汇向量。需要跨语言语义排序时可加 `--encoder DIR`，在本机运行 384 维多语言 MiniLM。[模型安装](references/integration.md#local-sentence-encoder)与[增量、去重和核查口径](references/formats.md)。
 
 ## 同名主题怎么查
 

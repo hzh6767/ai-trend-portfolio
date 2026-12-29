@@ -7,7 +7,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import __version__
+from . import __version__, semantic
 from .analysis import analyze
 from .batches import CONTRIBUTIONS, selection
 from .catalog import settings, source_list
@@ -91,6 +91,7 @@ def parser():
         ("feed-items", "Inspect saved feed entries, including omissions and reasons offline"),
         ("feeds", "Check selected publisher feeds or local RSS, Atom and JSON Feed files"),
         ("merge", "Add native-search results or excerpts from JSONL offline"),
+        ("update", "Reuse earlier search pages, fetch gaps and fuse evidence in a new folder"),
         ("combine", "Unify saved searches offline, retaining evidence from every run"),
         ("inspect", "Filter saved results or inspect the complete provenance for one ID offline"),
         ("windows", "Check date-filtered searches and returned metadata offline"),
@@ -103,6 +104,8 @@ def parser():
         ("mcp", "Serve read-only MCP tools over stdio"),
     ):
         cmd = cmds.add_parser(operation, help=description, description=description)
+        if operation in ("search", "rebuild", "combine", "update", "mcp", "explore"):
+            cmd.add_argument("--encoder", type=Path, help="Verified local multilingual MiniLM folder")
         if operation == "mcp":
             cmd.add_argument(
                 "--allow-provider",
@@ -362,8 +365,18 @@ def parser():
             )
         if operation in ("verify", "rebuild"):
             cmd.add_argument("run", type=Path)
-        if operation in ("search", "explore", "demo", "merge", "read", "feeds", "headlines", "sitemaps", "rebuild", "combine"):
+        if operation in ("search", "explore", "demo", "merge", "read", "feeds", "headlines", "sitemaps", "rebuild", "combine", "update"):
             output_options(cmd)
+        if operation == "update":
+            cmd.add_argument("runs", nargs="+", type=Path, help="Verified previous reports, oldest first")
+            cmd.add_argument("--dry-run", action="store_true", help="Estimate without network or output files")
+            cmd.add_argument("--refresh", action="store_true", help="Reissue successful lookups too")
+            cmd.add_argument("--alias", dest="aliases", action="append", default=[])
+            cmd.add_argument("--detail", dest="details", action="append", default=[])
+            cmd.add_argument("--sources", type=csv_values)
+            cmd.add_argument("--budget", type=int)
+            cmd.add_argument("--pages", type=int)
+            cmd.add_argument("--verbose", action="store_true")
         if operation == "combine":
             cmd.add_argument("runs", nargs="+", type=Path, help="Saved searches in comparison order")
         if operation == "merge":
@@ -421,6 +434,7 @@ def parser():
                 default="",
                 help="Only results mentioning a checklist detail in their content",
             )
+            cmd.add_argument("--distinct", action="store_true", help="One matching URL per content group")
             cmd.add_argument("--focus", choices=FOCUS, default="all",
                              help="Filter ranked URLs. recommended excludes the other group")
             cmd.add_argument("--sense", choices=SENSES, default="", help="Filter by inferred context")
@@ -872,7 +886,7 @@ def execute(args):
         if not 1 <= args.top <= 100 or args.offset < 0:
             raise UsageError("use a nonnegative offset and --top in 1..100")
         doc = load(args.run)
-        if args.result_id and (args.detail or args.match or args.sense or args.focus != "all"):
+        if args.result_id and (args.detail or args.match or args.sense or args.distinct or args.focus != "all"):
             raise UsageError("use either --id or the filtering options")
         if args.result_id:
             accepts = selection(
@@ -889,6 +903,7 @@ def execute(args):
         else:
             result = page(
                 doc, args.top, args.offset, args.match, args.detail, focus=args.focus, sense=args.sense,
+                distinct=args.distinct,
                 batch=args.batch, change=args.change,
                 window=args.window, publication=args.publication, window_only=args.window_only,
                 window_change=args.window_change, feed=args.feed, feed_change=args.feed_change,
@@ -961,11 +976,23 @@ def execute(args):
         )
         doc = analyze(run)
     else:
-        if command in ("headlines", "sitemaps", "feeds", "read", "pdfs") and folder.exists() and (
+        if command == "update":
+            from . import history
+
+            options = {k: getattr(args, k) for k in (
+                "aliases", "details", "sources", "pages", "budget", "refresh"
+            )}
+            if args.dry_run:
+                plan = history.preview(args.runs, **options)
+                print(encoded(plan, pretty=not args.json))
+                return 0
+        if command in ("headlines", "sitemaps", "feeds", "read", "pdfs", "update") and folder.exists() and (
             not folder.is_dir() or any(folder.iterdir())
         ):
             raise UsageError("output directory is not empty")
-        if command == "rebuild":
+        if command == "update":
+            doc = history.update(args.runs, progress=progress if args.verbose else None, **options)
+        elif command == "rebuild":
             doc = load(args.run)
         elif command == "combine":
             from .combine import combine
@@ -1043,6 +1070,18 @@ def execute(args):
         print(
             f"{info['topic']} · {c['urls']} URLs · {c['hosts']} hosts · {c['unresolved']} unresolved tasks"
         )
+        if update := info.get("history"):
+            print(f"Update · {update['reused']} reused · {update['attempts']} requests · "
+                  f"{update['new_urls']} new URLs · {update['updated_urls']} updated")
+        if vector := info.get("semantic"):
+            print(f"MiniLM · {vector['scored']} scored · {vector['unscored']} unscored")
+        if review := info.get("corroboration"):
+            print(f"Content · {review['distinct']} distinct · {review['copies']} likely copies · "
+                  f"{review['conflicts']} differences to check")
+        if route := info.get("routing"):
+            for key in ("recursive", "compensation"):
+                part = route[key]
+                print(f"{key} · {part['attempts']} requests · {part['new_urls']} new URLs")
         if focus := info.get("focus"):
             print(f"Focus · {focus['intent']} · {focus['levels']}")
         if adaptive := info.get("adaptive_search"):
@@ -1133,7 +1172,9 @@ def main(argv=None) -> int:
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     try:
-        return execute(parser().parse_args(argv))
+        args = parser().parse_args(argv)
+        with semantic.activate(getattr(args, "encoder", None)):
+            return execute(args)
     except KeyboardInterrupt:
         if "explore" in argv[:1]:
             print("Interrupted. For publisher work use explore --from with the last verified "

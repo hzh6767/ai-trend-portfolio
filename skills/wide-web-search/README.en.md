@@ -6,7 +6,7 @@ Research public information in several languages, preserve every observation tha
 
 ## Start with a local example
 
-Extract [the 1.13.0 skill ZIP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.13.0/downloads/wide-web-search-v1.13.0/wide-web-search-1.13.0.zip) or enter `skills/wide-web-search` in this repository. Run these commands from that directory.
+Extract [the 1.14.0 skill ZIP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.14.0/downloads/wide-web-search-v1.14.0/wide-web-search-1.14.0.zip) or enter `skills/wide-web-search` in this repository. Run these commands from that directory.
 
 ~~~sh
 python scripts/search.py demo --out research/demo
@@ -25,7 +25,21 @@ python scripts/search.py inspect research/moon --match nasa --json
 python scripts/search.py search --resume research/moon --pages 4 --budget 60 --json
 ~~~
 
-For the [standalone archive](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.13.0/downloads/wide-web-search-v1.13.0/wide-web-search.pyz) replace `python scripts/search.py` with `python wide-web-search.pyz`. A wheel or `python -m pip install .` also installs the `wide-web-search` command.
+For the [standalone archive](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.14.0/downloads/wide-web-search-v1.14.0/wide-web-search.pyz) replace `python scripts/search.py` with `python wide-web-search.pyz`. A wheel or `python -m pip install .` also installs the `wide-web-search` command.
+
+## Reuse a previous search
+
+~~~sh
+python scripts/search.py update research/moon --alias "lunar missions" --budget 12 --dry-run
+python scripts/search.py update research/moon --alias "lunar missions" --budget 12 --out research/moon-next
+python scripts/search.py inspect research/moon-next --distinct --json
+~~~
+
+Use trusted reports. `update` can fuse several inputs, reuse successful and empty pages, and check missing work under a fresh budget. Pass `--refresh` to check for changes. Use the output as the next input. `combine` remains entirely offline.
+
+Deep and exhaustive runs measure source yield before scheduling more work. They may follow one extra layer of specific topic labels and redirect failed queries to responsive providers within the same budget. The report flags likely republications and comparable statements that warrant a closer look. Follow the original citations before deciding which source to trust.
+
+For optional cross-language neural reranking see [local sentence encoder](references/integration.md#local-sentence-encoder). The standard CLI continues to work without a model installation.
 
 ## Explore ambiguous names
 

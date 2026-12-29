@@ -9,7 +9,7 @@ from dataclasses import asdict, dataclass, replace
 from heapq import heapify, heappop, heappush
 from pathlib import Path
 
-from . import adaptive
+from . import adaptive, routing
 from .catalog import SOURCES, configured
 from .details import missing_queries
 from .endpoints import request_for
@@ -100,6 +100,12 @@ class Scheduler:
             self.cache.save(row)
         if self.progress:
             self.progress(row)
+
+    def unavailable(self):
+        return {
+            s for s in self.cfg.sources if service(s) in self.stopped
+            or self.available.get(service(s), 0) >= self.deadline
+        }
 
     def skip(self, job, reason):
         if job.key in self.previous and self.attempts[job.key]:
@@ -378,24 +384,45 @@ def search(
         ]
         leads = unique([*chosen, *discover(cfg, primary)])[:automatic_limit(cfg)]
         extra = angles(cfg, terms, dominant) + alternatives(cfg, leads)
-        unavailable = {
-            s for s in cfg.sources if service(s) in scheduler.stopped
-            or scheduler.available.get(service(s), 0) >= scheduler.deadline
-        }
-        probes = adaptive.propose(cfg, primary, unavailable)
+        probes = adaptive.propose(cfg, primary, scheduler.unavailable())
         extra.extend(probes)
         if cache:
             cache.retain(terms, extra)
             if resume:
                 extra = adaptive.retain(cfg, extra, probes, cache, time.time())
+        saved = [q for q in extra if q.angle in routing.KINDS]
+        extra = [q for q in extra if q.angle not in routing.KINDS]
         priority = missing_queries(cfg, primary)
         base_keys = {j.key for j in initial}
         later = [j for j in tasks(cfg, terms, extra, priority) if j.key not in base_keys]
         completed = cache.completed if cache and resume else None
         directory = websites(cfg, primary, completed=completed)
-        scheduler.phase(directory + [j for j in later if j.key not in scheduler.rows], pool)
+        pending = directory + [j for j in later if j.key not in scheduler.rows]
+        routed = []
+        if routing.limits(cfg)["recursive"]:
+            sample, pending = routing.allocate(cfg, primary, pending, cfg.budget - scheduler.used)
+            scheduler.phase(sample, pool)
+            # Use plan order, not completion order, as the tie-breaker for evidence.
+            observed = [scheduler.rows[j.key] for j in [*initial, *early, *sample]]
+            routed = routing.route(
+                cfg, observed, initial + directory + later, scheduler.unavailable(),
+                saved, cache, time.time(),
+            )
+            extra.extend(j.question for j in routed)
+            if cache and routed:
+                # Keep the original evidence if new first pages change the ranking.
+                cache.retain(terms.copy(), extra.copy())
+            for stage, jobs in (("survey", initial), ("sample", [*early, *sample])):
+                for job in jobs:
+                    scheduler.rows[job.key]["route"] = stage
+        scheduler.phase([*routed, *pending], pool)
+        if routing.limits(cfg)["recursive"]:
+            for job in pending:
+                scheduler.rows[job.key]["route"] = "remaining"
+            for job in routed:
+                scheduler.rows[job.key]["route"] = job.question.angle
         # Keep the report independent of which tasks ran early on this pass.
-        plan = initial + directory + later
+        plan = initial + directory + later + routed
         if {task.key for task in plan} != scheduler.rows.keys():
             raise RuntimeError("inconsistent search task inventory")
     return Run(

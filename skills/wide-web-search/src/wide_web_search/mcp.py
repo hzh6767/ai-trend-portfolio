@@ -33,7 +33,7 @@ from .sitemap_index import FILTERS as SITEMAP_FILTERS
 from .sitemap_index import item_page as sitemap_page
 from .sitemaps import from_snapshots as sitemap_snapshots
 from .storage import encoded
-from .summary import page, summary
+from .summary import diagnostics, page, summary
 from .timeline import window_page
 from .windows import DATE_WINDOWS
 
@@ -252,6 +252,7 @@ def tools(allowed):
             "Read or filter a previous result set in this session without new requests.",
             {
                 **run, **filters, **headline, **sitemap,
+                "distinct": {"type": "boolean", "description": "Keep the first matching URL per content group"},
                 "focus": {"type": "string", "enum": list(FOCUS)},
                 "sense": {"type": "string", "enum": list(SENSES)},
                 "detail": string(120),
@@ -446,7 +447,7 @@ class Session:
             return {
                 "run_id": run_id,
                 "source_stats": a["source_stats"],
-                **{key: a[key] for key in ("focus", "adaptive_search") if key in a},
+                **diagnostics(a, full=True),
                 **({"collection": a["collection"]} if a.get("collection") else {}),
                 "term_coverage": a["term_coverage"],
                 "details": a["details"],

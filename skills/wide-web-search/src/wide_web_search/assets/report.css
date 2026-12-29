@@ -29,6 +29,8 @@ a:hover{color:#003b6c;text-decoration:underline}
 .metric strong{font:620 clamp(23px,3vw,34px)/1.3 var(--mono);letter-spacing:-1.7px}
 .metric span,.caution,.note,.meta,#current,footer,.pages{color:var(--text);font-size:13px}
 .caution{margin-top:22px}
+#extraMetrics:not([hidden]){font-variant-numeric:tabular-nums;overflow-wrap:anywhere;margin:18px 0 0}
+#extraMetrics:not([hidden])+.caution{margin-top:6px}
 #checklist{padding:16px 0 22px;border-top:1px solid var(--rule)}
 #detailList{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:9px}
 #detailList button{text-align:left;overflow-wrap:anywhere;display:grid;align-content:start;gap:3px;padding:11px 13px}
@@ -72,6 +74,13 @@ nav button[aria-pressed=true]{font-weight:700;color:var(--sea);border-color:var(
 input{flex:1 1 235px}
 select{max-width:100%;flex:0 1 190px}
 #current{margin:12px 0;overflow-wrap:anywhere}
+#corroboration{margin:10px 0 14px;padding:11px 14px;background:white;border:1px solid var(--rule);border-radius:9px;overflow-wrap:anywhere}
+#corroboration .note{margin:6px 0}
+#compareTotals{font-weight:650;color:var(--sea)}
+#comparisons details{border-top:1px solid var(--rule);padding:8px 0;font-size:14px}
+#comparisons .sides{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(235px,100%),1fr));gap:8px;margin-top:8px}
+#comparisons .sides>div{padding:10px 12px;min-width:0;background:var(--paper);border-left:3px solid var(--rule)}
+#comparisons .sides a{display:block;margin:4px 0}
 #focusScope{margin:12px 0 14px}
 .focusTools,#focusLevels,.focusNote{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .focusTools{gap:8px 12px}

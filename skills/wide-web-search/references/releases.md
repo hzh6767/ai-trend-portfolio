@@ -1,4 +1,28 @@
-# Wide Web Search 1.13.0
+# Wide Web Search 1.14.0
+
+[Skill ZIP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.14.0/downloads/wide-web-search-v1.14.0/wide-web-search-1.14.0.zip) · [Python CLI / MCP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.14.0/downloads/wide-web-search-v1.14.0/wide-web-search.pyz) · [SHA-256](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.14.0/downloads/wide-web-search-v1.14.0/SHA256SUMS.txt) · [GitHub files](https://github.com/hzh6767/ai-trend-portfolio/tree/releases/wide-web-search-v1.14.0/downloads/wide-web-search-v1.14.0)
+
+## 多轮搜索与证据核对
+
+- `update` 融合多份已验证的历史报告，复用成功查询和空页。先用 `--dry-run` 看计划，需要重查旧内容时加 `--refresh`。
+- 首轮结果决定后续请求分配。可跟进一层有出处的子主题，失败后尝试其他已选的可用来源。请求上限仍然有效。
+- `inspect --distinct` 和 HTML 报告能折叠疑似转载，交叉核查列出需要比较的数字、日期与措辞。请回到原文确认上下文和独立性。
+- 默认使用本地词汇信号。可选 `--encoder` 启用 384 维多语言 MiniLM。模型文件和推理依赖需单独安装。旧版报告可以离线重排。
+
+## Offline example
+
+Use Python 3.10 or newer. The demo creates fictional data. Preview reuse without contacting providers, then check the report files.
+
+~~~sh
+python wide-web-search.pyz demo --publisher-rounds 5 --out research/round-demo --json
+python wide-web-search.pyz inspect research/round-demo --distinct --json
+python wide-web-search.pyz update research/round-demo --dry-run --json
+python wide-web-search.pyz verify research/round-demo --json
+~~~
+
+---
+
+## Previous release · 1.13.0
 
 [Skill ZIP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.13.0/downloads/wide-web-search-v1.13.0/wide-web-search-1.13.0.zip) · [Python CLI / MCP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.13.0/downloads/wide-web-search-v1.13.0/wide-web-search.pyz) · [SHA-256](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.13.0/downloads/wide-web-search-v1.13.0/SHA256SUMS.txt) · [GitHub files](https://github.com/hzh6767/ai-trend-portfolio/tree/releases/wide-web-search-v1.13.0/downloads/wide-web-search-v1.13.0)
 

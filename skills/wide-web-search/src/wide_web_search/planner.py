@@ -7,7 +7,7 @@ from collections import Counter
 from dataclasses import replace
 from datetime import date, timedelta
 
-from . import adaptive, windows
+from . import adaptive, routing, windows
 from .catalog import SOURCES
 from .details import targets
 from .leads import KINDS, LEAD_ANGLES, automatic_limit
@@ -278,7 +278,7 @@ def tasks(cfg: Settings, terms: list[Question], extra: list[Question], priority=
     for job in dated:
         plan.setdefault(job.key, job)
     for q in extra:
-        if q.angle in LEAD_ANGLES or q.angle == "adaptive":
+        if q.angle in LEAD_ANGLES or q.angle == "adaptive" or q.angle in routing.KINDS:
             continue
         if q.angle == "detail":
             for name in channels:
@@ -341,6 +341,7 @@ def preview(cfg: Settings) -> dict:
         "opening_tasks": opening_size(cfg),
         "automatic_lead_limit": automatic_limit(cfg),
         "adaptive_task_limit": adaptive.limit(cfg),
+        "routing_limits": routing.limits(cfg),
         "details": [
             dict(text=t.text, origin=t.origin, query=t.query, lang=t.lang) for t in targets(cfg)[0]
         ],

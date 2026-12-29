@@ -144,6 +144,26 @@ def markdown(doc: Research) -> str:
             f"延伸 {levels.get('related', 0)} · 弱相关 {levels.get('other', 0)}。"
             "分类可能有误，可在 HTML 报告中查看全部网址。", "",
         ]
+    if stats := a.get("corroboration"):
+        lines[-2:-2] = [
+            f"疑似转载 {stats['copies']} 个，按内容折叠后 {stats['distinct']} 个。"
+            f"发现 {stats['conflicts']} 处差异，需核对原始材料和统计口径。", "",
+        ]
+    if route := a.get("routing"):
+        for kind, title in (("recursive", "递归检索"), ("compensation", "失败补查")):
+            run = route[kind]
+            lines[-2:-2] = [
+                f"{title}使用 {run['attempts']} 次请求，带回 {run['new_urls']} 个常规任务未发现的网址。", "",
+            ]
+    if update := a.get("history"):
+        lines[-2:-2] = [
+            f"本轮复用 {update['reused']} 项，新增 {update['new_urls']} 个网址，"
+            f"另有 {update['updated_urls']} 个旧网址出现新记录。", "",
+        ]
+    if semantic := a.get("semantic"):
+        lines[-2:-2] = [
+            f"本地 MiniLM 模型已为 {semantic['scored']} 个网址计算语义相似度。", "",
+        ]
     if adaptive := a.get("adaptive_search"):
         lines[-2:-2] = [
             f"自动补搜使用 {adaptive['attempts']} 次请求，新增 {adaptive['new_urls']} 个网址。", "",

@@ -12,6 +12,7 @@ from .catalog import settings
 from .exchange import load
 from .integrity import CORE, MANIFEST
 from .model import VERSION, short_id, unique, utc
+from .semantic import REVISION
 from .storage import read_json
 
 
@@ -34,10 +35,15 @@ def combine_documents(inputs) -> Research:
     terms, followups = {}, {}
     checks, headlines, map_checks, maps, visits = [], [], [], [], []
     pdf_reads = []
+    vector_scores = {}
     input_count = 0
     for doc, files in inputs:
         input_count += 1
         audit = doc.audit
+        # Score IDs bind both the exact query set and the representative text.
+        # assemble() discards stale IDs and avoids single-query bias across topics.
+        if (vector := audit.get("semantic")) and vector["revision"] == REVISION:
+            vector_scores.update(vector["scores"])
         incoming = audit.get("batches")
         if not incoming:
             token = short_id(files or [doc.audit, doc.hits], 64)
@@ -100,6 +106,8 @@ def combine_documents(inputs) -> Research:
         **({"sitemap_checks": map_checks} if map_checks else {}),
         **({"demo": True} if any(r.get("demo") for r in batches) else {}),
     }
+    if vector_scores:
+        metadata["semantic"] = {"revision": REVISION, "scores": vector_scores}
     return assemble(cfg, metadata, hits)
 
 

@@ -5,6 +5,17 @@
   const cfg = a.settings, c = a.counts, stats = a.source_stats;
   const capped = new Set(a.capped_jobs), unresolved = new Set(a.unresolved_jobs);
   const words = {
+    compareHelp:["基于整份报告中相似的标题和文本。转载不算独立佐证，不同网站也可能使用同一消息源。数值或措辞差异可能来自不同口径、时间或识别误差，请对照原文。",
+      "Across the full report, similar wording may reflect republication. Hosts can share a source. Check scope, timing and extraction errors before drawing conclusions."],
+    representativeOnly:["每组相似内容仅看一条","One URL per content group"],
+    similarOnly:["疑似转载及相似内容","Likely copies and similar content"],
+    cmp_quantity:["数值","Measurement"],cmp_event_date:["正文日期","Date in text"],
+    cmp_publication_date:["发布日期","Publication date"],cmp_wording:["措辞","Wording"],
+    cmp_headline:["同标题","Same headline"],cmp_positive:["肯定","Affirmative"],cmp_negative:["否定","Negative"],
+    cmp_different:["有差异，待核对","Difference to review"],cmp_same:["同值","Same value"],cmp_compare:["对照原文","Compare texts"],
+    cmp_same_url:["同一网址","Same URL"],cmp_same_origin:["同站或可能同源","Same host or likely shared source"],
+    cmp_cross_host:["不同主机","Different hosts"],cmp_title:["标题","Title"],cmp_snippet:["摘要","Snippet"],
+    cmp_quote:["摘录","Excerpt"],cmp_published:["发布日期","Publication date"],
     focusLabel:["按相关性筛选","Filter by relevance"],
     focusSense:["按含义筛选","Filter by meaning"],
     focusMeanings:["全部含义","All meanings"],
@@ -453,6 +464,21 @@
       cell.append(node("strong",key==="coverage" ? c.sources_with_hits+"/"+c.sources : c[key]),node("span",t(key)));
       $("metrics").append(cell);
     }
+    const extra=[];
+    for (const [key,zh,english] of [["recursive","递归","Recursive"],["compensation","失败补查","Recovery"]]) {
+      const row=a.routing?.[key];
+      if (Number.isInteger(row?.attempts) && Number.isInteger(row.new_urls)) extra.push(en
+        ? english+" · Requests "+row.attempts+" / New URLs "+row.new_urls
+        : zh+" "+row.attempts+" 次请求 / "+row.new_urls+" 个新网址");
+    }
+    if (Number.isInteger(a.history?.reused)) extra.push(en
+      ? "Reused tasks "+a.history.reused : "增量复用 "+a.history.reused+" 项");
+    if (Number.isInteger(a.history?.new_urls)) extra.push(en
+      ? "New URLs since previous run "+a.history.new_urls : "新增 "+a.history.new_urls+" 个网址");
+    if (Number.isInteger(a.semantic?.scored)) extra.push(en
+      ? "Neural embeddings scored "+a.semantic.scored : "神经向量覆盖 "+a.semantic.scored+" 项");
+    $("extraMetrics").hidden=!extra.length;
+    $("extraMetrics").textContent=extra.join(" · ");
     $("gapSummary").textContent = a.gaps.length + " " + t("gaps");
     $("warnings").replaceChildren();
     for (const g of a.gaps) {
@@ -747,6 +773,44 @@
     }
   }
 
+  function comparisonControls() {
+    const stats=a.corroboration, panel=$("corroboration");
+    panel.hidden=tab!=="results" || !(stats?.groups || stats?.comparisons || stats?.limited_hits);
+    if (panel.hidden) return;
+    $("compareTotals").textContent=en
+      ? "Cross-checks · Similar groups "+stats.groups+" · Differences to review "+stats.conflicts
+      : "交叉核查 · "+stats.groups+" 组相似内容 · "+stats.conflicts+" 处差异待核对";
+    const counts=en
+      ? "URLs after grouping "+stats.distinct+" · Groups spanning hosts "+stats.cross_host_groups+
+        " · Cross-host comparisons "+stats.cross_checks
+      : "每组保留一条后共 "+stats.distinct+" 个网址 · "+stats.cross_host_groups+" 组跨站相似 · "+
+        stats.cross_checks+" 处跨站对照";
+    $("compareStats").textContent=counts+
+      (stats.omitted?(en?" · More comparisons omitted: "+stats.omitted:" · 另有 "+stats.omitted+" 处对照未展示"):"")+
+      (stats.limited_hits?(en?" · Partially scanned observations: "+stats.limited_hits:" · "+stats.limited_hits+" 条记录未完整对照"):"");
+    const list=$("comparisons");
+    list.replaceChildren();
+    for (const check of stats.checks) {
+      const entry=node("details"), sides=node("div",undefined,"sides");
+      const refs=[check.left,check.right];
+      const value=ref=>check.kind==="wording"?t("cmp_"+ref.value):ref.value;
+      const title=[t("cmp_"+check.kind),t("cmp_"+check.status),t("cmp_"+check.scope)];
+      if (check.left.value) title.push(refs.map(value).join(" / "));
+      entry.append(node("summary",title.join(" · "),check.status==="different"?"warn":""));
+      for (const ref of refs) {
+        const h=hits[ref.hit_id-1];
+        if (!h || h.result_id!==ref.result_id) continue;
+        const side=node("div");
+        const label=[h.source,"#"+h.id,t("cmp_"+ref.field),ref.ocr?"OCR":""];
+        side.append(node("div",label.filter(Boolean).join(" · "),"meta"),link(h.url,h.title));
+        if (ref.field!=="title") side.append(node("p",h[ref.field]));
+        if (h.locator) side.append(node("p",h.locator,"note"));
+        sides.append(side);
+      }
+      entry.append(sides);
+      list.append(entry);
+    }
+  }
   function publisherControls() {
     const groups=a.publisher_coverage, section=$("publisherStats");
     section.hidden=tab!=="results" || !groups;
@@ -1525,6 +1589,7 @@
     feedControls();
     visitControls();
     publisherControls();
+    comparisonControls();
     headlineControls();
     mapControls();
     labelControls();
@@ -1554,6 +1619,7 @@
       : tab==="windows" ? ["spanAdditional","spanOutside","spanPartial","spanUnchecked","spanResults","spanEmpty"]
       : tab==="jobs" ? ["unresolvedOnly","error","empty","skipped","ok","cached","limited"] :
       ["multiple","duplicate","linked","websites","excerpt",...(a.pdf_coverage?.ocr_excerpts?["onlyOCR","excludeOCR"]:[]),"weak","partial",...(cfg.since||cfg.until ? ["conflict"] : [])];
+    if (tab==="results" && a.corroboration?.groups) options.push("representativeOnly","similarOnly");
     if ((c.metadata_only_hits && tab==="results") || (tab==="jobs" && a.jobs.some(j=>j.metadata_only && j.count))) {
       options.push("metadataTag");
     }
@@ -1647,7 +1713,13 @@
     if (lead.metadata_only) meta.append(node("span",t("metadataTag"),"tag skipped"));
     if (x.batches) meta.append(node("span",x.batches.join(" / "),"tag"));
     if (lead.batch) meta.append(node("span",origin(lead),"tag ok"));
-    if (x.same_title_as) meta.append(node("span",t("mirror")+" "+x.same_title_as,"tag"));
+    if (x.content_group) {
+      const g=x.content_group;
+      const label=x.same_content_as
+        ? (en?"Similar to ":"内容相似于 ")+g.representative+" · "+Math.round(g.similarity*100)+"%"
+        : (en?"Similar content · "+g.size+" URLs":"相似内容 · "+g.size+" 个网址");
+      meta.append(node("span",label,"tag"));
+    } else if (x.same_title_as) meta.append(node("span",t("mirror")+" "+x.same_title_as,"tag"));
     const h=node("h3"); h.append(link(lead.url,lead.title)); el.append(meta,h);
     if (!best && lead.pdf?.ocr) el.append(ocrNote(lead));
     if (best) el.append(detailBlock(best));
@@ -1841,6 +1913,7 @@
     if (["weak","partial"].includes(facet) && x.match_type!==facet) return false;
     if (facet==="multiple" && x.sources.filter(s=>s!=="page" && s!=="pdf").length<2) return false;
     if (facet==="duplicate" && !x.same_title_as) return false;
+    if (facet==="similarOnly" && !x.content_group) return false;
     if (["inside","outside","uncertain","unknown","conflict"].includes(facet) && x.time_match!==facet) return false;
     return x.hits.some(id=>accepts(hits[id-1],x,query));
   }
@@ -1906,7 +1979,16 @@
     }
     if (tab!=="results" || facet!=="excerpt" || query!==fold(passageLink?.query)) passageLink=null;
     const matched=rows.filter(x=>match(x,query));
-    const visible=focusResults(matched,query);
+    let visible=focusResults(matched,query);
+    if (tab==="results" && facet==="representativeOnly") {
+      // Group only after filtering: the matching URL may be a secondary copy.
+      const first=new Map();
+      for (const row of visible) {
+        const group=row.same_content_as || row.id;
+        if (!first.has(group)) first.set(group,row);
+      }
+      visible=[...first.values()];
+    }
     const pages=Math.max(1,Math.ceil(visible.length/limit));
     page=Math.max(1,Math.min(pages,page));
     $("page").textContent=page+" / "+pages;

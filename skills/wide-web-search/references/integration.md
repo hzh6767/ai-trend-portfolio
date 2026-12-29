@@ -6,6 +6,28 @@ The ZIP contains one directory, `wide-web-search`. Extract it with the name unch
 
 Run the CLI from a writable working directory. Resolve `scripts/search.py` relative to the installed skill directory. Never interpolate untrusted query text into a shell command. When writing an integration, pass each argument separately with `shell=False`.
 
+## Local sentence encoder
+
+The optional CPU model is [Xenova's ONNX conversion](https://huggingface.co/Xenova/paraphrase-multilingual-MiniLM-L12-v2/tree/2c4055b12046f11709e9df2c122e59ffbdc2f900) of [multilingual MiniLM](https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2). Download the two pinned files once, about 135 MB total. The model and native dependencies are separate from the ZIP and PYZ. Run these shell commands in your preferred Python environment.
+
+~~~sh
+python -m pip install "numpy>=1.23" "onnxruntime>=1.20,<2" "tokenizers>=0.20,<1"
+mkdir -p models/minilm
+base=https://huggingface.co/Xenova/paraphrase-multilingual-MiniLM-L12-v2/resolve/2c4055b12046f11709e9df2c122e59ffbdc2f900
+curl -fL "$base/tokenizer.json" -o models/minilm/tokenizer.json
+curl -fL "$base/onnx/model_quantized.onnx" -o models/minilm/model_quantized.onnx
+python scripts/search.py search "renewable energy" --encoder models/minilm --out research/energy
+python scripts/search.py rebuild research/energy --out research/replayed
+~~~
+
+An installed package also supports `python -m pip install ".[semantic]"` from the skill directory. Pass `--encoder DIR` to `search`, `explore`, `update`, `combine`, `rebuild` or `mcp`. The host chooses the directory for MCP. Tool calls and reports cannot select paths. SHA-256 is checked before native loading. A missing dependency or wrong file causes an explicit error. No automatic downloads or inference service calls occur. Search providers still receive the search terms.
+
+For a single topic the encoder takes up to four names and the top 1,000 representative titles with short descriptions, truncates to 96 tokens, mean pools nonpadding states and compares unit vectors by cosine similarity. Mixed-topic collections skip this step. Each retained score is keyed to the names and input text. Reopening the same report needs no model. New or changed inputs can be rescored with `--encoder`. Results close to a threshold can differ with model runtimes. Check `semantic.scored` and `unscored`.
+
+## Incremental search and source checks
+
+`update INPUT [INPUT ...] --out NEXT` accepts local reports with manifests. Use `--dry-run` first. Add `--alias` or `--detail`, or adjust `--pages`, `--budget` and `--sources`. A union of past evidence does not grant new provider permissions. Check the first report's scope, especially optional providers. MCP has no local report path argument. For in-session fusion use `search_combine`, for content groups use `search_page` with `distinct=true`, and for detailed comparisons open `search_audit`.
+
 ## Publisher passes from the CLI
 
 Run `python scripts/search.py demo --explore --out research/example --json` before enabling network access. The fictional publisher supplies a homepage, a feed, an index, an archive and five pages through an in-memory client. Its two passes use the same ranking, parsing and reporting code as a live run. Nothing leaves the computer.

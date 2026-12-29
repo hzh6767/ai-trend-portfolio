@@ -8,7 +8,7 @@ from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass
 from urllib.parse import urlsplit
 
-from . import timeline
+from . import corroboration, routing, semantic, timeline
 from .adaptive import summarize as summarize_adaptive
 from .batches import reindex, research_context
 from .catalog import SOURCES, settings
@@ -140,7 +140,7 @@ def _group(cfg: Settings, hits: list[dict], originals):
     return groups
 
 
-def _rank(cfg, terms: list[str], groups, sites, multiple):
+def _rank(cfg, terms: list[str], groups, sites, multiple, previous):
     """Reciprocal rank fusion. Each source contributes at most once per URL."""
     results = []
     for link, records in groups.items():
@@ -232,6 +232,8 @@ def _rank(cfg, terms: list[str], groups, sites, multiple):
         )
     # Diminish repeated hosts and repeated headlines. Every document remains available.
     focus = rerank(cfg, terms, results, multiple=multiple)
+    vector = semantic.apply(cfg, terms, results, previous, focus, multiple=multiple)
+    corroboration.clusters(results)
     results.sort(key=lambda x: (-x["display_score"], x["id"]))
     seen = Counter()
     repeats = Counter()
@@ -250,7 +252,7 @@ def _rank(cfg, terms: list[str], groups, sites, multiple):
         if key:
             item["same_title_as"] = first_titles.get(key, "")
             first_titles.setdefault(key, item["id"])
-    return results, focus
+    return results, focus, vector
 
 
 def _source_stats(cfg, rows, hits):
@@ -325,7 +327,9 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
     sitemaps = sitemap_coverage(metadata, hits)
     pdfs = pdf_coverage(metadata, hits)
     multiple = len({term_key(c.topic) for c in originals.values()}) > 1
-    results, focus = _rank(cfg, [q["text"] for q in terms], groups, sites, multiple)
+    results, focus, vector = _rank(
+        cfg, [q["text"] for q in terms], groups, sites, multiple, metadata.get("semantic")
+    )
     details, detail_overflow = trace(
         cfg, terms, rows, hits, results, checklist=checklist, names=names,
     )
@@ -654,6 +658,7 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
         **({"date_search": date_search} if date_search else {}),
         "counts": counts,
         "focus": focus,
+        "corroboration": corroboration.summarize(results, hits),
         "details": details,
         "leads": leads,
         "term_coverage": coverage,
@@ -671,6 +676,11 @@ def assemble(cfg: Settings, metadata: dict, hits: list[dict]) -> Research:
         "unresolved_jobs": [x["key"] for x in partial],
         "boundary": "Counts describe this run. Total web recall is unknown. Search results, extracts and repeated URLs are leads, not proof.",
     }
+    for key, value in (("semantic", vector), ("routing", routing.summarize(rows, hits))):
+        if value:
+            audit[key] = value
+        else:
+            audit.pop(key, None)
     adaptive = summarize_adaptive(rows, hits)
     if adaptive:
         audit["adaptive_search"] = adaptive

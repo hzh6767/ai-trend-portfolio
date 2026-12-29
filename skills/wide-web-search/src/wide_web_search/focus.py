@@ -240,6 +240,22 @@ def _related_terms(results, features, active):
     return {word for word, names in hosts.items() if len(names) >= 3}
 
 
+def _local_context(data, shared):
+    """Build a query-specific TF-IDF projection on corroborated context terms.
+
+    Drop ubiquitous boilerplate. The projection can reward a specific concept
+    or rescue a match. Absence in this small vocabulary never demotes a URL.
+    """
+    if not shared or len(data) < 8:
+        return {}
+    frequency = Counter(t for f in data for t in f["words"] if t in shared)
+    return {
+        t: math.log((len(data) + 1) / (count + 1))
+        for t, count in frequency.items()
+        if count * 2 <= len(data) and (not t.isascii() or len(t) >= 3)
+    }
+
+
 def rerank(cfg, terms, results, *, multiple=False):
     """Score the entire set before host diversity. Preserve the original RRF score."""
     names = tuple(dict.fromkeys(term_key(s) for s in terms if s))
@@ -266,6 +282,7 @@ def rerank(cfg, terms, results, *, multiple=False):
             x["sense"] for x in data if x["site"] and x["exact"] and x["sense"] != "general"
         )
     shared = _related_terms(results, data, active)
+    vocabulary = _local_context(data, shared) if not multiple else {}
     domains = {
         r["host"]: f["sense"]
         for r, f in zip(results, data, strict=True)
@@ -312,6 +329,9 @@ def rerank(cfg, terms, results, *, multiple=False):
             level = "primary"
         else:
             level = "related"
+        # An isolated common word cannot drive this lexical feedback boost.
+        support = [vocabulary[t] * math.sqrt(n) for t, n in f["words"].items() if t in vocabulary]
+        context = min(1.0, sum(support) / 12) if len(support) >= 2 else 0.0
         if level == "other" and not f["mention"]:
             overlap = shared.intersection(f["words"])
             # A single term needs support in the title AND the description.
@@ -324,6 +344,9 @@ def rerank(cfg, terms, results, *, multiple=False):
                 signals.append("shared_context")
                 level = "related"
         factor = {"primary": 1.5, "related": 0.9, "other": 0.32}[level]
+        if context and not conflict and not f["acronym"] and not f["index"]:
+            factor *= 1 + 0.26 * context
+            signals.append("topic_vocabulary")
         if f["exact"] and (aligned or not active):
             factor *= 1.55
         if aligned:
