@@ -261,7 +261,9 @@ def _title_weight(row, f, topic, signals, catalog_counts):
     title = term_key(row["title"])
     if f["index"]:
         return 0.22
-    if f["site"] or row.get("pdf"):
+    # An imported excerpt takes priority as the displayed observation.
+    # Its caption need not be the title that matched in the original search.
+    if f["site"] or row.get("pdf") or row.get("kind") == "user_excerpt":
         return 1.0
     if _URL_TITLE.match(title) or _PACKAGE.search(title):
         signals.append("metadata_title")
