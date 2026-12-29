@@ -7,7 +7,7 @@ import os
 from urllib.parse import urlencode
 
 from .catalog import SOURCES, configured
-from .model import RequestSpec, Task
+from .model import CURSOR_SOURCES, RequestSpec, Task
 from .transport import FetchError
 from .urls import safe_url
 from .windows import parameters
@@ -37,7 +37,7 @@ def request_for(task: Task, languages: tuple[str, ...]) -> RequestSpec:
         return RequestSpec(url + "?" + urlencode(params), headers or {})
 
     if task.cursor and not (
-        name in ("wikidata", "wiki-links")
+        name in CURSOR_SOURCES
         and page > 1
         and isinstance(task.cursor, str)
         and task.cursor.isascii()
@@ -84,7 +84,7 @@ def request_for(task: Task, languages: tuple[str, ...]) -> RequestSpec:
                 list="search",
                 srsearch=q,
                 srlimit=n,
-                sroffset=offset,
+                sroffset=task.cursor or offset,
                 format="json",
                 formatversion=2,
             )
@@ -94,7 +94,7 @@ def request_for(task: Task, languages: tuple[str, ...]) -> RequestSpec:
             generator="search",
             gsrsearch=q,
             gsrlimit=n,
-            gsroffset=offset,
+            gsroffset=task.cursor or offset,
             prop="langlinks|extracts|info" if lang == "zh" else "langlinks|extracts",
             **({"inprop": "varianttitles"} if lang == "zh" else {}),
             exlimit=n,

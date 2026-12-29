@@ -30,6 +30,8 @@ Use `deep` for normal research and `exhaustive` for explicit requests to minimiz
 
 ## 3. Close specific gaps
 
+- Check `audit.json` for `capped_jobs`, per-job warnings and `counts.dropped`. A short SearXNG page can have a successor. Resume the same search with a higher page limit if the budget permits. If an older Wikipedia or Wikinews checkpoint reports `estimated_offset`, run a fresh search in a new directory for exact continuation. For a sitemap missed by a previous release, rediscover it from the publisher's current robots file.
+
 - Pass important names, identifiers, dates or figures with repeatable `--detail` arguments, or `details` in MCP. Review each row of `details`, including zero matches. Use `inspect RUN --detail TERM --json` or `search_page` with `detail`. Check `date_review` for missing or different years. Do not assume a shared month and day indicates the same event.
 - When dates matter, run `python scripts/search.py windows RUN --json` or call `search_audit` with `section` set to `windows`. Follow `next_offset` until null. Revisit unchecked and partial intervals. For a concentrated event, consider a separate search with `--date-windows day` or `week` and both date bounds.
 - Review `--window-only` for new URLs and `--window-change new_evidence` for different records on known URLs. Resolve `comparison_hit_id` in this report's `hits.jsonl`. In MCP use `window_change` and page through `search_evidence` for the same result ID without filters to see the comparison record. Verify `date_kind`, `window_match` and the original publication range. A date filter can concern a submission, question or catalog entry. A changed title alone cannot establish that the original page changed.

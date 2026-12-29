@@ -6,7 +6,7 @@
 
 ## 三分钟上手
 
-下载 [wide-web-search-1.12.0.zip](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.12.0/downloads/wide-web-search-v1.12.0/wide-web-search-1.12.0.zip)，解压后进入 `wide-web-search`。也可以直接进入本仓库的 `skills/wide-web-search`。
+下载 [wide-web-search-1.12.1.zip](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.12.1/downloads/wide-web-search-v1.12.1/wide-web-search-1.12.1.zip)，解压后进入 `wide-web-search`。也可以直接进入本仓库的 `skills/wide-web-search`。
 
 ~~~sh
 python scripts/search.py demo --out research/demo
@@ -15,7 +15,7 @@ python scripts/search.py search "月球探测" --alias "lunar exploration" --sit
 
 第一条命令用虚构数据生成离线示例。第二条会把公开检索词发给所选服务。打开输出目录里的 **report.html**，可以筛选来源、展开原始摘要、查找弱相关线索，或者切换到“搜索记录”看哪些查询失败了。报告自带中英文界面，可以离线打开。
 
-也可以直接使用 [单文件程序 wide-web-search.pyz](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.12.0/downloads/wide-web-search-v1.12.0/wide-web-search.pyz)。下载后建议核对 [SHA-256 校验值](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.12.0/downloads/wide-web-search-v1.12.0/SHA256SUMS.txt)。
+也可以直接使用 [单文件程序 wide-web-search.pyz](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.12.1/downloads/wide-web-search-v1.12.1/wide-web-search.pyz)。下载后建议核对 [SHA-256 校验值](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.12.1/downloads/wide-web-search-v1.12.1/SHA256SUMS.txt)。
 
 ~~~sh
 python wide-web-search.pyz search "詹姆斯·韦伯太空望远镜" --alias "James Webb Space Telescope" --mode exhaustive --out research/webb
@@ -290,6 +290,8 @@ python scripts/search.py mentions research/demo "2025-07-03" --dates exact --top
 | `exhaustive` | 18 | 110 | 3 | 210 秒 |
 
 默认每页请求 10 条。对于自行确定页长的服务，程序会保留每次响应中前 100 条有效记录，并在超过上限时报告省略的数量。重试占用请求额度。不同服务有各自的速率和分页限制，实际使用量取决于结果、失败情况和时间。软时间上限控制新请求的启动，正在进行的网络读取可能稍晚完成。
+
+**短页也可能有下一页。** SearXNG 自行决定每页条数。只要有有效结果，程序就会在页数和请求限额内继续，遇到空页停止。维基百科和维基新闻按服务返回的位置翻页。单条记录损坏时，程序保留同页的有效结果，并在 `audit.json` 的 `counts.dropped` 中计数。若旧断点提示 `estimated_offset`，建议另开目录重新检索以核准翻页位置。
 
 ~~~sh
 python scripts/search.py sources

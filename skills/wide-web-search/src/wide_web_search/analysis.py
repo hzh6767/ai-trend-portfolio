@@ -18,7 +18,7 @@ from .feed_index import reconcile
 from .headline_index import coverage as headline_coverage
 from .headline_index import publisher_coverage
 from .leads import summarize as summarize_leads
-from .model import VERSION, Settings, short_id, term_key, unique
+from .model import VERSION, WIKI_OFFSETS, Settings, short_id, term_key, unique
 from .pdf_index import coverage as pdf_coverage
 from .publisher_history import refresh as refresh_publisher_history
 from .sitemap_index import coverage as sitemap_coverage
@@ -45,7 +45,17 @@ def period(published: str, kind: str, cfg: Settings) -> str:
 
 def observations(run: Run) -> list[dict]:
     hits = []
+    retained = Counter()
     for row in run.rows:
+        offset = (row["page"] - 1) * row["size"]
+        if row["source"] == "searxng":
+            # SearXNG sets its own page length. Count in plan order per query
+            # so a short or oversized response cannot distort rank fusion.
+            query = row["text"], row["lang"]
+            offset = retained[query]
+            retained[query] += len(row["items"])
+        elif row["source"] in WIKI_OFFSETS and row.get("requested_cursor"):
+            offset = int(row["requested_cursor"])
         for index, item in enumerate(row["items"], 1):
             if not canonical(item["url"]):
                 raise ValueError("invalid URL in checkpoint")
@@ -57,7 +67,7 @@ def observations(run: Run) -> list[dict]:
                     "query": row["text"],
                     "lang": row["lang"],
                     "angle": row["angle"],
-                    "rank": (row["page"] - 1) * row["size"] + index,
+                    "rank": offset + index,
                     "page": row["page"],
                     "task": row["key"],
                     "fetched_at": row["fetched_at"],

@@ -11,7 +11,7 @@ from html.parser import HTMLParser
 from urllib.parse import parse_qs, quote, urlsplit
 from xml.etree import ElementTree as ET
 
-from .model import Batch, Item, Question, Task, clean, term_key
+from .model import WIKI_OFFSETS, Batch, Item, Question, Task, clean, term_key
 from .transport import FetchError
 from .urls import hostname, safe_url
 
@@ -238,29 +238,65 @@ def website_claims(task: Task, obj: dict) -> Batch:
     return batch
 
 
+def _wiki_text(row, *keys: str) -> str:
+    """Optional labels and translations can be missing or malformed independently."""
+    for key in keys:
+        if not isinstance(row, dict):
+            return ""
+        row = row.get(key)
+    return row if isinstance(row, str) and not re.search(r"[\ud800-\udfff]", row) else ""
+
+
+def _wiki_rows(batch: Batch, rows, key="title"):
+    """Require a result array but isolate bad records before sorting or quoting."""
+    if not isinstance(rows, list):
+        raise FetchError("invalid_response")
+    for row in rows:
+        if not _wiki_text(row, key).strip():
+            batch.dropped += 1
+            continue
+        yield row
+
+
+def _wiki_continuation(task: Task, obj: dict) -> Batch:
+    """Follow only the search field, never a cursor for extracts or translations."""
+    if task.source == "wikidata":
+        data, key = obj, "search-continue"
+    else:
+        data = obj.get("continue", {})
+        key = WIKI_OFFSETS.get(task.source, "elcontinue")
+    if isinstance(data, dict) and key not in data:
+        return Batch()
+    value = data.get(key) if isinstance(data, dict) else None
+    if isinstance(value, (str, int)) and re.fullmatch(r"[0-9]{1,20}", str(value)):
+        if task.source not in WIKI_OFFSETS:
+            return Batch(more=True, cursor=str(value))
+        if int(value) > int(task.cursor or 0):
+            return Batch(more=True, cursor=str(int(value)))
+    return Batch(more=True, warnings=["invalid_continuation"])
+
+
 def wiki(task: Task, obj: dict) -> Batch:
     name, lang = task.source, task.question.lang
-    batch = Batch()
-    continuation = obj.get("continue", {})
-    cursor = continuation.get("elcontinue") if name == "wiki-links" else obj.get("search-continue")
-    if name in ("wiki-links", "wikidata") and cursor is not None:
-        batch.more = True
-        if re.fullmatch(r"[0-9]{1,20}", str(cursor)):
-            batch.cursor = str(cursor)
-        else:
-            batch.warnings.append("invalid_continuation")
+    if name == "wikidata" and task.entity:
+        return website_claims(task, obj)
+    batch = _wiki_continuation(task, obj)
     if name == "wiki-links":
         if "query" not in obj and "batchcomplete" in obj:
             return batch
-        for row in obj["query"]["pages"]:
+        for row in _wiki_rows(batch, obj["query"]["pages"]):
             ref = (
                 "https://"
                 + lang
                 + ".wikipedia.org/wiki/"
                 + quote(row["title"].replace(" ", "_"), safe="()_-")
             )
-            for entry in row.get("extlinks", []):
-                url = entry["url"]
+            links = row.get("extlinks", [])
+            if not isinstance(links, list):
+                batch.dropped += 1
+                continue
+            for entry in links:
+                url = _wiki_text(entry, "url")
                 if not safe_url(url):
                     batch.dropped += 1
                     continue
@@ -268,17 +304,14 @@ def wiki(task: Task, obj: dict) -> Batch:
                 batch.items.append(Item(url, title, via=ref))
         return batch
     if name == "wikidata":
-        if task.entity:
-            return website_claims(task, obj)
-        rows = obj["search"]
-        for row in rows:
+        for row in _wiki_rows(batch, obj["search"], "id"):
             link = "https://www.wikidata.org/wiki/" + quote(row["id"], safe="")
-            label = row.get("label") or row["id"]
-            match = (row.get("match") or {}).get("text", "")
-            actual_lang = ((row.get("display") or {}).get("label") or {}).get("language", "")
+            label = _wiki_text(row, "label") or row["id"]
+            match = _wiki_text(row, "match", "text")
+            actual_lang = _wiki_text(row, "display", "label", "language")
             if actual_lang:
                 propose(batch, task, match, label, actual_lang, link)
-            batch.items.append(Item(link, label, row.get("description", "")))
+            batch.items.append(Item(link, label, _wiki_text(row, "description")))
         if len({x.text for x in batch.suggestions}) > 1:
             batch.suggestions.clear()
             batch.warnings.append("ambiguous_labels")
@@ -286,11 +319,12 @@ def wiki(task: Task, obj: dict) -> Batch:
     if name == "wikipedia":
         if "query" not in obj and "batchcomplete" in obj:
             return batch
-        batch.more = "gsroffset" in continuation
-        rows = sorted(obj["query"]["pages"], key=lambda row: row.get("index", 0))
+        rows = sorted(
+            _wiki_rows(batch, obj["query"]["pages"]),
+            key=lambda row: row["index"] if type(row.get("index")) is int else 0,
+        )
     else:
-        batch.more = "sroffset" in continuation
-        rows = obj["query"]["search"]
+        rows = _wiki_rows(batch, obj["query"]["search"])
     for row in rows:
         title = row["title"]
         path = quote(title.replace(" ", "_"), safe="()_-")
@@ -307,9 +341,13 @@ def wiki(task: Task, obj: dict) -> Batch:
                 match = task.question.text
                 for value in forms:
                     propose(batch, task, match, value, lang, link, variant=True)
-        for label in row.get("langlinks", []):
-            propose(batch, task, match, label.get("title", ""), label["lang"], link)
-        detail = plain(row.get("snippet")) if name == "wikinews" else row.get("extract", "")
+        labels = row.get("langlinks")
+        if isinstance(labels, list):
+            for label in labels:
+                language = _wiki_text(label, "lang")
+                if language:
+                    propose(batch, task, match, _wiki_text(label, "title"), language, link)
+        detail = plain(row.get("snippet")) if name == "wikinews" else _wiki_text(row, "extract")
         batch.items.append(Item(link, title, detail))
     return batch
 
@@ -468,11 +506,16 @@ def other_json(task: Task, obj: dict) -> Batch:
         batch.more = bool(
             obj.get("query", {}).get("more_results_available", len(rows) >= task.size)
         )
+    elif name == "searxng":
+        rows = obj["results"]
+        # SearXNG accepts pageno, not our page size. Its estimated total can
+        # even be zero on a nonempty page. Probe only within the existing plan.
+        batch.more = bool(rows)
+        if obj.get("unresponsive_engines"):
+            batch.warnings.append("unresponsive_engines")
     else:
         rows = obj["results"]
         batch.more = len(rows) >= task.size
-        if name == "searxng" and obj.get("unresponsive_engines"):
-            batch.warnings.append("unresponsive_engines")
     if not isinstance(rows, list):
         raise FetchError("unexpected_json")
     for row in rows:

@@ -9,7 +9,7 @@ import tempfile
 from dataclasses import asdict
 from pathlib import Path
 
-from .model import LANGUAGES, VERSION, Question, Settings, Task, clean, unique, utc
+from .model import LANGUAGES, VERSION, WIKI_OFFSETS, Question, Settings, Task, clean, unique, utc
 
 
 def encoded(value, *, pretty=False):
@@ -148,6 +148,18 @@ class Checkpoints:
             or not isinstance(row.get("items"), list)
         ):
             raise ValueError("invalid checkpoint for " + job.key)
+        # Through 1.12.0 a short SearXNG page was incorrectly marked as final.
+        # Reuse the saved results and let the existing budget govern the next page.
+        if job.source == "searxng" and row["status"] == "ok" and row["items"]:
+            row["more"] = True
+        # Older Wikipedia and Wikinews checkpoints remembered only that a
+        # next page existed. Preserve their former offset and flag the estimate.
+        if (
+            job.source in WIKI_OFFSETS and row.get("more") and not row.get("cursor")
+            and not {"invalid_continuation", "page_clipped"}.intersection(row.get("warnings", []))
+        ):
+            row["cursor"] = str(job.page * job.size)
+            row.setdefault("warnings", []).append("estimated_offset")
         return row
 
     def completed(self, job: Task) -> bool:

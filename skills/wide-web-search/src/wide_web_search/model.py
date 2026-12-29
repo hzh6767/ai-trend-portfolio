@@ -11,6 +11,8 @@ from datetime import date, datetime, timezone
 from functools import cached_property
 
 LANGUAGES = ("en", "zh", "ja", "fr", "de", "es")
+WIKI_OFFSETS = {"wikipedia": "gsroffset", "wikinews": "sroffset"}
+CURSOR_SOURCES = frozenset((*WIKI_OFFSETS, "wiki-links", "wikidata"))
 MODES = ("quick", "deep", "exhaustive")
 PUBLICATION = ("inside", "outside", "uncertain", "unknown")
 VERSION = 1

@@ -311,10 +311,15 @@ def rules_for(host, timeout):
     agent = False
     in_rules = False
     extras = []
+    sitemaps = []
     for line in lines:
-        key, _, value = line.split("#", 1)[0].partition(":")
+        key, separator, value = line.split("#", 1)[0].partition(":")
         key, value = key.strip().lower(), value.strip()
-        if key == "user-agent":
+        if key == "sitemap" and separator:
+            # RobotFileParser can unquote declarations, turning %2F into a
+            # path separator or %23 into a fragment. Keep the advertised URL.
+            sitemaps.append(value)
+        elif key == "user-agent":
             if in_rules:
                 agent = False
                 in_rules = False
@@ -325,7 +330,7 @@ def rules_for(host, timeout):
                 delay = max(delay, float(value))
             if agent and key == "disallow" and value:
                 extras.append(value)
-    return rules, delay, extras
+    return rules, delay, extras, sitemaps
 
 
 def wildcard(pattern, path):
@@ -374,8 +379,8 @@ class PublisherSession:
 
     def sitemap_urls(self, host):
         """Read only sitemap declarations from the same cached robots policy."""
-        rules, _, _ = self._rules(host)
-        return rules.site_maps() or []
+        _, _, _, sitemaps = self._rules(host)
+        return sitemaps
 
     def get(self, url, types, size, *, discovery=False, sitemap=False, pdf=False):
         if pdf and (types != ("application/pdf",) or discovery or sitemap):
@@ -385,7 +390,7 @@ class PublisherSession:
             raise ValueError("A trusted public HTTPS path is required")
         host = urlsplit(url).hostname
         try:
-            rules, delay, extras = self._rules(host)
+            rules, delay, extras, _ = self._rules(host)
             if not rules.can_fetch(AGENT, url) or any(
                 wildcard(rule, urlsplit(url).path) for rule in extras
             ):

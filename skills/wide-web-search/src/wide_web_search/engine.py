@@ -13,7 +13,7 @@ from .catalog import SOURCES, configured
 from .details import missing_queries
 from .endpoints import request_for
 from .leads import LEAD_ANGLES, alternatives, automatic_limit, discover, primary_form
-from .model import Question, Settings, Task, unique, utc
+from .model import CURSOR_SOURCES, Question, Settings, Task, unique, utc
 from .parsers import parse
 from .planner import angles, expansion, opening_size, seeds, tasks, websites
 from .storage import Checkpoints
@@ -153,7 +153,7 @@ class Scheduler:
                 return "previous_unavailable"
             if not prev.get("more"):
                 return "no_more"
-            if job.source in ("wikidata", "wiki-links"):
+            if job.source in CURSOR_SOURCES:
                 cursor = prev.get("cursor")
                 if not cursor:
                     return "missing_cursor"
@@ -260,7 +260,7 @@ class Scheduler:
                 self.used += 1
                 self.attempts[job.key] += 1
                 timeout = min(self.cfg.timeout, max(0.01, self.deadline - now))
-                if job.page > 1 and job.source in ("wikidata", "wiki-links"):
+                if job.page > 1 and job.source in CURSOR_SOURCES:
                     previous = self.rows[replace(job, page=job.page - 1).key]
                     job = replace(job, cursor=previous["cursor"])
                 # Preserve the page and query on size-related retries, including

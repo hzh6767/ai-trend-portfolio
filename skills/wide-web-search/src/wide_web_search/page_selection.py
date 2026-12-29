@@ -30,7 +30,8 @@ def content_queue(doc, candidates, hosts):
     for row in doc.audit.get("sitemap_checks", []):
         reserved.update(row["roots"])
     for row in doc.audit.get("sitemaps", []):
-        reserved.update(c["url"] for c in row.get("children", []) if c.get("url"))
+        # A rejected off-host entry cannot reserve another publisher's article.
+        reserved.update(c["url"] for c in row.get("children", []) if c["status"] == "child")
     # The policy file is checked separately and never supplies an excerpt.
     reserved.update("https://" + host + "/robots.txt" for host in hosts)
     return {url: row for url, row in candidates.items() if url not in reserved}

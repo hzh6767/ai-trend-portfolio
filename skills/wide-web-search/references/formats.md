@@ -306,6 +306,11 @@ python scripts/search.py sitemap-items research/next-maps --matched-term "lunar 
 
 一次足够大的响应可能超过请求的页长。Bing News、Google News、DuckDuckGo、Wiby 和 SearXNG 的页面长度由服务决定，每次最多保留 100 条有效记录。`extra_retained` 统计超过请求页长而保留的记录，`omitted` 统计超过处理上限的有效记录，`dropped` 统计无法使用的记录。Wikidata 和 Wikipedia 外链续页依赖服务提供的翻页位置。旧版记录中没有这个位置时会显示 `missing_cursor`，请在新目录中重新检索。遇到重复位置会显示 `repeated_cursor` 并停止循环。
 
+- SearXNG 不接收本工具的页长参数。结果非空时，程序会在现有额度内继续查下一页。仍有线索时查看 `capped_jobs`。同一语言、同一检索词的 `rank` 按已保留的顺序累加，跨页不重复编号。旧版短页可直接用 `search --resume` 续查。
+- Wikipedia 和 Wikinews 分别使用 `gsroffset`、`sroffset`。任务的 `requested_cursor` 记录本页所用位置，`cursor` 指向下一页。摘要或翻译字段的翻页标记不会触发额外的搜索页。无法使用或未向前推进的位置会产生 `invalid_continuation`，下一页标为 `missing_cursor`。旧版只记录了还有下一页时，程序沿用原先的页长估算并提示 `estimated_offset`。
+- 维基系列来源逐条检查记录。整页结构损坏或没有任何可用记录且存在坏行时保留错误状态。合法空页仍显示 `empty`。
+- 重新发现站点地图会保留 `robots.txt` 声明里的路径编码。例如 `%2F` 与普通斜杠可指向不同文件。旧记录中缺失的原始路径需要重新发现。被拒绝的跨站地图声明无法排除另一个已选站点独立提供的文章。
+
 `queries.txt` 包含规划的搜索词，`pending.txt` 只列出未取得通用网页结果或外部补充记录的查询。`weak.txt` 列出虽有这些线索、但未在标题摘要或摘录中匹配主题或别名的查询。对高风险结论应另查原始资料和更正，即使待补清单为空。
 
 | 退出码 | 说明 |

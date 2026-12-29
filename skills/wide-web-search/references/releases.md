@@ -1,4 +1,27 @@
-# Wide Web Search 1.12.0
+# Wide Web Search 1.12.1
+
+[Skill ZIP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.12.1/downloads/wide-web-search-v1.12.1/wide-web-search-1.12.1.zip) · [Python CLI / MCP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.12.1/downloads/wide-web-search-v1.12.1/wide-web-search.pyz) · [SHA-256](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.12.1/downloads/wide-web-search-v1.12.1/SHA256SUMS.txt) · [GitHub files](https://github.com/hzh6767/ai-trend-portfolio/tree/releases/wide-web-search-v1.12.1/downloads/wide-web-search-v1.12.1)
+
+## 找回短页后面的结果和被跳过的文章
+
+- SearXNG 单页返回较少时，程序会在原定页数和请求限额内继续查找。旧版保存的非空短页也能直接续查。每个检索词按实际保留的记录排序。
+- 维基百科、维基新闻、维基数据和维基百科外链会跳过损坏的单条记录，保留同页其他结果。维基百科和维基新闻按服务指定的位置翻页。旧断点若提示 `estimated_offset`，请在新目录重查以取得准确位置。
+- 站点地图保留发布方原始路径编码，例如 `%2F` 和 `%23`。另一家网站提供的跨站地图链接不会再误排除当前站点的文章。旧报告已丢失的地图地址需要重新发现。站点访问规则、主机范围和请求上限继续生效。
+
+## Verification
+
+Six offline fixtures cover short pages, mixed valid and malformed Wiki records, and encoded sitemap paths. The SearXNG fixture returned three records on each of the first two pages. Version 1.12.0 stopped after three records. This version kept all six and stopped at the empty third page. These controlled examples measure specific failure cases. Live coverage still depends on the providers.
+
+A separate live check for “Mars rover” retrieved 24 distinct URLs in eight successful requests across four Wiki sources. All four indicated more results. To try the offline demo with Python 3.10 or newer, download the standalone file and run the following commands in a fresh directory.
+
+~~~sh
+python wide-web-search.pyz demo --publisher-rounds 5 --out research/round-demo --json
+python wide-web-search.pyz verify research/round-demo --json
+~~~
+
+---
+
+## Previous release · 1.12.0
 
 [Skill ZIP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.12.0/downloads/wide-web-search-v1.12.0/wide-web-search-1.12.0.zip) · [Python CLI / MCP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.12.0/downloads/wide-web-search-v1.12.0/wide-web-search.pyz) · [SHA-256](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.12.0/downloads/wide-web-search-v1.12.0/SHA256SUMS.txt) · [GitHub files](https://github.com/hzh6767/ai-trend-portfolio/tree/releases/wide-web-search-v1.12.0/downloads/wide-web-search-v1.12.0)
 
