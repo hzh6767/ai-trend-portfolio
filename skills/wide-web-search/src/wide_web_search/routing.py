@@ -60,13 +60,29 @@ def _profile(rows, items):
                 hosts[source].add(urlsplit(url).hostname)
         stats["matched_urls"] = len(matched[source])
         stats["hosts"] = len(hosts[source])
+    owners = Counter(host for values in hosts.values() for host in values)
+    for source, stats in signals.items():
+        stats["exclusive_hosts"] = sum(owners[host] == 1 for host in hosts[source])
     return signals
 
 
 def _quality(stats):
     # Equal numbers of copies of one URL should not win against diverse
     # on-subject results. A failed route never receives new lookups.
-    return (bool(stats["errors"]), -stats["hosts"], -stats["matched_urls"], stats["empty"])
+    return (bool(stats["errors"]), -stats["exclusive_hosts"], -stats["hosts"],
+            -stats["matched_urls"], stats["empty"])
+
+
+def _translated_index(job):
+    """Prefer language-specific editions and text indexes suited to the new script."""
+    q = job.question
+    if q.angle != "translation" or not re.match(
+        r"https://(?:[a-z]+\.wikipedia|www\.wikidata)\.org/wiki/", q.origin
+    ):
+        return False
+    return job.source in ("wikipedia", "google-news", "wiki-links") or (
+        q.lang == "en" and job.source in ("hn", "arxiv", "openlibrary", "wiby", "mwmbl", "europepmc")
+    )
 
 
 def allocate(cfg, primary, jobs, remaining):
@@ -92,17 +108,35 @@ def allocate(cfg, primary, jobs, remaining):
         return (
             job.page == 1 and job.question.angle == "translation"
             and not SOURCES[source].setting and not stats[source]["errors"]
-            and not stats[source]["matched_urls"] and (source, job.question.lang) not in tried
+            and (not stats[source]["matched_urls"] or _translated_index(job))
+            and (source, job.question.lang) not in tried
+            and (source != "kocpc" or job.question.lang == "zh")
         )
 
     def rank(job):
-        return job.page, bool(SOURCES[job.source].setting), not explore(job), _quality(stats[job.source])
+        # English-only literature and independent web indexes can unlock
+        # publishers the first-language pass had no chance to reach.
+        bridge = job.source in ("mwmbl", "europepmc") and job.question.lang == "en"
+        return (job.page, bool(SOURCES[job.source].setting), not explore(job),
+                not _translated_index(job), not bridge, _quality(stats[job.source]))
 
     ordinary.sort(key=rank)
     sample = set()
     rest = []
     slots = min(remaining // 3, limit(cfg) * 2)
+    categories, selected = set(), set()
+    # Try distinct kinds of evidence before a second outlet in the same
+    # category. Defer repeats without dropping them from the plan.
     for job in ordinary:
+        category = SOURCES[job.source].category
+        if len(sample) < slots and category not in categories and explore(job):
+            priority.append(job)
+            selected.add(job.key)
+            sample.add(job.source)
+            categories.add(category)
+    for job in ordinary:
+        if job.key in selected:
+            continue
         if len(sample) < slots and job.source not in sample and explore(job):
             priority.append(job)
             sample.add(job.source)
@@ -116,7 +150,8 @@ def allocate(cfg, primary, jobs, remaining):
     def turn(job):
         key = job.page, job.source
         visits[key] += 1
-        return job.page, bool(SOURCES[job.source].setting), visits[key]
+        return (job.page, bool(SOURCES[job.source].setting),
+                not (explore(job) and _translated_index(job)), visits[key])
 
     rest.sort(key=turn)
     return priority, rest
@@ -178,19 +213,26 @@ def route(cfg, rows, plan, unavailable, saved, cache, now):
         and signals[s]["completed"] and not signals[s]["errors"]
     ]
     usage = Counter(job.source for job in chosen)
+    covered_categories = {SOURCES[s].category for s in providers if signals[s]["matched_urls"]}
     existing = {(j.source, term_key(j.question.text)) for j in [*plan, *chosen] if j.page == 1}
 
-    def offer(kind, text, lang, parent, index, exclude):
+    def offer(kind, text, lang, parent, index, exclude, *, quoted=False):
         if not cap[kind]:
             return
         choices = [
             s for s in providers if s not in exclude and (s, term_key(text)) not in existing
+            and not (quoted and s == "google-news")
             and (s != "kocpc" or lang == "zh") and (s != "openlibrary" or len(text) >= 3)
             and (kind == "recursive" or signals[s]["matched_urls"])
         ]
         if not choices:
             return
-        name = min(choices, key=lambda s: (usage[s], _quality(signals[s])))
+        used_categories = {SOURCES[j.source].category for j in chosen}
+        name = min(choices, key=lambda s: (
+            not signals[s]["matched_urls"], usage[s],
+            SOURCES[s].category in used_categories,
+            _quality(signals[s]),
+        ))
         question = Question(text, lang, kind, f"{name}/{parent}/{index}")
         job = Task(name, question, 1, cfg.page_size)
         chosen.append(job)
@@ -211,13 +253,16 @@ def route(cfg, rows, plan, unavailable, saved, cache, now):
         if row["angle"] not in ("base", "alias", "detail", "lead", "adaptive"):
             continue
         text = row["text"]
-        if row["angle"] in ("base", "alias"):
-            if '"' in text:
+        quoted = row["angle"] in ("base", "alias")
+        if quoted:
+            # Re-quoting a common name on a broad, successful survey is
+            # redundant. Keep the slot available for specific failed leads.
+            if '"' in text or len(covered_categories) >= 3:
                 continue
             text = f'"{text}"'
         if "site:" in text or "insource:" in text or "intitle:" in text:
             continue
-        offer("compensation", text, row["lang"], row["key"], 0, {row["source"]})
+        offer("compensation", text, row["lang"], row["key"], 0, {row["source"]}, quoted=quoted)
     known = {term_key(j.question.text) for j in chosen if j.question.angle == "recursive"}
     for label in _labels(rows):
         if not cap["recursive"]:

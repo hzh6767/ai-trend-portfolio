@@ -1,4 +1,28 @@
-# Wide Web Search 1.14.0
+# Wide Web Search 1.15.0
+
+[Skill ZIP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.15.0/downloads/wide-web-search-v1.15.0/wide-web-search-1.15.0.zip) · [Python CLI / MCP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.15.0/downloads/wide-web-search-v1.15.0/wide-web-search.pyz) · [SHA-256](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.15.0/downloads/wide-web-search-v1.15.0/SHA256SUMS.txt) · [GitHub files](https://github.com/hzh6767/ai-trend-portfolio/tree/releases/wide-web-search-v1.15.0/downloads/wide-web-search-v1.15.0)
+
+## 单轮排序、来源和速度
+
+- 结合正文线索、同名目录条目、标题内容和账户页面特征排序，保留原始记录及分值。
+- 新增 Mwmbl 网页索引与 Europe PMC 论文标题检索。译名补查优先跨类别和新主机，减少重复新闻查询。
+- 普通主题在 Internet Archive 按标题或主题检索。Google 新闻对简短的多词名称使用短语查询。需要仅在正文出现的线索时建议用其他来源交叉检索。
+- 最多 8 个不同服务并发，提前启动不依赖其他返回值的任务。原请求预算、重试、暂停与单服务间隔继续生效。
+
+## Offline example
+
+Use Python 3.10 or newer. The demo creates fictional data. Preview reuse without contacting providers, then check the report files.
+
+~~~sh
+python wide-web-search.pyz demo --publisher-rounds 5 --out research/round-demo --json
+python wide-web-search.pyz inspect research/round-demo --distinct --json
+python wide-web-search.pyz update research/round-demo --dry-run --json
+python wide-web-search.pyz verify research/round-demo --json
+~~~
+
+---
+
+## Previous release · 1.14.0
 
 [Skill ZIP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.14.0/downloads/wide-web-search-v1.14.0/wide-web-search-1.14.0.zip) · [Python CLI / MCP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.14.0/downloads/wide-web-search-v1.14.0/wide-web-search.pyz) · [SHA-256](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.14.0/downloads/wide-web-search-v1.14.0/SHA256SUMS.txt) · [GitHub files](https://github.com/hzh6767/ai-trend-portfolio/tree/releases/wide-web-search-v1.14.0/downloads/wide-web-search-v1.14.0)
 

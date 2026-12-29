@@ -221,7 +221,7 @@ def tasks(cfg: Settings, terms: list[Question], extra: list[Question], priority=
         for q in extra:
             if q.angle == "site":
                 provider = next((s for s in cfg.sources
-                                 if SOURCES[s].category == "web" and s != "wiby"), None)
+                                 if SOURCES[s].category == "web" and s not in ("wiby", "mwmbl")), None)
                 if provider:
                     add(provider, q)
         first = set()
@@ -252,7 +252,7 @@ def tasks(cfg: Settings, terms: list[Question], extra: list[Question], priority=
             if q.angle in ("site", "time"):
                 eligible = [
                     s for s in cfg.sources
-                    if (SOURCES[s].category == "web" and s != "wiby")
+                    if (SOURCES[s].category == "web" and s not in ("wiby", "mwmbl"))
                     or (q.angle == "time" and SOURCES[s].category == "news" and s != "kocpc")
                 ]
                 if eligible:
@@ -288,7 +288,7 @@ def tasks(cfg: Settings, terms: list[Question], extra: list[Question], priority=
             category = SOURCES[name].category
             if (
                 (
-                    category == "web"
+                    category == "web" and name != "mwmbl"
                     and (name != "wiby" or q.angle in ("exact", "primary", "counterpoint"))
                 )
                 or (category == "news" and name != "kocpc"
@@ -297,7 +297,7 @@ def tasks(cfg: Settings, terms: list[Question], extra: list[Question], priority=
                     category == "papers"
                     and q.angle == "counterpoint"
                     and cfg.mode == "exhaustive"
-                    and name != "arxiv"
+                    and name not in ("arxiv", "europepmc")
                 )
             ):
                 add(name, q)

@@ -178,7 +178,9 @@ def xml_feed(task: Task, data: bytes) -> Batch:
                 Item(
                     url,
                     row.findtext("title", ""),
-                    plain(row.findtext("description", "")),
+                    # News wrappers can have tag attributes much longer
+                    # than the title. Never use a clipped URL as topic text.
+                    plain(re.sub(r"<[^<>]{1,8192}>", " ", row.findtext("description", "")[:8192])),
                     news_date(row.findtext("pubDate")),
                     publisher,
                 )
@@ -377,7 +379,38 @@ def kocpc(task: Task, rows: list) -> Batch:
     return batch
 
 
+def _mwmbl(obj) -> Batch:
+    """Preserve adjacent highlight spans, including CJK and embedded spaces."""
+    if not isinstance(obj, list):
+        raise FetchError("unexpected_json")
+
+    def spans(parts):
+        if not isinstance(parts, list):
+            raise ValueError("invalid text spans")
+        return "".join(part["value"] for part in parts)
+
+    batch = Batch()
+    for row in obj:
+        try:
+            batch.items.append(Item(row["url"], spans(row["title"]), spans(row.get("extract", []))))
+        except (KeyError, TypeError, AttributeError, ValueError):
+            batch.dropped += 1
+    return batch
+
+
 def parse_item(name: str, row: dict) -> Item:
+    if name == "europepmc":
+        source, record = row["source"], row["id"]
+        if not re.fullmatch(r"[A-Z0-9]{1,12}", source) or not re.fullmatch(r"[\w.-]{1,100}", record):
+            raise ValueError("invalid article identifier")
+        if record in (".", ".."):
+            raise ValueError("invalid article identifier")
+        return Item(
+            f"https://europepmc.org/article/{source}/{record}",
+            plain(row["title"]), names(row.get("authorString")),
+            clean(row.get("firstPublicationDate") or row.get("pubYear")),
+            clean(row.get("journalTitle")), "first_published",
+        )
     if name == "crossref":
         return Item(
             row.get("URL") or "https://doi.org/" + quote(row["DOI"], safe="/:._-"),
@@ -481,7 +514,10 @@ def parse_item(name: str, row: dict) -> Item:
 def other_json(task: Task, obj: dict) -> Batch:
     name, cut = task.source, task.page * task.size
     batch = Batch()
-    if name == "crossref":
+    if name == "europepmc":
+        rows = obj["resultList"]["result"]
+        batch.more = int(obj["hitCount"]) > cut
+    elif name == "crossref":
         result = obj["message"]
         rows = result["items"]
         batch.more = int(result["total-results"]) > cut
@@ -567,7 +603,9 @@ def parse(task: Task, data: bytes) -> Batch:
             batch = xml_feed(task, data)
         else:
             obj = json.loads(data)
-            if task.source == "kocpc":
+            if task.source == "mwmbl":
+                batch = _mwmbl(obj)
+            elif task.source == "kocpc":
                 if not isinstance(obj, list):
                     raise FetchError("unexpected_json")
                 batch = kocpc(task, obj)
@@ -597,7 +635,7 @@ def parse(task: Task, data: bytes) -> Batch:
         # Some feeds and indexes ignore page sizes. Preserve the whole natural
         # response up to a bounded limit, without extra requests. Invalid records
         # must not displace usable results later in the same response.
-        fixed = {"bing-news", "google-news", "duckduckgo", "wiby", "searxng"}
+        fixed = {"bing-news", "google-news", "duckduckgo", "wiby", "mwmbl", "searxng"}
         cap = 100 if task.source in fixed else task.size
         valid = []
         for item in batch.items:

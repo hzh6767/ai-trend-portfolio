@@ -91,7 +91,7 @@ class Settings:
     timeout: float = 10
     deadline: float = 90
     retries: int = 1
-    workers: int = 5
+    workers: int = 8
     since: str = ""
     until: str = ""
     expand: bool = True

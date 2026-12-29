@@ -105,15 +105,21 @@ def propose(cfg, initial, unavailable):
         add("primary_language" if hosts else "empty_results", TEXT,
             lambda s: f'intitle:"{cfg.topic}"' if s in WIKI and '"' not in cfg.topic
             else f"{cfg.topic} {overview}")
+    # Once several independent categories cover the subject, a generic
+    # "independent review" rarely recovers the intent of a failed request.
+    # Keep site and news gaps explicit and let routing handle actual failures.
+    broad = len({SOURCES[s].category for s in matched}) >= 3
     if not website and ("wikidata" in cfg.sources or any(
         SOURCES[s].category == "web" for s in cfg.sources
     )):
-        add("official_gap", (*WEB, *NEWS, "wikipedia", "hn", "archive"),
+        # A feed of wrapped headlines cannot provide a direct official URL.
+        candidates = WEB if broad else (*WEB, *NEWS)
+        add("official_gap", (*candidates, "wikipedia", "hn", "archive"),
             lambda _: f"{cfg.topic} {official}")
     if missing("news"):
         add("news_gap", (*WEB, *NEWS, "wikipedia", "hn", "archive"),
             lambda _: f"{cfg.topic} {announcement}")
-    if errors or missing("web"):
+    if (errors or missing("web")) and not broad:
         add("source_error" if errors else "web_gap", TEXT, lambda _: f"{cfg.topic} {review}")
     return chosen
 

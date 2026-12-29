@@ -49,6 +49,12 @@ SOURCES = {
     "hn": Source("Hacker News via Algolia", "community", 1),
     "stackoverflow": Source("Stack Overflow", "community", 1),
     "gdelt": Source("GDELT DOC", "news", 5.2, False, note="Recent news. Availability varies."),
+    "mwmbl": Source(
+        "Mwmbl", "web", 1.5, False, note="Independent web index. Returns one natural results page."
+    ),
+    "europepmc": Source(
+        "Europe PMC", "papers", 1, False, note="First page of literal article title matches."
+    ),
     "wiktionary": Source(
         "Wiktionary", "reference", note="Definitions, spellings, translations and usage examples."
     ),
@@ -78,7 +84,10 @@ SOURCES = {
     ),
 }
 QUICK = ("duckduckgo", "wikipedia", "wikinews", "crossref", "hn", "wiby", "wiki-links", "wikidata")
-DEEP = QUICK + ("bing-news", "google-news", "arxiv", "archive", "github", "datacite", "openlibrary")
+DEEP = QUICK + (
+    "bing-news", "google-news", "arxiv", "archive", "github", "datacite", "openlibrary",
+    "mwmbl", "europepmc",
+)
 PUBLIC = tuple(key for key, source in SOURCES.items() if not source.setting)
 ZH_DEEP = ("wiktionary", "wikiquote", "kocpc")
 ZH_DEFAULTS = {"deep": ZH_DEEP, "exhaustive": ZH_DEEP + ("wikibooks", "wikisource")}
@@ -138,7 +147,7 @@ def settings(
     timeout=10,
     deadline=None,
     retries=1,
-    workers=5,
+    workers=8,
     since="",
     until="",
     expand=True,

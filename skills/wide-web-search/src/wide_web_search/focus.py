@@ -63,8 +63,13 @@ _TOKENS = re.compile(r"[\u3400-\u9fff]+|[a-z0-9]{2,}")
 _SUFFIX = re.compile(r"(?:\s+(?:inc|corp|co|ltd|company|corporation)\.?|公司|集团|集團)$")
 _ACRONYM = re.compile(r"^([A-Z]{3,12}):\s")
 _INDEX = re.compile(
-    r"\bdisambiguation\b|\bmay (?:also )?refer to\s*:|消歧[义義]|可以?指(?:以下|下列)|可能(?:是指|指)[：:]"
+    r"\bdisambiguation\b|\b(?:may|can) (?:also )?refer to\s*:|消歧[义義]"
+    r"|(?:可以?|主要|通常|可能是?)指(?:以下|下列|\s*[：:])"
 )
+_QUALIFIER = re.compile(r"(.+)\(([^()]{2,60})\)$")
+_URL_TITLE = re.compile(r"^(?:https?://|www\.|[\w.-]+\.[a-z]{2,}/)")
+_PACKAGE = re.compile(r"\.(?:zip|rar|7z|apk|exe|dmg|tar\.gz)$")
+_ACCOUNT = re.compile(r"/(?:(?:users?|members?|profiles?)/|@)[^/]+/?$", re.I)
 # A longer legal name or newspaper title may be a different entity even
 # when the generic context (e.g. business) matches perfectly.
 _ORGANIZATION = re.compile(
@@ -175,6 +180,13 @@ def _features(item, terms, excluded, language):
     )
     if index:
         exact = False
+    qualifier = _QUALIFIER.fullmatch(label) if label.endswith(")") else None
+    qualified = False
+    if not index and qualifier and qualifier[1].rstrip() in terms:
+        # A parenthetical class is stronger evidence than a stray term
+        # in a long description. Only recognize known, unambiguous classes.
+        category, strength = _classify(Counter(_tokens(qualifier[2])))
+        qualified = category != "general"
     heading = _matches(title, terms)
     mention = heading or _matches(excerpt, terms)
     words = Counter(_tokens(title))
@@ -183,6 +195,8 @@ def _features(item, terms, excluded, language):
     for word in excluded:
         words.pop(word, None)
     sense, confidence = _classify(words)
+    if qualified:
+        sense, confidence = category, strength
     if exact and _SUFFIX.search(label):
         sense = "business"
     root = urlsplit(item["url"]).path.strip("/").lower()
@@ -197,6 +211,9 @@ def _features(item, terms, excluded, language):
         sense=sense,
         similarity=confidence,
         exact=exact,
+        qualified=qualified,
+        catalog="wikidata" in item["sources"] and not site,
+        glossary="wiktionary" in item["sources"],
         heading=heading,
         mention=mention,
         native=native,
@@ -213,9 +230,19 @@ def _feedback(results, features):
     """Bounded pseudo-relevance feedback from unambiguous subject headings."""
     prototypes = {}
     sources = {}
+    # A single catalog can return many identically named, unrelated records.
+    # Prefer descriptive articles, even when no seed class fits their text.
+    articles = {
+        f["sense"]
+        for r, f in zip(results, features, strict=True)
+        if (f["exact"] or f["qualified"]) and not f["site"] and not f["catalog"]
+        and not f["glossary"] and len(r["snippet"]) >= 48
+    }
     for r, f in zip(results, features, strict=True):
         sense = f["sense"]
-        if f["exact"] and not f["site"] and sense != "general":
+        if articles and (f["catalog"] or f["glossary"]) and sense not in articles:
+            continue
+        if (f["exact"] or f["qualified"]) and not f["site"] and sense != "general":
             sources.setdefault(sense, set()).add(r["host"])
             model = prototypes.setdefault(sense, Counter())
             model.update(_unit(f["words"]))
@@ -225,8 +252,62 @@ def _feedback(results, features):
     return {
         k: _unit(dict(v.most_common(96)))
         for k, v in prototypes.items()
-        if not supported or k in supported
+        if not supported or k in supported or k in articles
     }
+
+
+def _title_weight(row, f, topic, signals, catalog_counts):
+    """Estimate topic prominence, independently of the inferred broad class."""
+    title = term_key(row["title"])
+    if f["index"]:
+        return 0.22
+    if f["site"] or row.get("pdf"):
+        return 1.0
+    if _URL_TITLE.match(title) or _PACKAGE.search(title):
+        signals.append("metadata_title")
+        return 0.42
+    if not f["heading"]:
+        signals.append("indirect_match")
+        return 0.58 if f["mention"] else 0.48
+    if f["qualified"]:
+        signals.append("subject_class")
+        return 1.55
+    if f["catalog"] and f["exact"] and catalog_counts[title] > 1:
+        # A label is not a unique identifier. Never use it as independent
+        # confirmation of the subject in its own description.
+        signals.append("ambiguous_label")
+        return 0.48
+    if f["glossary"] and not f["exact"]:
+        return 0.62
+    if f["exact"]:
+        if _ACCOUNT.search(urlsplit(row["url"]).path):
+            signals.append("profile_path")
+            return 0.25
+        if not term_key(row["snippet"]).removeprefix(title).strip(" .:-|"):
+            signals.append("bare_label")
+            return 0.38
+    weight = 1.0
+    if topic and _matches(title, [topic]):
+        if title.startswith(("不" + topic, "非" + topic, "non-" + topic)):
+            signals.append("negated_title")
+            return 0.42
+        start = title.index(topic)
+        before, after = title[:start], title[start + len(topic):]
+        if before.endswith(("致敬", "界的", "版的", "inspired by ")) or after.startswith(
+            ("为灵感", "為靈感", "-inspired")
+        ):
+            signals.append("analogy")
+            return 0.55
+        if after.startswith(("”", "’", "」", "』")) and re.search(r"[“‘「『][\w-]{1,8}$", before):
+            signals.append("quoted_compound")
+            return 0.62
+        signals.append("query_title")
+        weight = 1.12
+        if title.startswith(topic):
+            weight *= 1.08
+        elif start >= 45:
+            weight *= 0.7
+    return weight
 
 
 def _related_terms(results, features, active):
@@ -259,11 +340,15 @@ def _local_context(data, shared):
 def rerank(cfg, terms, results, *, multiple=False):
     """Score the entire set before host diversity. Preserve the original RRF score."""
     names = tuple(dict.fromkeys(term_key(s) for s in terms if s))
+    topic = term_key(cfg.topic)
     excluded = set(_tokens(" ".join(names))) - _IDF.keys()
     intent = "general" if multiple else _classify(Counter(_tokens(term_key(cfg.topic))))[0]
     # A qualifier may occur separately from the subject ("Orion company").
     # Only split explicit qualifiers, keeping the full query for exact titles.
     data = [_features(r, names, excluded, cfg.languages[0]) for r in results]
+    catalog_counts = Counter(
+        term_key(r["title"]) for r, f in zip(results, data, strict=True) if f["catalog"]
+    )
     if intent != "general" and not multiple:
         subject = " ".join(word for word in term_key(cfg.topic).split() if word not in _IDF)
         if subject == term_key(cfg.topic):
@@ -290,7 +375,7 @@ def rerank(cfg, terms, results, *, multiple=False):
     }
     for r, f in zip(results, data, strict=True):
         sense, sim = f["sense"], f["similarity"]
-        if not f["exact"] and feedback:
+        if not (f["exact"] or f["qualified"]) and feedback:
             sense, sim = _classify(f["words"], feedback)
         signals = []
         if f["exact"]:
@@ -362,6 +447,8 @@ def rerank(cfg, terms, results, *, multiple=False):
                 signals.append("local_site")
         if "wikidata" in r["sources"] and not f["site"]:
             factor *= 0.70
+        if not multiple:
+            factor *= _title_weight(r, f, topic, signals, catalog_counts)
         r["focus"] = {"level": level, "sense": sense, "signals": signals, "similarity": sim}
         r["display_score"] = r["score"] * factor
     inferred = "unknown" if not active else next(iter(active)) if len(active) == 1 else "mixed"

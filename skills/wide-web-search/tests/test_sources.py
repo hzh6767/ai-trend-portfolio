@@ -73,6 +73,10 @@ JSON = {
         "meta": {"total": 1},
     },
     "openalex": {"results": [{"title": "Moon", "doi": URL}], "meta": {"count": 1}},
+    "mwmbl": [{"url": URL, "title": [{"value": "Moon"}], "extract": []}],
+    "europepmc": {"hitCount": 1, "resultList": {"result": [
+        {"id": "123", "source": "MED", "title": "Moon"},
+    ]}},
     "archive": {"response": {"docs": [{"identifier": "moon_1", "title": "Moon"}], "numFound": 1}},
     "openlibrary": {
         "docs": [{"key": "/works/OL1W", "title": "Moon", "author_name": ["Alice"]}],

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from urllib.parse import urlencode
 
 from .catalog import SOURCES, configured
@@ -57,6 +58,18 @@ def request_for(task: Task, languages: tuple[str, ...]) -> RequestSpec:
         )
     if name == "duckduckgo":
         return get("https://html.duckduckgo.com/html/", q=q)
+    if name == "mwmbl":
+        return get("https://api.mwmbl.org/search/", s=q)
+    if name == "europepmc":
+        # Only issue a literal title query. Do not let embedded quotes
+        # introduce additional Europe PMC operators or fields.
+        title = " ".join(q.replace('"', " ").replace("\\", " ").split())
+        if not title:
+            raise FetchError("missing_title_term")
+        return get(
+            "https://www.ebi.ac.uk/europepmc/webservices/rest/search",
+            query=f'TITLE:"{title}"', resultType="lite", format="json", pageSize=n,
+        )
     if name == "wiby":
         return get("https://wiby.me/json/", q=q)
     if name == "wiki-links":
@@ -141,6 +154,14 @@ def request_for(task: Task, languages: tuple[str, ...]) -> RequestSpec:
             "https://www.bing.com/news/search", q=q, format="rss", setlang=lang, mkt=market[lang]
         )
     if name == "google-news":
+        # Keep a short multiword name together on the news index. Respect
+        # explicit operators and leave long natural-language questions intact.
+        if (
+            question.angle in ("base", "alias", "translation")
+            and re.fullmatch(r"[\w-]+(?: [\w-]+){1,4}", q)
+            and not re.search(r"\b(?:AND|OR|NOT)\b|(?:^| )-", q)
+        ):
+            q = f'"{q}"'
         hl, region, code = REGIONS[lang]
         return get(
             "https://news.google.com/rss/search", q=q, hl=hl, gl=region, ceid=f"{region}:{code}"
@@ -183,6 +204,14 @@ def request_for(task: Task, languages: tuple[str, ...]) -> RequestSpec:
             **date_params,
         )
     if name == "archive":
+        # Full-text search also returns incidental mentions buried in hours of
+        # transcripts. For ordinary names, request catalogued subjects or titles.
+        # Keep window filters and explicit advanced expressions untouched.
+        if (
+            not task.window and question.angle in ("base", "alias", "translation", "script_variant")
+            and re.fullmatch(r"[\w .'-]+", q) and not re.search(r"\b(?:AND|OR|NOT)\b", q)
+        ):
+            q = f'(title:"{q}" OR subject:"{q}")'
         fields = ["identifier", "title", "date", "creator"]
         return RequestSpec(
             "https://archive.org/advancedsearch.php?"

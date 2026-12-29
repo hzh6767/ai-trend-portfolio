@@ -74,6 +74,7 @@ class Scheduler:
         self.fetcher = fetcher
         self.progress = progress
         self.rows = {}
+        self.active = {}
         self.used = 0
         self.deadline = time.monotonic() + cfg.deadline
         self.available = pacing if pacing is not None else {}
@@ -227,16 +228,32 @@ class Scheduler:
         self.finish(job, response)
         return False
 
-    def phase(self, jobs: list[Task], pool):
+    def phase(self, jobs: list[Task], pool, *, ahead=None, reserve=0):
+        """Use spare workers in the last wave for already determined next-stage jobs.
+
+        A slow lookahead must not become a new barrier. Its future stays in the
+        same pool and occupies the same service when the next phase takes over.
+        Replay keeps its serial phase boundaries to apply checkpoint pauses first.
+        """
+        if self.cfg.workers == 1 or (self.cache and self.cache.resume):
+            ahead = None
+        active = self.active
+        inflight = {j.key for j in active.values()}
+        jobs = [j for j in jobs if j.key not in self.rows and j.key not in inflight]
+        borrowed = set()
         # Only one request per service can run at a time. Keep later jobs
         # behind their own service's head instead of recalculating every page
         # dependency on every wake-up. Original positions preserve global priority.
         queues = defaultdict(deque)
+        routed = set()
         for position, job in enumerate(self.preload(jobs)):
             queues[service(job.source)].append((position, job))
+            if job.question.angle in routing.KINDS:
+                routed.add(job.key)
         retries = 0
-        active = {}
         while queues or active:
+            if not queues and active.keys() <= borrowed:
+                return
             occupied = {service(job.source) for job in active.values()}
             ready = [(q[0][0], name) for name, q in queues.items() if name not in occupied]
             heapify(ready)
@@ -245,6 +262,14 @@ class Scheduler:
                 _, group = heappop(ready)
                 queue = queues[group]
                 _, job = queue[0]
+                # A carry-over request may still occupy a routed service. Keep
+                # its reserved call until the route runs or becomes unavailable.
+                if (
+                    routed and (active or wake) and job.key not in routed
+                    and not self.attempts[job.key]
+                    and 0 < self.cfg.budget - self.used <= len(routed)
+                ):
+                    continue
                 reason = self.blocker(job)
                 # All earlier pages share this service and precede their
                 # successors. An outstanding parent would occupy this group.
@@ -261,6 +286,7 @@ class Scheduler:
                         wake.append(available)
                         continue
                 queue.popleft()
+                routed.discard(job.key)
                 if not queue:
                     del queues[group]
                 if reason:
@@ -268,21 +294,37 @@ class Scheduler:
                     if queue:
                         heappush(ready, (queue[0][0], group))
                     continue
-                self.used += 1
-                self.attempts[job.key] += 1
-                timeout = min(self.cfg.timeout, max(0.01, self.deadline - now))
-                if job.page > 1 and job.source in CURSOR_SOURCES:
-                    previous = self.rows[replace(job, page=job.page - 1).key]
-                    job = replace(job, cursor=previous["cursor"])
-                # Preserve the page and query on size-related retries, including
-                # the first request after resuming an oversized checkpoint.
-                if (
-                    job.source == "datacite"
-                    and self.previous.get(job.key, {}).get("reason") == "response_too_large"
-                ):
-                    job = replace(job, metadata_only=True)
-                future = pool.submit(_attempt, job, self.cfg, self.fetcher, timeout)
-                active[future] = job
+                self.submit(job, pool, now)
+            if ahead and active and len(active) < self.cfg.workers:
+                # Protect every remaining retry, plus the maximum possible
+                # number of routed jobs and their retries. Skip paid services.
+                free = self.cfg.budget - self.used - self.cfg.retries * len(active)
+                queued = sum(map(len, queues.values()))
+                slots = free // (1 + self.cfg.retries) - reserve - queued
+                if slots > 0:
+                    busy = set(queues) | {service(j.source) for j in active.values()}
+                    running = {j.key for j in active.values()}
+                    for job in ahead():
+                        if len(active) == self.cfg.workers or not slots:
+                            break
+                        group = service(job.source)
+                        if job.key in self.rows or job.key in running:
+                            continue
+                        # Do not leapfrog a more important task when its group
+                        # is busy. It may need its entire share of the budget.
+                        slots -= 1
+                        if group in busy or SOURCES[job.source].setting or self.blocker(job):
+                            continue
+                        busy.add(group)
+                        now = time.monotonic()
+                        available = self.available.get(group, 0)
+                        if available > now:
+                            if available < self.deadline:
+                                wake.append(available)
+                            continue
+                        if now >= self.deadline:
+                            break
+                        borrowed.add(self.submit(job, pool, now))
             if active:
                 wait_for = (
                     max(0, min(wake) - time.monotonic())
@@ -297,6 +339,24 @@ class Scheduler:
                         queues[service(job.source)].appendleft((-retries, job))
             elif wake:
                 time.sleep(max(0, min(wake) - time.monotonic()))
+
+    def submit(self, job, pool, now):
+        self.used += 1
+        self.attempts[job.key] += 1
+        timeout = min(self.cfg.timeout, max(0.01, self.deadline - now))
+        if job.page > 1 and job.source in CURSOR_SOURCES:
+            previous = self.rows[replace(job, page=job.page - 1).key]
+            job = replace(job, cursor=previous["cursor"])
+        # Preserve the page and query on size-related retries, including
+        # the first request after resuming an oversized checkpoint.
+        if (
+            job.source == "datacite"
+            and self.previous.get(job.key, {}).get("reason") == "response_too_large"
+        ):
+            job = replace(job, metadata_only=True)
+        future = pool.submit(_attempt, job, self.cfg, self.fetcher, timeout)
+        self.active[future] = job
+        return future
 
 
 def early_queries(cfg, initial, opening, scheduler):
@@ -369,7 +429,26 @@ def search(
     initial = tasks(replace(cfg, pages=1), seeds(cfg), [])
     with ThreadPoolExecutor(max_workers=cfg.workers) as pool:
         opening = initial[:opening_size(cfg)]
-        scheduler.phase(opening, pool)
+        # Overlap high-latency metadata services with the fast first wave.
+        # Keep the first choice, constrained plans and evidence order intact.
+        dispatch = opening
+        waves = (len(opening) + cfg.workers - 1) // cfg.workers
+        if (
+            not resume and not cfg.aliases and 3 <= cfg.workers < len(opening)
+            and cfg.budget >= len(opening) * (cfg.retries + 1)
+            and cfg.deadline >= waves * cfg.timeout
+        ):
+            slow = {"datacite", "crossref"}
+            dispatch = [opening[0], *sorted(opening[1:], key=lambda j: j.source not in slow)]
+
+        # Without aliases, a completed Wikidata query determines the entire
+        # website directory independently of outstanding survey responses.
+        def directory_jobs():
+            ready = [scheduler.rows[j.key] for j in opening if j.key in scheduler.rows]
+            return websites(cfg, ready)
+
+        directory_ready = cfg.expand and not cfg.aliases and "wikidata" in cfg.sources
+        scheduler.phase(dispatch, pool, ahead=directory_jobs if directory_ready else None)
         early = early_queries(cfg, initial, opening, scheduler)
         if early:
             scheduler.phase(early, pool)
@@ -400,8 +479,14 @@ def search(
         pending = directory + [j for j in later if j.key not in scheduler.rows]
         routed = []
         if routing.limits(cfg)["recursive"]:
-            sample, pending = routing.allocate(cfg, primary, pending, cfg.budget - scheduler.used)
-            scheduler.phase(sample, pool)
+            # Count early directory calls in the same stage as before. Keep
+            # their evidence in sample order even when they finished first.
+            prepaid = sum(scheduler.attempts[j.key] for j in directory)
+            remaining = cfg.budget - scheduler.used + prepaid
+            sample, pending = routing.allocate(cfg, primary, pending, remaining)
+            scheduler.phase(
+                sample, pool, ahead=lambda: pending, reserve=sum(routing.limits(cfg).values())
+            )
             # Use plan order, not completion order, as the tie-breaker for evidence.
             observed = [scheduler.rows[j.key] for j in [*initial, *early, *sample]]
             routed = routing.route(

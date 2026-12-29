@@ -6,7 +6,7 @@
 
 ## 三分钟上手
 
-下载 [wide-web-search-1.14.0.zip](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.14.0/downloads/wide-web-search-v1.14.0/wide-web-search-1.14.0.zip)，解压后进入 `wide-web-search`。也可以直接进入本仓库的 `skills/wide-web-search`。
+下载 [wide-web-search-1.15.0.zip](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.15.0/downloads/wide-web-search-v1.15.0/wide-web-search-1.15.0.zip)，解压后进入 `wide-web-search`。也可以直接进入本仓库的 `skills/wide-web-search`。
 
 ~~~sh
 python scripts/search.py demo --out research/demo
@@ -15,7 +15,7 @@ python scripts/search.py search "月球探测" --alias "lunar exploration" --sit
 
 第一条命令用虚构数据生成离线示例。第二条会把公开检索词发给所选服务。打开输出目录里的 **report.html**，可以筛选来源、展开原始摘要、查找弱相关线索，或者切换到“搜索记录”看哪些查询失败了。报告自带中英文界面，可以离线打开。
 
-也可以直接使用 [单文件程序 wide-web-search.pyz](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.14.0/downloads/wide-web-search-v1.14.0/wide-web-search.pyz)。下载后建议核对 [SHA-256 校验值](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.14.0/downloads/wide-web-search-v1.14.0/SHA256SUMS.txt)。
+也可以直接使用 [单文件程序 wide-web-search.pyz](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.15.0/downloads/wide-web-search-v1.15.0/wide-web-search.pyz)。下载后建议核对 [SHA-256 校验值](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.15.0/downloads/wide-web-search-v1.15.0/SHA256SUMS.txt)。
 
 ~~~sh
 python wide-web-search.pyz search "詹姆斯·韦伯太空望远镜" --alias "James Webb Space Telescope" --mode exhaustive --out research/webb
@@ -315,8 +315,8 @@ python scripts/search.py inspect research/apple --focus other --json
 | 模式 | 默认来源数（其他 / 中文优先） | 本次请求上限 | 每个核心词的页数上限 | 软时间上限 |
 | --- | ---: | ---: | ---: | ---: |
 | `quick` | 8 | 10 | 1 | 30 秒 |
-| `deep`（默认） | 15 / 18 | 42 | 2 | 90 秒 |
-| `exhaustive` | 18 / 23 | 110 | 3 | 210 秒 |
+| `deep`（默认） | 17 / 20 | 42 | 2 | 90 秒 |
+| `exhaustive` | 20 / 25 | 110 | 3 | 210 秒 |
 
 默认每页请求 10 条。对于自行确定页长的服务，程序会保留每次响应中前 100 条有效记录，并在超过上限时报告省略的数量。重试占用请求额度。不同服务有各自的速率和分页限制，实际使用量取决于结果、失败情况和时间。软时间上限控制新请求的启动，正在进行的网络读取可能稍晚完成。
 
@@ -360,7 +360,11 @@ python scripts/search.py read research/checked --host www.nasa.gov --term lunar 
 
 ## 默认来源与可选服务
 
-23 个无需自行填写密钥的适配器覆盖 DuckDuckGo HTML、Wiby、Wikipedia、Wikipedia 外链、Wikidata、Wikinews、Bing News RSS、Google News RSS、Crossref、arXiv、DataCite、OpenAlex、Internet Archive、Open Library、GitHub 公开仓库、Hacker News、Stack Overflow、GDELT、Wiktionary、Wikiquote、Wikibooks、Wikisource 和 KOCPC。部分服务可能限流、要求验证或改变访问条件。
+深度搜索增加 Mwmbl 的网页和 Europe PMC 的论文标题。默认最多同时请求 8 个不同服务，可用 `--workers 3` 降低并发。单个服务继续按自己的间隔和限流要求排队。空闲线程可以提前核对已有 Wikidata 条目的官网，并在额度允许时启动已确定的后续查询。遇到限流、可用来源较少或冷启动时，实际耗时仍可能增加。
+
+对普通主题，Internet Archive 优先查标题或主题字段，Google 新闻对简短的多词名称使用短语检索。限定更严格时可能漏掉仅在正文出现的资料。必要时另用档案馆的高级查询、同义词或多种语言对照。来源组合发生变化，若要沿用旧版的检索范围，请明确指定 `--sources`。
+
+25 个无需自行填写密钥的适配器覆盖 Mwmbl、Europe PMC、 DuckDuckGo HTML、Wiby、Wikipedia、Wikipedia 外链、Wikidata、Wikinews、Bing News RSS、Google News RSS、Crossref、arXiv、DataCite、OpenAlex、Internet Archive、Open Library、GitHub 公开仓库、Hacker News、Stack Overflow、GDELT、Wiktionary、Wikiquote、Wikibooks、Wikisource 和 KOCPC。部分服务可能限流、要求验证或改变访问条件。
 
 另外 5 个适配器需主动选择。设置环境变量本身不会启用付费搜索。
 
