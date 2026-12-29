@@ -22,7 +22,7 @@ _SEEDS = {
     "nature": (
         "animal mammal wildlife species habitat bird reptile snake edible tree plant "
         "fruit crop orchard juice food farming agriculture botanical recipe nutrition "
-        "cultivar harvest garden organic vegetable seed yeast forest grain diet "
+        "cultivar harvest garden organic stem calyx vegetable seed yeast forest grain diet "
         "水果 果实 果實 果树 果樹 果汁 果园 果園 果属 果屬 果族 植物 乔木 喬木 品种 品種 营养 營養 "
         "种植 種植 农业 農業 栽培 采收 採收 食物 食品 食谱 食譜 热量 熱量 动物 動物 物种 物種 哺乳 爬行"
     ),
@@ -33,7 +33,7 @@ _SEEDS = {
     ),
     "culture": (
         "novel literature poem book writer story song music singer film album movie "
-        "cinema television series band lyrics soundtrack game comic character fiction stories melody "
+        "cinema television band lyrics soundtrack game comic character fiction stories melody "
         "小说 小說 文学 文學 歌曲 音乐 音樂 专辑 專輯 电影 電影 作品 电视剧 戲劇 动漫 動漫 乐队 樂團 游戏 遊戲 漫画 漫畫 八音 音盒 曲集"
     ),
     "media": (
@@ -98,6 +98,12 @@ _STOP = frozenset(
 
 
 def _tokens(text):
+    # "Novel" is usually an adjective in research abstracts.
+    text = re.sub(
+        r"\bnovel (?=method|technique|model|approach|design|framework|algorithm|strategy|system|way)",
+        "",
+        text,
+    )
     for word in _TOKENS.findall(text):
         if word.isascii():
             if word not in _STOP:
@@ -306,9 +312,17 @@ def rerank(cfg, terms, results, *, multiple=False):
             level = "primary"
         else:
             level = "related"
-        if level == "other" and not f["mention"] and len(shared.intersection(f["words"])) >= 2:
-            signals.append("shared_context")
-            level = "related"
+        if level == "other" and not f["mention"]:
+            overlap = shared.intersection(f["words"])
+            # A single term needs support in the title AND the description.
+            if len(overlap) >= 2 or (
+                overlap
+                and overlap.intersection(_tokens(term_key(r["title"]))).intersection(
+                    _tokens(term_key(r["snippet"][:700]))
+                )
+            ):
+                signals.append("shared_context")
+                level = "related"
         factor = {"primary": 1.5, "related": 0.9, "other": 0.32}[level]
         if f["exact"] and (aligned or not active):
             factor *= 1.55

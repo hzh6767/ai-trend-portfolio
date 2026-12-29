@@ -144,3 +144,26 @@ class FocusTests(unittest.TestCase):
         for r in doc.results:
             if r["title"] in ("Release", "Other"):
                 self.assertEqual("shared_context" in r["focus"]["signals"], r["title"] == "Release")
+
+    def test_ambiguous_modifiers_do_not_hide_technical_or_research_results(self):
+        doc = fixture(
+            "Argo",
+            ("Argo", "edible fruit"),
+            ("Argo Inc.", "computer manufacturer"),
+            ("Argo II series", "computer series by Argo"),
+            ("Study of Argo", "A novel method of recognizing a plant"),
+            ("Argo in print", "a novel by a fiction writer"),
+        )
+        self.assertEqual(page(doc, focus="other")["total"], 1)
+        self.assertEqual(page(doc, focus="other")["results"][0]["title"], "Argo in print")
+
+    def test_a_term_in_both_fields_needs_independent_host_support(self):
+        rows = [
+            ("Orion Inc.", "computer manufacturer"),
+            ("Orion processor", "zenith"),
+            ("Orion hardware", "zenith"),
+            ("Orion devices", "zenith"),
+        ]
+        for group, expected in [(rows, "related"), (rows[:-1], "other")]:
+            doc = fixture("Orion", *group, ("Zenith troubleshooting", "zenith"))
+            self.assertEqual(doc.results[-1]["focus"]["level"], expected)
