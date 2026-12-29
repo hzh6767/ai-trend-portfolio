@@ -47,7 +47,7 @@ Mwmbl 返回一整页，最多保留 100 条可用记录。Europe PMC 仅读取�
 `rrf` 和 `score` 保留来源融合和原始排序分值。`display_score` 还会考虑主题词所指的含义、标题是否直指主题、官网候选的地区、是否只有标题以及主机和标题重复情况。排序会结合括号内的类别、目录同名数量、标题是否可读及是否为用户页。标题仅有网址或下载文件名、只在摘要提及主题、明显类比或消歧的记录会降低排序权重。这些信号仅影响展示，弱相关组仍应复查。中文查询会优先考虑中文标题及中文地区的候选站点。`focus` 描述网址代表记录的分类，所有原始观察继续保存在 `hits.jsonl`。
 
 - `audit.focus.intent` 优先取用户主题中的语境。没有明确限定时，按同名标题及候选网站描述估计，多个含义为 `mixed`，证据不足为 `unknown`。`basis` 给出依据，`contexts` 列出参与排序的含义。多主题合并时不按单一主题过滤。
-- 本地分类器用英文词、中文相邻双字和内置的八类种子文本计算 TF-IDF 余弦相似度。精确标题的上下文形成当次检索的补充词向量，多主机支持的含义优先。`similarity` 是模型分数，不能解读为概率。`signals` 可含 `subject`（同名标题）、`entity_domain`（候选站点域名）、`acronym`（疑似缩写）、`different_context`（语境不符）和 `title_only`（缺少摘要）、`disambiguation`（消歧导航页）、`qualified_name`（更长的机构名称）和 `shared_context`（不同主机反复出现的相关词）等。模型不调用外部推理服务。
+- 本地分类器用英文词、中文相邻双字和内置的八类种子文本计算 TF-IDF 余弦相似度。精确标题的上下文形成当次检索的补充词向量，多主机支持的含义优先。`similarity` 是模型分数，不能解读为概率。`signals` 可含 `subject`（同名标题）、`entity_domain`（候选站点域名）、`acronym`（疑似缩写）、`different_context`（语境不符）和 `title_only`（缺少摘要）、`disambiguation`（消歧页）、`navigation`（疑似站内检索、标签目录、编辑入口或空白栏目）、`qualified_name`（更长的机构名称）和 `shared_context`（不同主机反复出现的相关词）等。模型不调用外部推理服务。
 - `level` 分为 `primary`、`related`、`other`。`sense` 可选 `business`、`nature`、`software`、`culture`、`places`、`science`、`people`、`media` 和 `general`。在 `inspect` 或 MCP `search_page` 中可同时传 `focus` 与 `sense`。`focus=all` 是分页默认值，`recommended` 排除 `other`，也可指定单个级别。过滤后再分页，网址 ID 和命中编号不变。HTML 默认隐藏弱相关，可恢复或直接查编号。
 - `adaptive_search` 仅在安排补搜时出现。`queries` 记录每项的触发原因、检索词、来源、请求次数、状态、命中和新增网址。触发原因包括指定站点未出现、首轮为空、缺少首选语言线索、未见官网字样、新闻不足、来源失败或缺少网页。`new_urls` 与本轮其他普通任务比较，汇总时再次去重。命中官网字样仍须核实归属。`attempts` 计请求，`completed` 包括成功返回空列表的任务。受限流、时间和请求上限影响，计划中的任务可能没有发出。
 

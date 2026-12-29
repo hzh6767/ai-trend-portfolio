@@ -75,3 +75,47 @@ class Precision(unittest.TestCase):
             ("news", "风铃的历史", "民俗"),
         )
         self.assertEqual(rows[0]["title"], "风铃的历史")
+
+    def test_index_endpoints_cannot_seed_feedback(self):
+        _, rows = rank("Vesper", ("web", "Vesper", "a popular television series"))
+        for path in (
+            "search?kw=Vesper", "?s=Vesper", "?s=unrelated", "blog/?s=Vesper", "search/Vesper",
+            "tag/Vesper", "en/tags/Vesper/", "topics/vesper", "tag/12.jsp",
+            "article/Vesper?action=edit", "wiki/Vesper?redlink=1",
+        ):
+            with self.subTest(path=path):
+                rows[0]["url"] = f"https://web.example/{path}"
+                cfg = Settings("Vesper", ("wikipedia",))
+                audit = rerank(cfg, ["Vesper"], rows)
+                self.assertEqual(audit["contexts"], [])
+                self.assertEqual(rows[0]["focus"]["level"], "related")
+                self.assertIn("navigation", rows[0]["focus"]["signals"])
+                self.assertNotIn("subject", rows[0]["focus"]["signals"])
+
+    def test_branded_shells_and_english_disambiguation(self):
+        audit, rows = rank(
+            "Vesper",
+            ("web", "Vesper | Site", ""),
+            ("web", "Vesper - Site", ""),
+            ("web", "Vesper", "Vesper most commonly refers to: a novel or a film."),
+            ("web", "Vesper - Guide", "This guide describes Vesper in detail."),
+        )
+        self.assertEqual(audit["contexts"], [])
+        self.assertEqual(rows[0]["title"], "Vesper - Guide")
+        self.assertEqual(sum("navigation" in r["focus"]["signals"] for r in rows), 2)
+        self.assertEqual(sum("disambiguation" in r["focus"]["signals"] for r in rows), 1)
+
+    def test_ordinary_articles_and_supplied_evidence_are_not_navigation(self):
+        _, rows = rank("Vesper", ("web", "Vesper", "A television series"))
+        for path, fields in (
+            ("2025/search-technology?s=20", {}),
+            ("features/topics/fiction/vesper", {}),
+            ("search?q=Vesper", {"website_for": ["entity"]}),
+            ("tags/Vesper", {"kind": "user_excerpt"}),
+            ("search/file.pdf", {"pdf": {"page": 2}}),
+        ):
+            with self.subTest(path=path):
+                row = dict(rows[0], url=f"https://web.example/{path}", **fields)
+                rerank(Settings("Vesper", ("wikipedia",)), ["Vesper"], [row])
+                self.assertIn("subject", row["focus"]["signals"])
+                self.assertNotIn("navigation", row["focus"]["signals"])

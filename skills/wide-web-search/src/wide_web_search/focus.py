@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, unquote, urlsplit
 
 from .model import term_key
 
@@ -64,8 +64,11 @@ _SUFFIX = re.compile(r"(?:\s+(?:inc|corp|co|ltd|company|corporation)\.?|公司|�
 _ACRONYM = re.compile(r"^([A-Z]{3,12}):\s")
 _INDEX = re.compile(
     r"\bdisambiguation\b|\b(?:may|can) (?:also )?refer to\s*:|消歧[义義]"
+    r"|\b(?:(?:most )?(?:commonly|usually|often) )?refers to\s*:"
     r"|(?:可以?|主要|通常|可能是?)指(?:以下|下列|\s*[：:])"
 )
+_LIST_PATH = re.compile(r"(?:^|/)(?:tags?|topics?|search)(?:\.[a-z]+|/[^/]+)?$", re.I)
+_BRANDING = re.compile(r"\s*\|\s*|\s+[-–—]\s+")
 _QUALIFIER = re.compile(r"(.+)\(([^()]{2,60})\)$")
 _URL_TITLE = re.compile(r"^(?:https?://|www\.|[\w.-]+\.[a-z]{2,}/)")
 _PACKAGE = re.compile(r"\.(?:zip|rar|7z|apk|exe|dmg|tar\.gz)$")
@@ -166,13 +169,40 @@ def _matches(text, terms):
     return False
 
 
+def _navigation(parts, title, excerpt, terms):
+    """Look for index endpoints, not arbitrary occurrences of a word in a URL."""
+    path = unquote(parts.path).strip("/")
+    for key, value in parse_qsl(parts.query):
+        key, value = key.casefold(), term_key(value)
+        if (key == "action" and value == "edit") or (key == "redlink" and value == "1"):
+            return True
+        # Shared article links also use ?s= for unrelated tracking parameters.
+        if not path and key in {"s", "search", "q"} and not value.isdigit():
+            return True
+        if key in {"s", "q", "search", "tag", "tags", "topic"} and value in terms:
+            return True
+    if _LIST_PATH.search(path):
+        return True
+    # An empty title wrapper has no evidence beyond the term and a site label.
+    # Keep explicit article headings and substantive summaries intact.
+    if path and (not excerpt or excerpt == title):
+        pieces = _BRANDING.split(title, maxsplit=1)
+        return len(pieces) == 2 and pieces[0] in terms
+    return False
+
+
 def _features(item, terms, excluded, language):
     title = term_key(item["title"])
     excerpt = term_key(item["snippet"][:700])
     site = bool(item["website_for"])
     label = title.split(" · ", 1)[0] if site else title
     exact = label in terms or _SUFFIX.sub("", label) in terms
-    index = bool(_INDEX.search(title) or _INDEX.search(excerpt[:210]))
+    parts = urlsplit(item["url"])
+    protected = site or item.get("pdf") or item.get("kind") == "user_excerpt"
+    navigation = not protected and _navigation(parts, title, excerpt, terms)
+    index = navigation or (
+        not protected and bool(_INDEX.search(title) or _INDEX.search(excerpt[:210]))
+    )
     compound = not exact and any(
         _ORGANIZATION.match(title, title.index(name) + len(name))
         for name in terms
@@ -199,7 +229,7 @@ def _features(item, terms, excluded, language):
         sense, confidence = category, strength
     if exact and _SUFFIX.search(label):
         sense = "business"
-    root = urlsplit(item["url"]).path.strip("/").lower()
+    root = parts.path.strip("/").lower()
     locale = language.split("-")[0]
     local = locale == "zh" and (
         item["host"].endswith((".cn", ".tw", ".hk")) or root in {"cn", "tw", "hk"}
@@ -218,6 +248,7 @@ def _features(item, terms, excluded, language):
         mention=mention,
         native=native,
         index=index,
+        navigation=navigation,
         compound=compound,
         site=site,
         local=local,
@@ -395,8 +426,11 @@ def rerank(cfg, terms, results, *, multiple=False):
         if aligned:
             signals.append("intent" if intent != "general" else "context")
         conflict = active and sense not in active and sense != "general"
-        if f["index"] or (f["compound"] and not conflict):
-            signals.append("disambiguation" if f["index"] else "qualified_name")
+        if f["index"]:
+            signals.append("navigation" if f["navigation"] else "disambiguation")
+            level = "related"
+        elif f["compound"] and not conflict:
+            signals.append("qualified_name")
             level = "related"
         elif not active or multiple:
             level = "primary" if f["heading"] or f["site"] else "related"
