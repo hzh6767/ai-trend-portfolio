@@ -146,6 +146,7 @@ def apply(cfg, terms, results, previous, focus, *, multiple):
             and not ({"different_context", "acronym"} & set(signals))
         ):
             label["level"] = "related"
+            label["recovered"] = True
             signals.append("vector_context")
             row["display_score"] *= 0.90 / 0.32
             focus["levels"]["other"] -= 1

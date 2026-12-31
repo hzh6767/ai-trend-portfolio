@@ -27,9 +27,24 @@ def target_language(lang: str, languages: tuple[str, ...]) -> str:
     return next((value for value in languages if value != lang), lang)
 
 
+def title_label(q: str) -> bool:
+    """An unadorned Han label, excluding natural questions."""
+    return (
+        bool(re.fullmatch(r"[\u3400-\u9fff]{2,12}", q))
+        and not re.search(r"如何|为什么|為什麼|怎么|怎麼|什么|什麼|哪些|是否|多少|[吗嗎呢]$", q)
+    )
+
+
 def request_for(task: Task, languages: tuple[str, ...]) -> RequestSpec:
     name, question, page, n = task.source, task.question, task.page, task.size
     q, lang = question.text, question.lang
+    # Only plain Chinese labels should be narrowed. In particular do not
+    # re-interpret operators, quoted strings, natural questions or date windows.
+    han_label = (
+        lang == "zh" and not task.window
+        and question.angle in {"base", "alias", "translation", "script_variant", "recursive"}
+        and title_label(q)
+    )
     offset = (page - 1) * n
     if not configured(name):
         raise FetchError("not_configured", stop=True)
@@ -91,6 +106,10 @@ def request_for(task: Task, languages: tuple[str, ...]) -> RequestSpec:
     if name in WIKI_OFFSETS:
         endpoint = f"https://{lang}.{name}.org/w/api.php"
         if WIKI_OFFSETS[name] == "sroffset":
+            # Multi-token segmentation can return a collection of unrelated
+            # quotes or definitions mentioning just one part of the term.
+            if han_label and len(q) >= 3 and name in ("wikiquote", "wiktionary", "wikinews"):
+                q = f'"{q}"'
             return get(
                 endpoint,
                 action="query",
@@ -136,6 +155,7 @@ def request_for(task: Task, languages: tuple[str, ...]) -> RequestSpec:
             "https://www.kocpc.com.tw/wp-json/wp/v2/posts",
             {"Accept": "application/json"},
             search=q,
+            **({"search_columns[]": "post_title"} if han_label else {}),
             orderby="relevance",
             per_page=n + 1,
             offset=offset,
@@ -156,7 +176,9 @@ def request_for(task: Task, languages: tuple[str, ...]) -> RequestSpec:
     if name == "google-news":
         # Keep a short multiword name together on the news index. Respect
         # explicit operators and leave long natural-language questions intact.
-        if (
+        if han_label:
+            q = f'intitle:"{q}"'
+        elif (
             question.angle in ("base", "alias", "translation")
             and re.fullmatch(r"[\w-]+(?: [\w-]+){1,4}", q)
             and not re.search(r"\b(?:AND|OR|NOT)\b|(?:^| )-", q)
@@ -175,8 +197,8 @@ def request_for(task: Task, languages: tuple[str, ...]) -> RequestSpec:
             "https://api.crossref.org/works",
             rows=n,
             offset=offset,
-            select="URL,title,published,DOI,publisher",
-            **{"query.bibliographic": q},
+            select="URL,title,published,DOI,publisher" + (",abstract" if han_label else ""),
+            **{"query.title" if han_label else "query.bibliographic": q},
             **date_params,
         )
     if name == "arxiv":
@@ -213,6 +235,8 @@ def request_for(task: Task, languages: tuple[str, ...]) -> RequestSpec:
         ):
             q = f'(title:"{q}" OR subject:"{q}")'
         fields = ["identifier", "title", "date", "creator"]
+        if not task.window and question.angle in ("base", "alias", "translation", "script_variant"):
+            fields += ["subject", "description"]
         return RequestSpec(
             "https://archive.org/advancedsearch.php?"
             + urlencode(

@@ -85,9 +85,38 @@ def _translated_index(job):
     )
 
 
+def _uncertain_translations(cfg, primary, jobs):
+    """Detect a contested multiword translation without trusting a result as a query."""
+    if cfg.languages[0] != "zh" or cfg.aliases:
+        return set()
+    # Two names from different authority records need a first-language
+    # cross-check. The catalog can also place several original-language
+    # headings ahead of a secondary English label.
+    candidates = {
+        term_key(job.question.text) for job in jobs
+        if job.question.angle == "translation" and job.question.lang == "en"
+        and " " in job.question.text and _translated_index(job)
+    }
+    if len(candidates) != 1:
+        return candidates
+    topic = term_key(cfg.topic)
+    for row in primary:
+        if row["source"] != "wikidata" or row["angle"] != "base":
+            continue
+        headings = set()
+        for item in row.get("items", []):
+            title = term_key(item.get("title", ""))
+            if title in candidates:
+                return candidates if len(headings) >= 2 else set()
+            if topic in title:
+                headings.add(title)
+    return set()
+
+
 def allocate(cfg, primary, jobs, remaining):
     """Keep explicit work first, sample productive services, then spend the remainder."""
     stats = _profile(primary, lambda r: r.get("items", ()))
+    uncertain = _uncertain_translations(cfg, primary, jobs)
     priority, ordinary = [], []
     for job in jobs:
         q = job.question
@@ -103,10 +132,31 @@ def allocate(cfg, primary, jobs, remaining):
     # variants on productive sources. Never promote a paid or failed route.
     tried = {(r["source"], r["lang"]) for r in primary if r["status"] in ("ok", "empty")}
 
+    def risky(job):
+        # Keep the translation in the plan and available to specialist
+        # indexes, but postpone large, potentially off-topic web/news feeds.
+        q = job.question
+        return (
+            q.angle == "translation" and term_key(q.text) in uncertain
+            and SOURCES[job.source].category in ("web", "news", "community")
+        )
+
+    def spelling(job):
+        # The Chinese encyclopedia supplies script variants only for exact
+        # entries. Give a native-script phrase a slot before unrelated leads.
+        q = job.question
+        return (
+            job.page == 1 and job.source == "google-news"
+            and cfg.languages[0] == q.lang == "zh" and q.angle == "script_variant"
+            and q.origin.startswith("https://zh.wikipedia.org/wiki/")
+            and not stats[job.source]["errors"] and stats[job.source]["completed"] > 0
+            and (bool(uncertain) or stats[job.source]["matched_urls"] < cfg.page_size)
+        )
+
     def explore(job):
         source = job.source
         return (
-            job.page == 1 and job.question.angle == "translation"
+            job.page == 1 and job.question.angle == "translation" and not risky(job)
             and not SOURCES[source].setting and not stats[source]["errors"]
             and (not stats[source]["matched_urls"] or _translated_index(job))
             and (source, job.question.lang) not in tried
@@ -151,7 +201,8 @@ def allocate(cfg, primary, jobs, remaining):
         key = job.page, job.source
         visits[key] += 1
         return (job.page, bool(SOURCES[job.source].setting),
-                not (explore(job) and _translated_index(job)), visits[key])
+                risky(job), not spelling(job), not (explore(job) and _translated_index(job)),
+                visits[key])
 
     rest.sort(key=turn)
     return priority, rest
@@ -264,10 +315,24 @@ def route(cfg, rows, plan, unavailable, saved, cache, now):
             continue
         offer("compensation", text, row["lang"], row["key"], 0, {row["source"]}, quoted=quoted)
     known = {term_key(j.question.text) for j in chosen if j.question.angle == "recursive"}
+    uncertain = _uncertain_translations(cfg, rows, plan)
+    # With competing names the same ambiguity can cross scripts. A
+    # prefixed institution may be another region's namesake. Preserve the
+    # hit itself, but wait for corroboration before branching into it.
+    variants = {
+        term_key(j.question.text) for j in plan
+        if j.question.angle in ("base", "script_variant") and j.question.lang == "zh"
+    } if len(uncertain) > 1 else set()
     for label in _labels(rows):
         if not cap["recursive"]:
             break
-        if term_key(label["text"]) not in known:
+        key = term_key(label["text"])
+        if len(label["hosts"]) == 1 and (
+            any(key.endswith(" " + name) for name in uncertain)
+            or any(key.endswith(name) and key != name for name in variants)
+        ):
+            continue
+        if key not in known:
             offer("recursive", label["text"], label["lang"], label["parent"],
                   label["position"], label["providers"])
     return chosen

@@ -398,6 +398,20 @@ def _mwmbl(obj) -> Batch:
     return batch
 
 
+def _catalog_excerpt(row):
+    # Subjects are high-signal metadata for otherwise opaque catalog headings.
+    # Keep room for an actual description and never use the query as a snippet.
+    def text(value, limit):
+        if isinstance(value, list):
+            parts = (plain(t[:limit * 4]) for t in value[:8] if isinstance(t, str))
+            return ", ".join(t for t in parts if t)[:limit]
+        return plain(value)[:limit] if isinstance(value, str) else ""
+
+    subjects = text(row.get("subject"), 180)
+    description = text(row.get("description"), 560)
+    return " · ".join(dict.fromkeys(x for x in [subjects, description] if x))
+
+
 def parse_item(name: str, row: dict) -> Item:
     if name == "europepmc":
         source, record = row["source"], row["id"]
@@ -415,7 +429,7 @@ def parse_item(name: str, row: dict) -> Item:
         return Item(
             row.get("URL") or "https://doi.org/" + quote(row["DOI"], safe="/:._-"),
             plain((row.get("title") or [""])[0]),
-            "",
+            plain(row.get("abstract")) if isinstance(row.get("abstract"), str) else "",
             date_parts(row),
             row.get("publisher", ""),
         )
@@ -441,7 +455,7 @@ def parse_item(name: str, row: dict) -> Item:
         return Item(
             "https://archive.org/details/" + quote(row["identifier"], safe=""),
             names(row["title"]),
-            "",
+            _catalog_excerpt(row),
             clean(row.get("date"))[:10],
             names(row.get("creator")),
             "catalog_date",

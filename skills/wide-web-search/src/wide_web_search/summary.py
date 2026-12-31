@@ -51,6 +51,9 @@ def page(
         if focus == "recommended":
             if label.get("level") == "other":
                 return False
+        elif focus == "recovered":
+            if not label.get("recovered"):
+                return False
         elif focus != "all" and focus != label.get("level"):
             return False
         if selected and not any(

@@ -8,6 +8,7 @@ from collections import Counter
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 from .model import term_key
+from .recovery import recover
 
 # Small, inspectable seed documents. Shared terms (e.g. technology) get lower
 # weight. The second pass learns additional associations from this run only.
@@ -58,7 +59,7 @@ _SEEDS = {
     ),
 }
 SENSES = (*_SEEDS, "general")
-FOCUS = ("all", "recommended", "primary", "related", "other")
+FOCUS = ("all", "recommended", "primary", "related", "other", "recovered")
 _TOKENS = re.compile(r"[\u3400-\u9fff]+|[a-z0-9]{2,}")
 _SUFFIX = re.compile(r"(?:\s+(?:inc|corp|co|ltd|company|corporation)\.?|公司|集团|集團)$")
 _ACRONYM = re.compile(r"^([A-Z]{3,12}):\s")
@@ -68,7 +69,16 @@ _INDEX = re.compile(
     r"|(?:可以?|主要|通常|可能是?)指(?:以下|下列|\s*[：:])"
 )
 _LIST_PATH = re.compile(r"(?:^|/)(?:tags?|topics?|search)(?:\.[a-z]+|/[^/]+)?$", re.I)
-_BRANDING = re.compile(r"\s*\|\s*|\s+[-–—]\s+")
+_BRANDING = re.compile(
+    r"\s*\|\s*|\s+[-–—/]\s+|(?<=[\u3400-\u9fff])\s*[-–—]\s*(?=[\u3400-\u9fff])"
+)
+_DIRECTORY = re.compile(r"(?:工具|网站|網站|网址|網址|资源|資源|链接|連結)(?:导航|導航)$")
+_TRAIL = re.compile(r"\s*[»›❯→]\s*|\s+>\s+")
+_PROMO = re.compile(
+    r"^(?:join our (?:community|newsletter)|sign up (?:for|to)|subscribe to (?:our|the)"
+    r"|topics featured in|get (?:all )?the latest (?:news|updates))\b"
+)
+_DIGEST = re.compile(r"(?:盘点|盤點|速览|速覽|简报|簡報|汇总|彙總|\b(?:roundup|digest)\b)")
 _QUALIFIER = re.compile(r"(.+)\(([^()]{2,60})\)$")
 _URL_TITLE = re.compile(r"^(?:https?://|www\.|[\w.-]+\.[a-z]{2,}/)")
 _PACKAGE = re.compile(r"\.(?:zip|rar|7z|apk|exe|dmg|tar\.gz)$")
@@ -76,7 +86,8 @@ _ACCOUNT = re.compile(r"/(?:(?:users?|members?|profiles?)/|@)[^/]+/?$", re.I)
 # A longer legal name or newspaper title may be a different entity even
 # when the generic context (e.g. business) matches perfectly.
 _ORGANIZATION = re.compile(
-    r"[\u3400-\u9fff（）()]{0,18}?(?:有限(?:责任|責任)?公司|有限公司|日报|日報|周刊|週刊|报社|報社)"
+    r"[\u3400-\u9fff（）()]{0,18}?(?:有限(?:责任|責任)?公司|日报|日報|周刊|週刊|报社|報社"
+    r"|(?:集团|集團)$)"
 )
 _STOP = frozenset(
     [
@@ -176,18 +187,36 @@ def _navigation(parts, title, excerpt, terms):
         key, value = key.casefold(), term_key(value)
         if (key == "action" and value == "edit") or (key == "redlink" and value == "1"):
             return True
+        if not path and key in {"tag", "tags", "topic"} and value.isdigit():
+            return True
         # Shared article links also use ?s= for unrelated tracking parameters.
         if not path and key in {"s", "search", "q"} and not value.isdigit():
             return True
         if key in {"s", "q", "search", "tag", "tags", "topic"} and value in terms:
             return True
+    if not path and _DIRECTORY.search(title) and title not in terms:
+        return True
     if _LIST_PATH.search(path):
         return True
     # An empty title wrapper has no evidence beyond the term and a site label.
     # Keep explicit article headings and substantive summaries intact.
-    if path and (not excerpt or excerpt == title):
+    if path:
+        bare = not excerpt or excerpt == title or excerpt in terms
+        if bare and _TRAIL.search(title) and _TRAIL.split(title)[-1] in terms:
+            return True
         pieces = _BRANDING.split(title, maxsplit=1)
-        return len(pieces) == 2 and pieces[0] in terms
+        if len(pieces) == 2:
+            heading, brand = pieces
+            if heading in terms and bare:
+                return True
+            # A portal slogan or subscription pitch is not an article synopsis.
+            slogan = heading in terms and len(brand) >= 3 and excerpt.startswith(brand)
+            if (slogan or _PROMO.match(excerpt)) and (
+                _matches(heading, terms) and not _matches(excerpt, terms)
+            ):
+                return True
+        if bare and any(title.startswith(term + " 了解更多") for term in terms):
+            return True
     return False
 
 
@@ -251,10 +280,54 @@ def _features(item, terms, excluded, language):
         navigation=navigation,
         compound=compound,
         site=site,
+        protected=bool(protected),
         local=local,
         root=not root,
         acronym=bool(acronym and term_key(acronym[1]) in terms),
     )
+
+
+def _translation_collisions(cfg, terms, results, data):
+    """Guard against a translated common noun and a differently cased proper name.
+
+    Case alone is weak evidence. Require distinct descriptive entries from the
+    same host, and only check automatically discovered multiword translations.
+    Explicit aliases and the original query always keep their usual weight.
+    """
+    if not re.search(r"[\u3400-\u9fff]", cfg.topic):
+        return
+    supplied = {term_key(t) for t in (cfg.topic, *cfg.aliases)}
+    translations = {
+        term_key(t): t for t in terms
+        if t.isascii() and " " in t.strip() and term_key(t) not in supplied
+    }
+    if not translations:
+        return
+    supplied.update(term_key(t) for t in terms if not t.isascii())
+    variants = {}
+    for row, f in zip(results, data, strict=True):
+        if not f["exact"] or f["protected"] or len(row["snippet"]) < 24:
+            continue
+        label = term_key(row["title"])
+        if label in translations:
+            # Initial capitalization is normally just sentence case.
+            variants.setdefault((row["host"], label), set()).add(row["title"][1:])
+    ambiguous = {label for (_, label), values in variants.items() if len(values) > 1}
+    if not ambiguous:
+        return
+    for row, f in zip(results, data, strict=True):
+        title = term_key(row["title"])
+        if f["protected"] or _matches(title, supplied) or not _matches(title, ambiguous):
+            continue
+        # A longer exact alternative can include the disputed phrase.
+        if title in translations and title not in ambiguous:
+            continue
+        f["ambiguous_translation"] = True
+        # Retain a literal spelling of the translated title, but do not
+        # allow either meaning to train the subject classifier for this run.
+        f["literal_translation"] = (
+            title in ambiguous and row["title"][1:] == translations[title][1:]
+        )
 
 
 def _feedback(results, features):
@@ -267,10 +340,12 @@ def _feedback(results, features):
         f["sense"]
         for r, f in zip(results, features, strict=True)
         if (f["exact"] or f["qualified"]) and not f["site"] and not f["catalog"]
-        and not f["glossary"] and len(r["snippet"]) >= 48
+        and not f["glossary"] and not f.get("ambiguous_translation") and len(r["snippet"]) >= 48
     }
     for r, f in zip(results, features, strict=True):
         sense = f["sense"]
+        if f.get("ambiguous_translation"):
+            continue
         if articles and (f["catalog"] or f["glossary"]) and sense not in articles:
             continue
         if (f["exact"] or f["qualified"]) and not f["site"] and sense != "general":
@@ -294,8 +369,11 @@ def _title_weight(row, f, topic, signals, catalog_counts):
         return 0.22
     # An imported excerpt takes priority as the displayed observation.
     # Its caption need not be the title that matched in the original search.
-    if f["site"] or row.get("pdf") or row.get("kind") == "user_excerpt":
+    if f["protected"]:
         return 1.0
+    if f.get("ambiguous_translation"):
+        signals.append("ambiguous_translation")
+        return 0.85 if f["literal_translation"] else 0.24
     if _URL_TITLE.match(title) or _PACKAGE.search(title):
         signals.append("metadata_title")
         return 0.42
@@ -326,6 +404,12 @@ def _title_weight(row, f, topic, signals, catalog_counts):
             return 0.42
         start = title.index(topic)
         before, after = title[:start], title[start + len(topic):]
+        if "|" in before and "|" in after and not row["snippet"]:
+            signals.append("secondary_tag")
+            return 0.55
+        if _DIGEST.search(before) and re.search(r"[;；]", after):
+            signals.append("digest")
+            return 0.48
         if before.endswith(("致敬", "界的", "版的", "inspired by ")) or after.startswith(
             ("为灵感", "為靈感", "-inspired")
         ):
@@ -392,6 +476,8 @@ def rerank(cfg, terms, results, *, multiple=False):
             for item, f in zip(results, data, strict=True):
                 f["heading"] |= _matches(term_key(item["title"]), [subject])
                 f["mention"] |= f["heading"] or _matches(term_key(item["snippet"]), [subject])
+    if not multiple:
+        _translation_collisions(cfg, terms, results, data)
     feedback = _feedback(results, data)
     active = {intent} if intent != "general" else set(feedback)
     # The entity description may be the only available subject heading.
@@ -487,6 +573,8 @@ def rerank(cfg, terms, results, *, multiple=False):
             factor *= _title_weight(r, f, topic, signals, catalog_counts)
         r["focus"] = {"level": level, "sense": sense, "signals": signals, "similarity": sim}
         r["display_score"] = r["score"] * factor
+    if not multiple:
+        recover(cfg, names, results, data, active)
     inferred = "unknown" if not active else next(iter(active)) if len(active) == 1 else "mixed"
     return {
         "intent": inferred,

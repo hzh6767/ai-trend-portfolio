@@ -20,12 +20,25 @@ def classified():
         elif "hn" in row["sources"]:
             row["focus"] = {"level": "primary", "sense": "business"}
         elif "duckduckgo" in row["sources"]:
-            row["focus"] = {"level": "related", "sense": "nature"}
+            row["focus"] = {"level": "related", "sense": "nature", "recovered": True}
         # Leave the errata PDF unclassified to simulate mixed saved records.
     return doc
 
 
 class FocusReport(unittest.TestCase):
+    def test_recovered_is_an_overlapping_subset_and_old_reports_remain_readable(self):
+        from wide_web_search.summary import page
+
+        doc = classified()
+        changes = page(doc, focus="recovered")
+        self.assertEqual(changes["total"], 1)
+        self.assertEqual(changes["results"], page(doc, focus="related")["results"])
+        self.assertEqual(page(doc, focus="recovered", sense="business")["total"], 0)
+        for row in doc.results:
+            row.get("focus", {}).pop("recovered", None)
+        self.assertEqual(page(doc, focus="recovered")["total"], 0)
+        self.assertEqual(page(doc)["total"], len(doc.results))
+
     def test_every_url_and_original_position_survive_the_default_view(self):
         doc = classified()
         doc.results[0]["focus"]["sense"] = "</script><img src=x>"
@@ -70,6 +83,9 @@ class FocusReport(unittest.TestCase):
     check(count()===4 && one(".focus-other"),"all");
     button("other").click();
     check(count()===1 && one(".focus-other").textContent.includes("文化与作品"),"weak");
+    check(!button("recovered").hidden,"recovered available");
+    button("recovered").click();
+    check(count()===1 && one(".focus-related") && fits(),"recovered subset");
     button("related").click();
     check(count()===1 && one(".focus-related"),"related");
     pick("focusSense","business");

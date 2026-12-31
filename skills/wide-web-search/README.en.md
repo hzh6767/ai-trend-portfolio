@@ -6,7 +6,7 @@ Research public information in several languages, preserve every observation tha
 
 ## Start with a local example
 
-Extract [the 1.15.0 skill ZIP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.15.0/downloads/wide-web-search-v1.15.0/wide-web-search-1.15.0.zip) or enter `skills/wide-web-search` in this repository. Run these commands from that directory.
+Extract [the 1.16.0 skill ZIP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.16.0/downloads/wide-web-search-v1.16.0/wide-web-search-1.16.0.zip) or enter `skills/wide-web-search` in this repository. Run these commands from that directory.
 
 ~~~sh
 python scripts/search.py demo --out research/demo
@@ -25,7 +25,7 @@ python scripts/search.py inspect research/moon --match nasa --json
 python scripts/search.py search --resume research/moon --pages 4 --budget 60 --json
 ~~~
 
-For the [standalone archive](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.15.0/downloads/wide-web-search-v1.15.0/wide-web-search.pyz) replace `python scripts/search.py` with `python wide-web-search.pyz`. A wheel or `python -m pip install .` also installs the `wide-web-search` command.
+For the [standalone archive](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.16.0/downloads/wide-web-search-v1.16.0/wide-web-search.pyz) replace `python scripts/search.py` with `python wide-web-search.pyz`. A wheel or `python -m pip install .` also installs the `wide-web-search` command.
 
 ## Reuse a previous search
 
@@ -306,6 +306,10 @@ This offline lookup works for terms outside the original checklist. Use `--scope
 ## Configure an agent
 
 Copy the complete skill directory into the host's skills directory, or start `python scripts/search.py mcp` from a compatible MCP client. [Setup and example configurations](references/integration.md) cover the standalone file, wheel and source tree.
+
+Use `inspect RUN --focus recovered --json`, the Recovered filter in HTML, or MCP `search_page` with `focus="recovered"` to review initially weak matches reassessed as related. These rows also appear under Related. Check `focus.signals` and the original evidence, then review the remaining weak matches. Labels are estimates.
+
+Short Chinese terms use Google News title search. An empty title search may trigger a broader phrase query within the remaining expansion budget. Crossref uses paper titles and available abstracts for these terms. Ordinary Internet Archive queries also request subject and description metadata. Title restrictions can miss mentions in the body.
 
 Deep searches now include Mwmbl for web results and Europe PMC for literal article titles. Up to eight services run concurrently by default. Pass `--workers 3` for a smaller pool. Requests to each service still respect its pacing and backoff. Free workers can begin eligible lookups while slower requests finish.
 

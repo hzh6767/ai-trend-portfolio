@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 
 from .catalog import SOURCES
 from .details import content, phrase
+from .endpoints import title_label
 from .model import Question, Task, unique
 
 # All added words are fixed locally. Result text can reveal a gap, but it
@@ -101,6 +102,17 @@ def propose(cfg, initial, unavailable):
                     f' insource:"{site}"' if s in WIKI else f" site:{site}"
                 ))
             break
+    # Recover a zero-result title query using the literal phrase in the
+    # wider index. Never re-issue the same title request, retry an error
+    # or interpolate untrusted snippets into a new operator.
+    title_gap = lang == "zh" and "google-news" in ready and title_label(cfg.topic) and any(
+        row["source"] == "google-news" and row.get("angle") == "base"
+        and row["status"] == "empty" and row["text"] == cfg.topic
+        for row in initial
+    )
+    if title_gap:
+        add("title_gap", ("google-news",), lambda _: f'"{cfg.topic}"')
+        return chosen
     if not matched:
         add("primary_language" if hosts else "empty_results", TEXT,
             lambda s: f'intitle:"{cfg.topic}"' if s in WIKI and '"' not in cfg.topic

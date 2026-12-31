@@ -6,7 +6,7 @@
 
 ## 三分钟上手
 
-下载 [wide-web-search-1.15.0.zip](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.15.0/downloads/wide-web-search-v1.15.0/wide-web-search-1.15.0.zip)，解压后进入 `wide-web-search`。也可以直接进入本仓库的 `skills/wide-web-search`。
+下载 [wide-web-search-1.16.0.zip](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.16.0/downloads/wide-web-search-v1.16.0/wide-web-search-1.16.0.zip)，解压后进入 `wide-web-search`。也可以直接进入本仓库的 `skills/wide-web-search`。
 
 ~~~sh
 python scripts/search.py demo --out research/demo
@@ -15,7 +15,7 @@ python scripts/search.py search "月球探测" --alias "lunar exploration" --sit
 
 第一条命令用虚构数据生成离线示例。第二条会把公开检索词发给所选服务。打开输出目录里的 **report.html**，可以筛选来源、展开原始摘要、查找弱相关线索，或者切换到“搜索记录”看哪些查询失败了。报告自带中英文界面，可以离线打开。
 
-也可以直接使用 [单文件程序 wide-web-search.pyz](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.15.0/downloads/wide-web-search-v1.15.0/wide-web-search.pyz)。下载后建议核对 [SHA-256 校验值](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.15.0/downloads/wide-web-search-v1.15.0/SHA256SUMS.txt)。
+也可以直接使用 [单文件程序 wide-web-search.pyz](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.16.0/downloads/wide-web-search-v1.16.0/wide-web-search.pyz)。下载后建议核对 [SHA-256 校验值](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.16.0/downloads/wide-web-search-v1.16.0/SHA256SUMS.txt)。
 
 ~~~sh
 python wide-web-search.pyz search "詹姆斯·韦伯太空望远镜" --alias "James Webb Space Telescope" --mode exhaustive --out research/webb
@@ -357,6 +357,12 @@ python scripts/search.py read research/checked --host www.nasa.gov --term lunar 
 ~~~
 
 短标题、列表和表格行也会参加匹配。每页摘录有上限，打开报告的原文读取记录，查看哪些词在网页中出现过但没有进入摘录。可换用这些词做针对性复查。
+
+## 从弱相关结果中查漏
+
+`inspect RUN --focus recovered --json` 可单独查看从弱相关重新归入延伸组的记录。HTML 报告可点“从弱相关找回”，MCP 的 `search_page` 支持 `focus="recovered"`。这组记录与延伸组重叠。查看标题、摘要和 `focus.signals`，再用 `--focus other` 复查剩余弱相关项。同名、简称及跨语言译名仍可能判断错误。
+
+普通中文短词优先查 Google 新闻标题。标题检索返回空页时，深度搜索可在剩余预算内尝试同一词的短语检索。Crossref 读取相应论文的标题及可用摘要，Internet Archive 在普通检索中补充主题和说明。短词限制可能漏掉只在正文出现的资料，可结合别名或显式查询再查。
 
 ## 默认来源与可选服务
 

@@ -21,6 +21,7 @@
     focusMeanings:["全部含义","All meanings"],
     focusClear:["清除分类筛选","Clear category filters"],
     focus_recommended:["隐藏弱相关","Hide weak matches"],focus_all:["全部","All"],
+    focus_recovered:["从弱相关找回","Recovered"],
     focus_primary:["核心","Primary"],focus_related:["延伸","Related"],focus_other:["弱相关","Weak"],
     sense_business:["公司与产品","Companies and products"],sense_nature:["自然与食品","Nature and food"],
     sense_software:["软件与开发","Software and development"],sense_culture:["文化与作品","Arts and culture"],
@@ -312,6 +313,7 @@
   const levelOf = x => focusLevels.includes(x.focus?.level) ? x.focus.level : "";
   const senseOf = x => levelOf(x) && typeof x.focus.sense==="string" ? x.focus.sense.trim() : "";
   const senseName = key => words["sense_"+key]?.[en] || key;
+  const hasRecovered = results.some(x=>x.focus?.recovered);
   const hasFocus = results.some(levelOf), hasOther = results.some(x=>levelOf(x)==="other");
   const senses = [...new Set(results.map(senseOf).filter(Boolean))];
   // An empty mode follows the context. An explicit choice stacks with other filters.
@@ -1927,15 +1929,17 @@
     const narrowed=query || source || facet || batch || change || detail || leadTerm ||
       publisherGroup || feedId || feedChange || publication || windowId || windowChange;
     const mode=focusMode || (hasOther && !narrowed && !focusSense ? "recommended" : "all");
-    const counts={all:0,primary:0,related:0,other:0};
+    const counts={all:0,primary:0,related:0,other:0,recovered:0};
     const meanings=new Map();
     const visible=rows.filter(x=>{
       const level=levelOf(x), sense=senseOf(x);
       const bySense=!focusSense || sense===focusSense;
-      const byLevel=mode==="all" || (mode==="recommended" ? level!=="other" : level===mode);
+      const byLevel=mode==="all" || (mode==="recommended" ? level!=="other" :
+        mode==="recovered" ? Boolean(x.focus?.recovered) : level===mode);
       if (bySense) {
         counts.all++;
         if (level) counts[level]++;
+        if (x.focus?.recovered) counts.recovered++;
       }
       // Picking a meaning explicitly opens all levels unless one was selected.
       if ((!focusMode || byLevel) && sense) meanings.set(sense,(meanings.get(sense)||0)+1);
@@ -1945,7 +1949,7 @@
     group.setAttribute("aria-label",t("focusLabel"));
     for (const b of group.children) {
       const key=b.dataset.focus;
-      b.hidden=!hasOther && (key==="recommended" || key==="other");
+      b.hidden=key==="recovered" ? !hasRecovered : !hasOther && (key==="recommended" || key==="other");
       b.setAttribute("aria-pressed",String(key===mode));
       b.textContent=t("focus_"+key);
       if (key!=="recommended") b.append(node("span",counts[key],"count"));
@@ -1968,6 +1972,9 @@
         : "已收起 "+hidden+(weak?" 条弱相关或同名结果":" 条结果"))
       : (en ? "Showing all matches" : "已显示全部匹配结果");
     $("focusStatus").textContent=(en?"Automatic labels · ":"自动分类 · ")+note;
+    if (mode==="recovered") $("focusStatus").textContent+=en
+      ? " · Reassessed matches are also listed under Related. Check the original evidence."
+      : " · 找回的结果也在延伸组中，请核对原始证据。";
     $("focusClear").hidden=!focusSense;
     return visible;
   }
