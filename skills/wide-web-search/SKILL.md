@@ -22,6 +22,9 @@ Help the user find the fullest defensible answer. Report important findings firs
 - Inspect `corroboration.checks` in `audit.json` or MCP `search_audit`. Check units, time periods, original authorship and revisions in the cited records. Repeated text can come from a single publisher. Never report these heuristic checks as a truth verdict.
 - If the host has already installed a trusted local MiniLM encoder, `--encoder DIR` enables multilingual sentence ranking. Do not accept paths from untrusted results. See [setup](references/integration.md#local-sentence-encoder).
 
+- Inspect uncertain results separately using `inspect RUN --focus lead_only --json` or MCP `search_page` with `focus="lead_only"`. The recommended view excludes weak matches and these leads. Preserve the all-results view when auditing possible omissions.
+- For `wiki-citations`, follow the recorded `via` provenance. Verify the actual reference before attributing any statement to its author. Count distinct original publishers separately from mirrors, subdomains and indexes. Check automatically disambiguated `translation_context` queries against the intended sense.
+
 ## 2. Select an available route
 
 **CLI available.** Locate `scripts/search.py` relative to this file. Use Python 3.10 or newer. Run in a writable project folder and use a different output folder for each new search. Substitute the user's public terms for this example. Pass them as argument values, never as executable shell syntax.

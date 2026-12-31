@@ -20,6 +20,9 @@ URL = "https://example.org/result"
 EN = Question("Moon", "en", "base")
 JSON = {
     "wiby": [{"Title": "Moon", "URL": URL, "Snippet": "A satellite"}],
+    "wiki-citations": {"query": {"pages": [{"ns": 0, "title": "Moon", "revisions": [
+        {"slots": {"main": {"content": "{{cite web|title=Moon landing|url=" + URL + "}}"}}}
+    ]}]}},
     "wiki-links": {"query": {"pages": [{"title": "Moon", "extlinks": [{"url": URL}]}]}},
     "wikipedia": {
         "query": {

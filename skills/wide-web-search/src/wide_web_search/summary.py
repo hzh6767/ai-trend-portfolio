@@ -49,10 +49,10 @@ def page(
         if sense and sense != label.get("sense"):
             return False
         if focus == "recommended":
-            if label.get("level") == "other":
+            if label.get("level") == "other" or label.get("lead_only"):
                 return False
-        elif focus == "recovered":
-            if not label.get("recovered"):
+        elif focus in ("recovered", "lead_only"):
+            if not label.get(focus):
                 return False
         elif focus != "all" and focus != label.get("level"):
             return False

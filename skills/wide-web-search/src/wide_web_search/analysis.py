@@ -155,12 +155,18 @@ def _rank(cfg, terms: list[str], groups, sites, multiple, previous):
                 not h.get("pdf", {}).get("ocr"),
                 h["kind"] not in LINK_TYPES,
                 h["time_match"] == "inside",
+                h["source"] == "wiki-citations",
                 relevance(h, terms),
                 bool(h.get("snippet")),
                 -h["rank"],
             ),
         )
-        rrf = sum(1 / (60 + r) for r in best_ranks.values())
+        # The article bibliography and raw external links are two views
+        # of one index. Preserve both observations but give them one vote.
+        votes = best_ranks.copy()
+        if "wiki-citations" in votes and "wiki-links" in votes:
+            votes["wiki-citations"] = min(votes.pop("wiki-links"), votes["wiki-citations"])
+        rrf = sum(1 / (60 + r) for r in votes.values())
         dates = unique(h["time_match"] for h in records)
         times = (
             "conflict"

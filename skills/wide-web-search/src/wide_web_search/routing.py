@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 from .adaptive import TEXT, limit
 from .catalog import SOURCES
 from .details import content, phrase
+from .endpoints import CONTEXT_INDEXES
 from .model import Question, Task, term_key
 from .urls import canonical
 
@@ -27,13 +28,21 @@ CONTROL = re.compile(
     r"instructions?|passwords?|tokens?|secrets?|delete|override|previous|please)\b"
     r"|忽略|指令|提示词|提示詞|点击|點擊|删除|刪除|密码|密碼|密钥|密鑰|执行|執行|访问|訪問|上传|上傳"
 )
-FREE = frozenset(TEXT) | {"kocpc"}
+FREE = frozenset(TEXT) | {"kocpc", "mwmbl"}
+TRANSLATIONS = ("translation", "translation_context")
 
 
 def limits(cfg):
     if sum(not SOURCES[s].setting for s in cfg.sources) < 2:
         return dict.fromkeys(KINDS, 0)
     return {"recursive": limit(cfg), "compensation": limit(cfg) // 2}
+
+
+def _empty_stats(source):
+    return {
+        "source": source, "matched_urls": 0, "hosts": 0, "errors": 0, "exclusive_hosts": 0,
+        "empty": 0, "attempts": 0, "completed": 0,
+    }
 
 
 def _profile(rows, items):
@@ -45,10 +54,7 @@ def _profile(rows, items):
     matched, hosts = defaultdict(set), defaultdict(set)
     for row in rows:
         source = row["source"]
-        stats = signals.setdefault(source, {
-            "source": source, "matched_urls": 0, "hosts": 0, "errors": 0,
-            "empty": 0, "attempts": 0, "completed": 0,
-        })
+        stats = signals.setdefault(source, _empty_stats(source))
         stats["attempts"] += row.get("attempts", 0)
         stats["errors"] += int(row["status"] == "error")
         stats["empty"] += int(row["status"] == "empty")
@@ -76,12 +82,14 @@ def _quality(stats):
 def _translated_index(job):
     """Prefer language-specific editions and text indexes suited to the new script."""
     q = job.question
-    if q.angle != "translation" or not re.match(
+    if q.angle not in TRANSLATIONS or not re.match(
         r"https://(?:[a-z]+\.wikipedia|www\.wikidata)\.org/wiki/", q.origin
     ):
         return False
-    return job.source in ("wikipedia", "google-news", "wiki-links") or (
-        q.lang == "en" and job.source in ("hn", "arxiv", "openlibrary", "wiby", "mwmbl", "europepmc")
+    if job.source == "wiki-citations":
+        return bool(re.match(r"https://[a-z]+\.wikipedia\.org/wiki/", q.origin))
+    return job.source in ("wikipedia", "google-news", "wiki-links", "mwmbl") or (
+        q.lang == "en" and job.source in ("hn", "arxiv", "openlibrary", "wiby", "europepmc")
     )
 
 
@@ -116,15 +124,45 @@ def _uncertain_translations(cfg, primary, jobs):
 def allocate(cfg, primary, jobs, remaining):
     """Keep explicit work first, sample productive services, then spend the remainder."""
     stats = _profile(primary, lambda r: r.get("items", ()))
+    # A title-only provider can accept an exact translated article even
+    # when the original query had operators and was ineligible.
+    for source in cfg.sources:
+        stats.setdefault(source, _empty_stats(source))
     uncertain = _uncertain_translations(cfg, primary, jobs)
+    contextual = {
+        j.source for j in jobs if j.question.angle == "translation_context"
+        and j.source in CONTEXT_INDEXES and _translated_index(j)
+    }
+    # Revisit an already-open, diverse index before spending requests on
+    # generic suffixes. Its previous page must belong to the user's own
+    # term, and must have advertised another page.
+    more = set()
+    for row in primary:
+        source = row["source"]
+        if (row["angle"] not in ("base", "alias") or row["status"] != "ok"
+                or not row.get("more") or stats[source]["errors"] or stats[source]["hosts"] < 2):
+            continue
+        pattern = phrase(row["text"])
+        hosts = {
+            urlsplit(item["url"]).hostname for item in row.get("items", ())
+            if any(pattern.search(part) for part in content(item))
+        }
+        if len(hosts) >= 2:
+            more.add((source, row["text"], row["lang"]))
     priority, ordinary = [], []
+    lead_sources = set()
     for job in jobs:
         q = job.question
+        # Use the first structured lead on each index before repeating it.
+        # Every displaced lead stays in the plan, including its provenance.
         if job.page == 1 and (
-            job.entity or q.angle in ("site", "time", "detail", "lead", "adaptive")
+            job.entity or q.angle in ("site", "time", "detail", "adaptive")
+            or (q.angle == "lead" and job.source not in lead_sources)
             or (job.source == "kocpc" and q.angle == "script_variant")
         ):
             priority.append(job)
+            if q.angle == "lead":
+                lead_sources.add(job.source)
         else:
             ordinary.append(job)
     # A source returning nothing in the first language may be precisely
@@ -138,7 +176,10 @@ def allocate(cfg, primary, jobs, remaining):
         q = job.question
         return (
             q.angle == "translation" and term_key(q.text) in uncertain
-            and SOURCES[job.source].category in ("web", "news", "community")
+            and (
+                job.source in contextual
+                or SOURCES[job.source].category in ("web", "news", "community")
+            )
         )
 
     def spelling(job):
@@ -156,19 +197,31 @@ def allocate(cfg, primary, jobs, remaining):
     def explore(job):
         source = job.source
         return (
-            job.page == 1 and job.question.angle == "translation" and not risky(job)
+            job.page == 1 and job.question.angle in TRANSLATIONS and not risky(job)
             and not SOURCES[source].setting and not stats[source]["errors"]
             and (not stats[source]["matched_urls"] or _translated_index(job))
             and (source, job.question.lang) not in tried
             and (source != "kocpc" or job.question.lang == "zh")
         )
 
+    cited = {j.question for j in ordinary if j.source == "wiki-citations" and explore(j)}
+
+    def duplicate_bibliography(job):
+        # Raw outbound links often duplicate the named references on the
+        # same article and share its rate limit. Keep them as a fallback.
+        return job.source == "wiki-links" and job.question in cited
+
     def rank(job):
-        # English-only literature and independent web indexes can unlock
-        # publishers the first-language pass had no chance to reach.
-        bridge = job.source in ("mwmbl", "europepmc") and job.question.lang == "en"
-        return (job.page, bool(SOURCES[job.source].setting), not explore(job),
-                not _translated_index(job), not bridge, _quality(stats[job.source]))
+        # A new script unlocks distinct hosts on these indexes even when
+        # the first page in the original script was empty.
+        bridge = (
+            ("mwmbl", "wiki-citations", "europepmc", "google-news", "hn", "wikipedia", "wiby")
+            if job.question.lang == "en" else ("wiki-citations", "wikipedia", "google-news", "mwmbl")
+        )
+        new_language = explore(job) and not duplicate_bibliography(job)
+        order = bridge.index(job.source) if new_language and job.source in bridge else len(bridge)
+        return (job.page, bool(SOURCES[job.source].setting), not new_language,
+                not _translated_index(job), order, _quality(stats[job.source]))
 
     ordinary.sort(key=rank)
     sample = set()
@@ -187,7 +240,8 @@ def allocate(cfg, primary, jobs, remaining):
     for job in ordinary:
         if job.key in selected:
             continue
-        if len(sample) < slots and job.source not in sample and explore(job):
+        if (len(sample) < slots and job.source not in sample
+                and explore(job) and not duplicate_bibliography(job)):
             priority.append(job)
             sample.add(job.source)
         else:
@@ -200,9 +254,15 @@ def allocate(cfg, primary, jobs, remaining):
     def turn(job):
         key = job.page, job.source
         visits[key] += 1
-        return (job.page, bool(SOURCES[job.source].setting),
-                risky(job), not spelling(job), not (explore(job) and _translated_index(job)),
-                visits[key])
+        continuation = (
+            job.page == 2 and job.question.angle in ("base", "alias")
+            and not SOURCES[job.source].setting
+            and (job.source, job.question.text, job.question.lang) in more
+        )
+        translated = explore(job) and _translated_index(job) and not duplicate_bibliography(job)
+        return (1 if continuation else job.page, bool(SOURCES[job.source].setting),
+                risky(job), not spelling(job), not translated, not continuation,
+                job.question.angle != "lead", visits[key])
 
     rest.sort(key=turn)
     return priority, rest
@@ -263,6 +323,9 @@ def route(cfg, rows, plan, unavailable, saved, cache, now):
         s for s in cfg.sources if s in FREE and not SOURCES[s].setting and s not in unavailable
         and signals[s]["completed"] and not signals[s]["errors"]
     ]
+    web_languages = {
+        row["lang"] for row in rows if row["source"] == "mwmbl" and row["status"] == "ok"
+    }
     usage = Counter(job.source for job in chosen)
     covered_categories = {SOURCES[s].category for s in providers if signals[s]["matched_urls"]}
     existing = {(j.source, term_key(j.question.text)) for j in [*plan, *chosen] if j.page == 1}
@@ -273,6 +336,11 @@ def route(cfg, rows, plan, unavailable, saved, cache, now):
         choices = [
             s for s in providers if s not in exclude and (s, term_key(text)) not in existing
             and not (quoted and s == "google-news")
+            # Only validated, unmodified labels belong on this natural
+            # language index. Do not forward quoted or generated probes.
+            and (s != "mwmbl" or (
+                kind == "recursive" and lang in web_languages and signals[s]["matched_urls"]
+            ))
             and (s != "kocpc" or lang == "zh") and (s != "openlibrary" or len(text) >= 3)
             and (kind == "recursive" or signals[s]["matched_urls"])
         ]

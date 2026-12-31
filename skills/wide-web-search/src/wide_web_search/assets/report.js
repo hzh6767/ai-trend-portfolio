@@ -20,7 +20,7 @@
     focusSense:["按含义筛选","Filter by meaning"],
     focusMeanings:["全部含义","All meanings"],
     focusClear:["清除分类筛选","Clear category filters"],
-    focus_recommended:["隐藏弱相关","Hide weak matches"],focus_all:["全部","All"],
+    focus_recommended:["推荐","Recommended"],focus_lead_only:["仅作线索","Leads only"],focus_all:["全部","All"],
     focus_recovered:["从弱相关找回","Recovered"],
     focus_primary:["核心","Primary"],focus_related:["延伸","Related"],focus_other:["弱相关","Weak"],
     sense_business:["公司与产品","Companies and products"],sense_nature:["自然与食品","Nature and food"],
@@ -313,6 +313,7 @@
   const levelOf = x => focusLevels.includes(x.focus?.level) ? x.focus.level : "";
   const senseOf = x => levelOf(x) && typeof x.focus.sense==="string" ? x.focus.sense.trim() : "";
   const senseName = key => words["sense_"+key]?.[en] || key;
+  const hasLeads = results.some(x=>x.focus?.lead_only);
   const hasRecovered = results.some(x=>x.focus?.recovered);
   const hasFocus = results.some(levelOf), hasOther = results.some(x=>levelOf(x)==="other");
   const senses = [...new Set(results.map(senseOf).filter(Boolean))];
@@ -1703,6 +1704,7 @@
       const label=t("focus_"+level)+(sense?" · "+senseName(sense):"");
       meta.append(node("span",label,"tag focus-"+level));
     }
+    if (x.focus?.lead_only) meta.append(node("span",t("focus_lead_only"),"tag skipped"));
     if (["weak","partial","link_only"].includes(x.match_type)) meta.append(node("span",t(x.match_type),"tag skipped"));
     if (x.publisher_group) meta.append(node("span",t("group_"+x.publisher_group),"tag"));
     if (x.website_for?.length) meta.append(node("span",t("websiteNote"),"tag"));
@@ -1928,18 +1930,19 @@
     if (scope.hidden) return rows;
     const narrowed=query || source || facet || batch || change || detail || leadTerm ||
       publisherGroup || feedId || feedChange || publication || windowId || windowChange;
-    const mode=focusMode || (hasOther && !narrowed && !focusSense ? "recommended" : "all");
-    const counts={all:0,primary:0,related:0,other:0,recovered:0};
+    const mode=focusMode || ((hasOther || hasLeads) && !narrowed && !focusSense ? "recommended" : "all");
+    const counts={all:0,primary:0,related:0,other:0,recovered:0,lead_only:0};
     const meanings=new Map();
     const visible=rows.filter(x=>{
       const level=levelOf(x), sense=senseOf(x);
       const bySense=!focusSense || sense===focusSense;
-      const byLevel=mode==="all" || (mode==="recommended" ? level!=="other" :
-        mode==="recovered" ? Boolean(x.focus?.recovered) : level===mode);
+      const byLevel=mode==="all" || (mode==="recommended" ? level!=="other" && !x.focus?.lead_only :
+        ["recovered","lead_only"].includes(mode) ? Boolean(x.focus?.[mode]) : level===mode);
       if (bySense) {
         counts.all++;
         if (level) counts[level]++;
         if (x.focus?.recovered) counts.recovered++;
+        if (x.focus?.lead_only) counts.lead_only++;
       }
       // Picking a meaning explicitly opens all levels unless one was selected.
       if ((!focusMode || byLevel) && sense) meanings.set(sense,(meanings.get(sense)||0)+1);
@@ -1949,7 +1952,8 @@
     group.setAttribute("aria-label",t("focusLabel"));
     for (const b of group.children) {
       const key=b.dataset.focus;
-      b.hidden=key==="recovered" ? !hasRecovered : !hasOther && (key==="recommended" || key==="other");
+      b.hidden=key==="recovered" ? !hasRecovered : key==="lead_only" ? !hasLeads :
+        key==="recommended" ? !hasOther && !hasLeads : key==="other" && !hasOther;
       b.setAttribute("aria-pressed",String(key===mode));
       b.textContent=t("focus_"+key);
       if (key!=="recommended") b.append(node("span",counts[key],"count"));
@@ -1968,10 +1972,13 @@
     const hidden=rows.length-visible.length;
     const weak=mode==="recommended" && !focusSense;
     const note=hidden
-      ? (en ? hidden+(weak?" weak or namesake":"")+(hidden===1?" match hidden":" matches hidden")
-        : "已收起 "+hidden+(weak?" 条弱相关或同名结果":" 条结果"))
+      ? (en ? hidden+(weak?" weak or uncertain":"")+(hidden===1?" match hidden":" matches hidden")
+        : "已收起 "+hidden+(weak?" 条弱相关或证据不足的结果":" 条结果"))
       : (en ? "Showing all matches" : "已显示全部匹配结果");
     $("focusStatus").textContent=(en?"Automatic labels · ":"自动分类 · ")+note;
+    if (mode==="lead_only") $("focusStatus").textContent+=en
+      ? " · Insufficient evidence. Check titles, context and the original page before citing."
+      : " · 标题或上下文证据不足，请核对原文后再引用。";
     if (mode==="recovered") $("focusStatus").textContent+=en
       ? " · Reassessed matches are also listed under Related. Check the original evidence."
       : " · 找回的结果也在延伸组中，请核对原始证据。";

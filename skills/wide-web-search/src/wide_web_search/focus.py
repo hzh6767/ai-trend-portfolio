@@ -59,7 +59,7 @@ _SEEDS = {
     ),
 }
 SENSES = (*_SEEDS, "general")
-FOCUS = ("all", "recommended", "primary", "related", "other", "recovered")
+FOCUS = ("all", "recommended", "primary", "related", "other", "recovered", "lead_only")
 _TOKENS = re.compile(r"[\u3400-\u9fff]+|[a-z0-9]{2,}")
 _SUFFIX = re.compile(r"(?:\s+(?:inc|corp|co|ltd|company|corporation)\.?|公司|集团|集團)$")
 _ACRONYM = re.compile(r"^([A-Z]{3,12}):\s")
@@ -83,6 +83,13 @@ _QUALIFIER = re.compile(r"(.+)\(([^()]{2,60})\)$")
 _URL_TITLE = re.compile(r"^(?:https?://|www\.|[\w.-]+\.[a-z]{2,}/)")
 _PACKAGE = re.compile(r"\.(?:zip|rar|7z|apk|exe|dmg|tar\.gz)$")
 _ACCOUNT = re.compile(r"/(?:(?:users?|members?|profiles?)/|@)[^/]+/?$", re.I)
+_ARCHIVE = re.compile(
+    r"^(.*?)\s+(?:archives|search results)(?:$| [|–—-] )"
+    r"|^(.*?)\s*[|–—-]\s*所有相[关關]主[题題](?:内容|內容)"
+)
+_INSTITUTION = re.compile(
+    r"([\u3400-\u9fff]{2,8})(?:博物[馆館院]|[图圖][书書][馆館]|大[学學]|研究[院所]|[医醫]院)$"
+)
 # A longer legal name or newspaper title may be a different entity even
 # when the generic context (e.g. business) matches perfectly.
 _ORGANIZATION = re.compile(
@@ -198,6 +205,9 @@ def _navigation(parts, title, excerpt, terms):
         return True
     if _LIST_PATH.search(path):
         return True
+    archive = _ARCHIVE.search(title)
+    if archive and (archive[1] or archive[2]) in terms and title not in terms:
+        return True
     # An empty title wrapper has no evidence beyond the term and a site label.
     # Keep explicit article headings and substantive summaries intact.
     if path:
@@ -207,7 +217,11 @@ def _navigation(parts, title, excerpt, terms):
         pieces = _BRANDING.split(title, maxsplit=1)
         if len(pieces) == 2:
             heading, brand = pieces
-            if heading in terms and bare:
+            # A numbered catalogue entry with its own permalink is more
+            # specific than a topic archive, even without an excerpt.
+            entry = re.match(r"(\d{1,9})\s*[|–—-]", brand)
+            numbered = entry and re.search(r"(?<!\d)0*" + entry[1] + r"(?!\d)", path)
+            if heading in terms and bare and not numbered:
                 return True
             # A portal slogan or subscription pitch is not an article synopsis.
             slogan = heading in terms and len(brand) >= 3 and excerpt.startswith(brand)
@@ -328,6 +342,111 @@ def _translation_collisions(cfg, terms, results, data):
         f["literal_translation"] = (
             title in ambiguous and row["title"][1:] == translations[title][1:]
         )
+        f["original_case"] = any(
+            translations[name] in row["title"] for name in ambiguous if name in title
+        )
+
+
+def _other_institutions(names, results, data):
+    """Learn competing prefixed names from separate reference articles.
+
+    A string directly before a name might just be a verb. Require a distinct
+    entry for the longer name or its short form on the same reference host,
+    and exempt variants seen in the description of the requested institution.
+    """
+    labels = {t: m[1] for t in names if (m := _INSTITUTION.fullmatch(t))}
+    if not labels:
+        return
+    anchors = [
+        (r["host"], term_key(r["snippet"]))
+        for r, f in zip(results, data, strict=True)
+        if f["exact"] and not f["index"] and term_key(r["title"]) in labels
+        and "reference" in r.get("categories", ()) and len(r["snippet"]) >= 24
+    ]
+    if not anchors:
+        return
+    hosts = {host for host, _ in anchors}
+    prefixes = set()
+    for r, f in zip(results, data, strict=True):
+        if (
+            r["host"] not in hosts or len(r["snippet"]) < 24 or f["protected"]
+            or f["index"] or "reference" not in r.get("categories", ())
+        ):
+            continue
+        title = term_key(r["title"])
+        for full, stem in labels.items():
+            for suffix in (full, stem):
+                prefix = title.removesuffix(suffix)
+                if prefix == title or not re.fullmatch(r"[\u3400-\u9fff]{2,4}", prefix):
+                    continue
+                prefixes.add(prefix)
+                # Explicit abbreviated names in another entry are evidence
+                # for a competing identity, not free-standing search terms.
+                for alias in re.findall(
+                    r"(?:简称|簡稱|又称|又稱|、|或)([\u3400-\u9fff]{2})" + stem,
+                    r["snippet"][:90],
+                ):
+                    prefixes.add(alias.replace("臺", "台"))
+    variants = {
+        p + name for p in prefixes for name in labels
+        if p + name not in names and not any(p in desc for _, desc in anchors)
+    }
+    if not variants:
+        return
+    ordered = sorted(variants, key=lambda v: (-len(v), v))
+    for r, f in zip(results, data, strict=True):
+        title = term_key(r["title"])
+        if f["protected"] or f["exact"] or not _matches(title, variants):
+            continue
+        for variant in ordered:
+            title = title.replace(variant, "")
+        if not _matches(title, names):
+            f["alternate_name"] = True
+
+
+def _lead_reason(r, f, names, signals):
+    """Explain why a retained record lacks independent subject evidence."""
+    if f["protected"]:
+        return ""
+    if f["index"]:
+        return "navigation" if f["navigation"] else "disambiguation"
+    if f.get("alternate_name"):
+        return "alternate_name"
+    if f.get("ambiguous_translation") and not (f["literal_translation"] or f["original_case"]):
+        return "ambiguous_translation"
+    if "profile_path" in signals or "secondary_tag" in signals:
+        return "profile_path" if "profile_path" in signals else "secondary_tag"
+    title, snippet = term_key(r["title"]), term_key(r["snippet"][:700])
+    if _URL_TITLE.match(title) and (not snippet or _URL_TITLE.match(snippet)):
+        return "metadata_title"
+    if f["heading"]:
+        pieces = _BRANDING.split(title)
+        if len(pieces) >= 2:
+            brand, headline = pieces[-1], " ".join(pieces[:-1])
+            if (
+                brand == term_key(r.get("publisher", ""))
+                and _matches(brand, names) and not _matches(headline, names)
+                and not _matches(snippet.removesuffix(brand), names)
+            ):
+                return "publisher_only"
+    elif (
+        not f["mention"] and r.get("match_type") in {"title", "excerpt", "partial"}
+        and not {"shared_context", "topic_vocabulary"}.intersection(signals)
+    ):
+        # Partial retrieval uses substring matching. A query term buried
+        # inside another word cannot by itself identify a subject. Preserve
+        # inflection, including simple plurals and possessive suffixes.
+        text = title + " " + snippet
+        words = {w for name in names for w in _tokens(name) if w.isascii() and len(w) >= 4}
+        if words and any(
+            re.search(r"(?<![a-z0-9])" + re.escape(w) + r"[a-z]", text)
+            and not re.search(re.escape(w.title()) + r"[A-Z]", r["title"])
+            for w in words
+        ) and not any(
+            w in words or w.removesuffix("s") in words for w in _tokens(text)
+        ) and not any(name and not name.isascii() and name[:2] in text for name in names):
+            return "fragment_match"
+    return ""
 
 
 def _feedback(results, features):
@@ -478,6 +597,7 @@ def rerank(cfg, terms, results, *, multiple=False):
                 f["mention"] |= f["heading"] or _matches(term_key(item["snippet"]), [subject])
     if not multiple:
         _translation_collisions(cfg, terms, results, data)
+        _other_institutions(names, results, data)
     feedback = _feedback(results, data)
     active = {intent} if intent != "general" else set(feedback)
     # The entity description may be the only available subject heading.
@@ -569,9 +689,19 @@ def rerank(cfg, terms, results, *, multiple=False):
                 signals.append("local_site")
         if "wikidata" in r["sources"] and not f["site"]:
             factor *= 0.70
+        reason = ""
         if not multiple:
             factor *= _title_weight(r, f, topic, signals, catalog_counts)
+            reason = _lead_reason(r, f, names, signals)
+            if reason:
+                if reason not in signals:
+                    signals.append(reason)
+                if level == "primary":
+                    level = "related"
+                factor = min(0.18, factor * 0.45)
         r["focus"] = {"level": level, "sense": sense, "signals": signals, "similarity": sim}
+        if reason:
+            r["focus"]["lead_only"] = True
         r["display_score"] = r["score"] * factor
     if not multiple:
         recover(cfg, names, results, data, active)

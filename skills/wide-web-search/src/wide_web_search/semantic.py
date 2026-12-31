@@ -143,6 +143,7 @@ def apply(cfg, terms, results, previous, focus, *, multiple):
         if (
             score >= 0.60
             and label["level"] == "other"
+            and not label.get("lead_only")
             and not ({"different_context", "acronym"} & set(signals))
         ):
             label["level"] = "related"

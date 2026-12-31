@@ -13,6 +13,8 @@ from .transport import FetchError
 from .urls import safe_url
 from .windows import parameters
 
+CONTEXT_INDEXES = frozenset({"google-news", "mwmbl", "europepmc", "openlibrary"})
+
 REGIONS = {
     "en": ("en-US", "US", "en"),
     "zh": ("zh-CN", "CN", "zh-Hans"),
@@ -81,12 +83,24 @@ def request_for(task: Task, languages: tuple[str, ...]) -> RequestSpec:
         title = " ".join(q.replace('"', " ").replace("\\", " ").split())
         if not title:
             raise FetchError("missing_title_term")
+        expression = f'TITLE:"{title}"'
+        if question.angle == "translation_context":
+            label, _, qualifier = title.rpartition(" ")
+            expression = f'TITLE:"{label}" AND TITLE_ABS:"{qualifier}"'
         return get(
             "https://www.ebi.ac.uk/europepmc/webservices/rest/search",
-            query=f'TITLE:"{title}"', resultType="lite", format="json", pageSize=n,
+            query=expression, resultType="lite", format="json", pageSize=n,
         )
     if name == "wiby":
         return get("https://wiby.me/json/", q=q)
+    if name == "wiki-citations":
+        if page != 1 or any(c in q for c in "|#[]{}<>"):
+            raise FetchError("invalid_article_title")
+        return get(
+            f"https://{lang}.wikipedia.org/w/api.php",
+            action="query", prop="revisions", rvprop="ids|content", rvslots="main",
+            titles=q, redirects=1, converttitles=1, format="json", formatversion=2,
+        )
     if name == "wiki-links":
         if page > 1 and not task.cursor:
             raise FetchError("missing_cursor")
@@ -176,7 +190,11 @@ def request_for(task: Task, languages: tuple[str, ...]) -> RequestSpec:
     if name == "google-news":
         # Keep a short multiword name together on the news index. Respect
         # explicit operators and leave long natural-language questions intact.
-        if han_label:
+        if question.angle == "translation_context":
+            # Keep the name together, but allow the qualifier anywhere in the story.
+            label, _, qualifier = q.rpartition(" ")
+            q = f'"{label}" {qualifier}'
+        elif han_label:
             q = f'intitle:"{q}"'
         elif (
             question.angle in ("base", "alias", "translation")

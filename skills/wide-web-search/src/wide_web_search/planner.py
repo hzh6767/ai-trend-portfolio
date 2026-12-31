@@ -10,6 +10,7 @@ from datetime import date, timedelta
 from . import adaptive, routing, windows
 from .catalog import SOURCES
 from .details import targets
+from .endpoints import CONTEXT_INDEXES, title_label
 from .leads import KINDS, LEAD_ANGLES, automatic_limit
 from .model import Entity, Question, Settings, Task, language, term_key, unique
 from .urls import hostname
@@ -88,6 +89,70 @@ def expansion(cfg: Settings, initial: list[dict]) -> tuple[list[Question], str]:
     top = hosts.most_common(1)
     dominant = top[0][0] if top and top[0][1] >= 3 else ""
     return terms, dominant
+
+
+def translation_context(cfg: Settings, terms: list[Question], initial: list[dict]) -> list[Question]:
+    """Qualify an ambiguous translation without treating the extra word as an alias."""
+    if (
+        not cfg.expand or cfg.mode == "quick" or cfg.aliases
+        or cfg.languages[0] != "zh" or not title_label(cfg.topic)
+        or not CONTEXT_INDEXES.intersection(cfg.sources)
+    ):
+        return []
+    # Apply the allocator's ambiguity check before building the full plan.
+    translations = [q for q in terms if q.angle == "translation" and q.lang == "en"]
+    jobs = [Task("wikipedia", q, 1, cfg.page_size) for q in translations]
+    uncertain = routing._uncertain_translations(cfg, initial, jobs)
+    if not uncertain or {term_key(q.text) for q in translations} != uncertain:
+        return []
+    labels = {key.removeprefix("the ") for key in uncertain}
+    if len(labels) != 1:
+        return []  # Disagreement on the actual name is not just missing context.
+    label = min(translations, key=lambda q: len(q.text)).text
+    if not re.fullmatch(r"[A-Za-z]{2,20}(?: [A-Za-z]{2,20}){1,3}", label):
+        return []
+    primary = [r for r in initial if r.get("angle") == "base" and r["status"] == "ok"]
+    catalog = next((r for r in primary if r["source"] == "wikidata"), None)
+    if not catalog or routing.CONTROL.search(term_key(label)):
+        return []
+    # The original exact-match suggestion must identify this particular record.
+    origins = {
+        q["origin"] for q in catalog.get("suggestions", [])
+        if q["angle"] == "translation" and q["lang"] == "en" and term_key(q["text"]) in uncertain
+    }
+    record = next((
+        item for item in catalog["items"]
+        if item["url"] in origins and term_key(item["title"]) in uncertain
+    ), None)
+    if not record or not re.fullmatch(
+        r"https://www\.wikidata\.org/wiki/Q[1-9][0-9]{0,14}", record["url"]
+    ):
+        return []
+    # Accept only a single word also seen in a bilingual heading or in an
+    # independent exact-name entry containing the user's original script.
+    words = re.compile(r"(?<![\w./@-])[A-Za-z]{5,20}(?![\w./@-])")
+    spans = {cfg.topic[i:i + 3] for i in range(len(cfg.topic) - 2)}
+    supported = set()
+    for row in primary:
+        if row["source"] not in ("crossref", "openlibrary", "mwmbl", "wiktionary", "wikipedia"):
+            continue
+        for item in row.get("items", []):
+            host = hostname(item["url"])
+            if host == "wikidata.org" or host.endswith(".wikidata.org"):
+                continue
+            title = item["title"]
+            synopsis = item.get("snippet", "")
+            if term_key(title).removeprefix("the ") in labels and cfg.topic in synopsis:
+                supported.update(words.findall(synopsis.casefold()))
+            elif len(title) <= 70 and any(span in title for span in spans):
+                supported.update(words.findall(title.casefold()))
+    supported.difference_update(term_key(label).split())
+    supported -= {"article", "published", "which", "about", "other", "known", "first"}
+    for word in words.findall(record.get("snippet", "")):
+        key = word.lower()
+        if key in supported and not routing.CONTROL.search(key):
+            return [Question(f"{label} {word}", "en", "translation_context", record["url"])]
+    return []
 
 
 def websites(cfg: Settings, initial: list[dict], *, completed=None) -> list[Task]:
@@ -175,7 +240,8 @@ def detail_sources(cfg: Settings) -> list[str]:
         name: [
             key
             for key in cfg.sources
-            if key not in ("wikidata", "wiki-links", "arxiv") and SOURCES[key].category == name
+            if key not in ("wikidata", "wiki-links", "wiki-citations", "arxiv")
+            and SOURCES[key].category == name
         ]
         for name in order
     }
@@ -190,6 +256,15 @@ def tasks(cfg: Settings, terms: list[Question], extra: list[Question], priority=
     plan = {}
 
     def add(source, question, page=1):
+        if source == "wiki-citations" and (
+            question.angle not in ("base", "alias", "translation")
+            or (question.angle == "translation" and not re.match(
+                r"https://[a-z]+\.wikipedia\.org/wiki/", question.origin
+            ))
+            or not re.fullmatch(r"[\w][\w .’'()+-]*", question.text)
+            or re.search(r"\b(?:AND|OR|NOT)\b|(?:^| )-", question.text)
+        ):
+            return
         task = Task(source, question, page, cfg.page_size)
         plan.setdefault(task.key, task)
 
@@ -274,11 +349,16 @@ def tasks(cfg: Settings, terms: list[Question], extra: list[Question], priority=
         if (q.text, q.lang) not in names:
             job = adaptive.task(cfg, q)
             plan.setdefault(job.key, job)
+    for q in extra:
+        if q.angle == "translation_context":
+            for source in cfg.sources:
+                if source in CONTEXT_INDEXES:
+                    add(source, q)
     base([q for q in terms if q.angle not in ("base", "alias")])
     for job in dated:
         plan.setdefault(job.key, job)
     for q in extra:
-        if q.angle in LEAD_ANGLES or q.angle == "adaptive" or q.angle in routing.KINDS:
+        if q.angle in LEAD_ANGLES or q.angle in ("adaptive", "translation_context", *routing.KINDS):
             continue
         if q.angle == "detail":
             for name in channels:

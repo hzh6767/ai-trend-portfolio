@@ -16,7 +16,7 @@ from .endpoints import request_for
 from .leads import LEAD_ANGLES, alternatives, automatic_limit, discover, primary_form
 from .model import CURSOR_SOURCES, Question, Settings, Task, unique, utc
 from .parsers import parse
-from .planner import angles, expansion, opening_size, seeds, tasks, websites
+from .planner import angles, expansion, opening_size, seeds, tasks, translation_context, websites
 from .storage import Checkpoints
 from .transport import FetchError, fetch
 
@@ -33,7 +33,7 @@ class Run:
 
 
 SHARED_SERVICES = {
-    "brave-news": "brave", "wiki-links": "wikipedia",
+    "brave-news": "brave", "wiki-links": "wikipedia", "wiki-citations": "wikipedia",
     # Pace the additional Wikimedia projects together across phases and resumes.
     **dict.fromkeys(("wiktionary", "wikiquote", "wikibooks", "wikisource"), "wiki-projects"),
 }
@@ -463,6 +463,7 @@ def search(
         ]
         leads = unique([*chosen, *discover(cfg, primary)])[:automatic_limit(cfg)]
         extra = angles(cfg, terms, dominant) + alternatives(cfg, leads)
+        extra.extend(translation_context(cfg, terms, primary))
         probes = adaptive.propose(cfg, primary, scheduler.unavailable())
         extra.extend(probes)
         if cache:

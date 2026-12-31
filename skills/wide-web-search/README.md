@@ -6,7 +6,7 @@
 
 ## 三分钟上手
 
-下载 [wide-web-search-1.16.0.zip](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.16.0/downloads/wide-web-search-v1.16.0/wide-web-search-1.16.0.zip)，解压后进入 `wide-web-search`。也可以直接进入本仓库的 `skills/wide-web-search`。
+下载 [wide-web-search-1.17.0.zip](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.17.0/downloads/wide-web-search-v1.17.0/wide-web-search-1.17.0.zip)，解压后进入 `wide-web-search`。也可以直接进入本仓库的 `skills/wide-web-search`。
 
 ~~~sh
 python scripts/search.py demo --out research/demo
@@ -15,7 +15,7 @@ python scripts/search.py search "月球探测" --alias "lunar exploration" --sit
 
 第一条命令用虚构数据生成离线示例。第二条会把公开检索词发给所选服务。打开输出目录里的 **report.html**，可以筛选来源、展开原始摘要、查找弱相关线索，或者切换到“搜索记录”看哪些查询失败了。报告自带中英文界面，可以离线打开。
 
-也可以直接使用 [单文件程序 wide-web-search.pyz](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.16.0/downloads/wide-web-search-v1.16.0/wide-web-search.pyz)。下载后建议核对 [SHA-256 校验值](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.16.0/downloads/wide-web-search-v1.16.0/SHA256SUMS.txt)。
+也可以直接使用 [单文件程序 wide-web-search.pyz](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.17.0/downloads/wide-web-search-v1.17.0/wide-web-search.pyz)。下载后建议核对 [SHA-256 校验值](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.17.0/downloads/wide-web-search-v1.17.0/SHA256SUMS.txt)。
 
 ~~~sh
 python wide-web-search.pyz search "詹姆斯·韦伯太空望远镜" --alias "James Webb Space Telescope" --mode exhaustive --out research/webb
@@ -298,7 +298,7 @@ python scripts/search.py inspect research/moon-next --distinct --json
 
 ## 同名主题怎么查
 
-搜索「苹果」可以同时找到水果和公司。想看其中一类，可在 HTML 报告选择「自然与食品」或「公司与产品」。写明「苹果公司」会让排序优先考虑公司语境。报告初始视图收起弱相关结果，选择「全部」可检查误判。
+搜索「苹果」可以同时找到水果和公司。想看其中一类，可在 HTML 报告选择「自然与食品」或「公司与产品」。写明「苹果公司」会让排序优先考虑公司语境。报告初始视图收起弱相关和仅作线索的结果，选择「全部」可检查误判。
 
 ~~~sh
 python scripts/search.py search "苹果" --mode exhaustive --out research/apple
@@ -315,8 +315,8 @@ python scripts/search.py inspect research/apple --focus other --json
 | 模式 | 默认来源数（其他 / 中文优先） | 本次请求上限 | 每个核心词的页数上限 | 软时间上限 |
 | --- | ---: | ---: | ---: | ---: |
 | `quick` | 8 | 10 | 1 | 30 秒 |
-| `deep`（默认） | 17 / 20 | 42 | 2 | 90 秒 |
-| `exhaustive` | 20 / 25 | 110 | 3 | 210 秒 |
+| `deep`（默认） | 18 / 21 | 42 | 2 | 90 秒 |
+| `exhaustive` | 21 / 26 | 110 | 3 | 210 秒 |
 
 默认每页请求 10 条。对于自行确定页长的服务，程序会保留每次响应中前 100 条有效记录，并在超过上限时报告省略的数量。重试占用请求额度。不同服务有各自的速率和分页限制，实际使用量取决于结果、失败情况和时间。软时间上限控制新请求的启动，正在进行的网络读取可能稍晚完成。
 
@@ -358,6 +358,19 @@ python scripts/search.py read research/checked --host www.nasa.gov --term lunar 
 
 短标题、列表和表格行也会参加匹配。每页摘录有上限，打开报告的原文读取记录，查看哪些词在网页中出现过但没有进入摘录。可换用这些词做针对性复查。
 
+## 找到更多原始出处
+
+默认深度和穷尽模式增加 `wiki-citations`。它只向维基百科请求指定词条的内容，提取标题或引文与主题有词语重合的参考资料，保留原网址和引用它的词条版本。它不会直接访问这些外部网址。单页最多保留 100 条。缺少网址、模板复杂或已标为失效的引文可能被跳过。引用关系不能证明原文可用或结论正确。
+
+~~~sh
+python scripts/search.py search "水力发电" --sources wikipedia,wiki-citations --out research/bibliography
+python scripts/search.py inspect research/bibliography --focus lead_only --json
+~~~
+
+对有歧义的英文译名，系统可依据同名目录描述与其他来源的标题共同支持的词补充语境。查看 `audit.json` 的 `translation_context` 任务，确认限定词是否符合研究目标。系统也会优先利用能给出多家相关网站的分页来源。显式来源选择、请求预算和单服务冷却间隔仍然生效。
+
+“仅作线索”包括导航页、只有网址的标题及部分同名条目等。推荐视图会暂时收起这些记录。用“全部”可以查看所有保留的结果。命令行和 MCP 默认仍显示全部记录。
+
 ## 从弱相关结果中查漏
 
 `inspect RUN --focus recovered --json` 可单独查看从弱相关重新归入延伸组的记录。HTML 报告可点“从弱相关找回”，MCP 的 `search_page` 支持 `focus="recovered"`。这组记录与延伸组重叠。查看标题、摘要和 `focus.signals`，再用 `--focus other` 复查剩余弱相关项。同名、简称及跨语言译名仍可能判断错误。
@@ -370,7 +383,7 @@ python scripts/search.py read research/checked --host www.nasa.gov --term lunar 
 
 对普通主题，Internet Archive 优先查标题或主题字段，Google 新闻对简短的多词名称使用短语检索。限定更严格时可能漏掉仅在正文出现的资料。必要时另用档案馆的高级查询、同义词或多种语言对照。来源组合发生变化，若要沿用旧版的检索范围，请明确指定 `--sources`。
 
-25 个无需自行填写密钥的适配器覆盖 Mwmbl、Europe PMC、 DuckDuckGo HTML、Wiby、Wikipedia、Wikipedia 外链、Wikidata、Wikinews、Bing News RSS、Google News RSS、Crossref、arXiv、DataCite、OpenAlex、Internet Archive、Open Library、GitHub 公开仓库、Hacker News、Stack Overflow、GDELT、Wiktionary、Wikiquote、Wikibooks、Wikisource 和 KOCPC。部分服务可能限流、要求验证或改变访问条件。
+26 个无需自行填写密钥的适配器覆盖 Mwmbl、Europe PMC、 DuckDuckGo HTML、Wiby、Wikipedia、Wikipedia 外链、Wikipedia 具名引文、Wikidata、Wikinews、Bing News RSS、Google News RSS、Crossref、arXiv、DataCite、OpenAlex、Internet Archive、Open Library、GitHub 公开仓库、Hacker News、Stack Overflow、GDELT、Wiktionary、Wikiquote、Wikibooks、Wikisource 和 KOCPC。部分服务可能限流、要求验证或改变访问条件。
 
 另外 5 个适配器需主动选择。设置环境变量本身不会启用付费搜索。
 

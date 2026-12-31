@@ -20,6 +20,10 @@ SOURCES = {
         1,
         note="Unverified leads from the top matching encyclopedia page.",
     ),
+    "wiki-citations": Source(
+        "Wikipedia named citations", "references", 1, False,
+        note="Title or quoted text from a single article's bibliography. Targets are unverified.",
+    ),
     "wikipedia": Source("Wikipedia", "reference", 1),
     "wikidata": Source(
         "Wikidata", "reference", 1, note="Aliases and candidate websites from Wikidata P856."
@@ -86,7 +90,7 @@ SOURCES = {
 QUICK = ("duckduckgo", "wikipedia", "wikinews", "crossref", "hn", "wiby", "wiki-links", "wikidata")
 DEEP = QUICK + (
     "bing-news", "google-news", "arxiv", "archive", "github", "datacite", "openlibrary",
-    "mwmbl", "europepmc",
+    "mwmbl", "europepmc", "wiki-citations",
 )
 PUBLIC = tuple(key for key, source in SOURCES.items() if not source.setting)
 ZH_DEEP = ("wiktionary", "wikiquote", "kocpc")

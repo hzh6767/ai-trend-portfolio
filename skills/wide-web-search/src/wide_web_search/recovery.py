@@ -19,7 +19,12 @@ _NAME = re.compile(r"[a-z0-9\u3400-\u9fff]+(?:[\s·\-‐‑‒–—]+[a-z0-9\u3
 _QUERY_SYNTAX = re.compile(r"\b(?:AND|OR|NOT)\b|(?:^|\s)-|[:|*()]")
 _DIRECTORY = re.compile(
     r"\b(?:archives|lyrics|fanlisting|definition and meaning|blu-ray|word game)\b"
-    r"|小说网|小說網|博彩|投注|歌词|歌詞"
+    r"|小说网|小說網|博彩|投注|歌词|歌詞|企业名录|企業名錄"
+)
+_WORK = re.compile(
+    r"(?:电影|電影|歌曲|单曲|單曲|小说|小說|专辑|專輯)\s*《[^》]+》"
+    r"|[”」』](?:企业|企業|服务|服務|创业|創業|游戏|遊戲)*(?:平台|品牌|公司)"
+    r"|\bp\d+\s+(?:short|full)\s+ver\b"
 )
 
 
@@ -67,7 +72,10 @@ def _abbreviations(names, rows, titles):
         if re.fullmatch(r"[\u3400-\u9fff]{5,12}", term):
             variants.add(term[:-1])
             for cut in range(1, len(term) - 2):
-                for n in (1, 2):
+                # Removing a whole internal pair from a three-part phrase
+                # can silently drop its defining subject. Only drop a pair
+                # at a single-character boundary or in a longer phrase.
+                for n in (1,) if len(term) == 6 and cut == 2 else (1, 2):
                     if cut + n <= len(term) - 2:
                         variants.add(term[:cut] + term[cut + n:])
     # Abbreviations are speculative. Require recurrence in different
@@ -83,6 +91,41 @@ def _abbreviations(names, rows, titles):
                     trusted.add(short)
                     break
     return trusted
+
+
+def _paired_terms(names, rows, titles):
+    """Learn context for three-part Chinese queries from direct headlines.
+
+    Require all three parts in a reordered title, or two adjacent parts plus
+    a distinct expression also seen in a directly matching headline. Never
+    use inferred matches as training data.
+    """
+    for name in names:
+        if not re.fullmatch(r"[\u3400-\u9fff]{6}", name):
+            continue
+        parts = (name[:2], name[2:4], name[4:])
+        if len(set(parts)) != 3:
+            continue
+        witnesses = defaultdict(set)
+        for row, headline in zip(rows, titles, strict=True):
+            if name not in headline or "news" not in row.get("categories", ()):
+                continue
+            outlet = term_key(row.get("publisher") or row["host"])
+            for strand in re.findall(r"[\u3400-\u9fff]+", headline.replace(name, " ")):
+                for pos in range(len(strand) - 1):
+                    word = strand[pos:pos + 2]
+                    if word not in name:
+                        witnesses[word].add(outlet)
+        yield parts, {word for word, outlets in witnesses.items() if len(outlets) >= 2}
+
+
+def _paired_match(title, pairs):
+    for (start, middle, end), context in pairs:
+        if start in title and middle in title and (
+            end in title or any(t in title for t in context)
+        ):
+            return True
+    return False
 
 
 def _supported_subjects(topic, rows, features, titles):
@@ -121,6 +164,7 @@ def recover(cfg, terms, results, data, active):
     split = tuple(_split_phrases(names))
     titles = [_headline(row) for row in results]
     short = _abbreviations(names, results, titles)
+    pairs = tuple(_paired_terms(names, results, titles))
     supported = _supported_subjects(topic, results, data, titles)
     recovered = 0
     for r, f, title in zip(results, data, titles, strict=True):
@@ -128,9 +172,10 @@ def recover(cfg, terms, results, data, active):
         if focus["level"] != "other" or not title or _UNSAFE.intersection(focus["signals"]):
             continue
         if (
-            f["index"] or f.get("ambiguous_translation") or f["compound"]
+            focus.get("lead_only") or f["index"] or f.get("ambiguous_translation") or f["compound"]
             or f["site"] or f["catalog"] or f["glossary"]
             or r.get("match_type") == "link_only" or _DIRECTORY.search(title)
+            or (_WORK.search(title) and "culture" not in active)
         ):
             continue
         categories = r.get("categories", ())
@@ -155,6 +200,8 @@ def recover(cfg, terms, results, data, active):
             signal = "topic_headline"
         elif article and any(pattern.search(title) for pattern in split):
             signal = "split_phrase"
+        elif "news" in categories and _paired_match(title, pairs):
+            signal = "paired_terms"
         elif article and any(term in title for term in short):
             signal = "short_phrase"
         elif (

@@ -125,8 +125,11 @@ def propose(cfg, initial, unavailable):
         SOURCES[s].category == "web" for s in cfg.sources
     )):
         # A feed of wrapped headlines cannot provide a direct official URL.
-        candidates = WEB if broad else (*WEB, *NEWS)
-        add("official_gap", (*candidates, "wikipedia", "hn", "archive"),
+        # A general encyclopedia or archive search for "official website"
+        # usually duplicates its base page. Prefer direct publisher URLs
+        # when the survey already covered multiple categories.
+        candidates = (*WEB, "hn") if broad else (*WEB, *NEWS, "wikipedia", "hn", "archive")
+        add("official_gap", [s for s in candidates if not broad or s in matched],
             lambda _: f"{cfg.topic} {official}")
     if missing("news"):
         add("news_gap", (*WEB, *NEWS, "wikipedia", "hn", "archive"),

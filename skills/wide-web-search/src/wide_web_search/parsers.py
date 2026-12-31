@@ -11,6 +11,7 @@ from html.parser import HTMLParser
 from urllib.parse import parse_qs, quote, urlsplit
 from xml.etree import ElementTree as ET
 
+from .citations import citations
 from .model import WIKI_OFFSETS, Batch, Item, Question, Task, clean, term_key
 from .transport import FetchError
 from .urls import hostname, safe_url
@@ -640,6 +641,8 @@ def parse(task: Task, data: bytes) -> Batch:
                 raise FetchError("unexpected_json")
             elif "error" in obj or "error_id" in obj:
                 raise FetchError("provider_error")
+            elif task.source == "wiki-citations":
+                batch = citations(task, obj)
             else:
                 batch = (
                     wiki(task, obj)
@@ -650,7 +653,7 @@ def parse(task: Task, data: bytes) -> Batch:
         # response up to a bounded limit, without extra requests. Invalid records
         # must not displace usable results later in the same response.
         fixed = {"bing-news", "google-news", "duckduckgo", "wiby", "mwmbl", "searxng"}
-        cap = 100 if task.source in fixed else task.size
+        cap = 100 if task.source in fixed or task.source == "wiki-citations" else task.size
         valid = []
         for item in batch.items:
             if not safe_url(item.url):

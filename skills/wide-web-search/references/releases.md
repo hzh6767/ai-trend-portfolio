@@ -1,4 +1,27 @@
-# Wide Web Search 1.16.0
+# Wide Web Search 1.17.0
+
+[Skill ZIP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.17.0/downloads/wide-web-search-v1.17.0/wide-web-search-1.17.0.zip) · [Python CLI / MCP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.17.0/downloads/wide-web-search-v1.17.0/wide-web-search.pyz) · [SHA-256](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.17.0/downloads/wide-web-search-v1.17.0/SHA256SUMS.txt) · [GitHub files](https://github.com/hzh6767/ai-trend-portfolio/tree/releases/wide-web-search-v1.17.0/downloads/wide-web-search-v1.17.0)
+
+## 补充原始出处，减少长尾结果中的同名干扰
+
+- 新增 `wiki-citations`，从单个百科词条的具名参考资料中寻找主题线索，保留词条版本和外部网址。使用前需核对原文。
+- 结合目录描述和其他来源的标题，为有歧义的英文译名补充限定词。优先检索能返回多家相关网站的来源，继续遵守用户的来源选择和请求预算。
+- 报告中的“仅作线索”保留证据不足的结果。也可使用 `inspect RUN --focus lead_only --json` 或 MCP 的 `search_page`。推荐视图收起弱相关和仅作线索的结果，全部视图保留它们。
+
+## Offline example
+
+Use Python 3.10 or newer. The demo creates fictional data. Preview reuse without contacting providers, then check the report files.
+
+~~~sh
+python wide-web-search.pyz demo --publisher-rounds 5 --out research/round-demo --json
+python wide-web-search.pyz inspect research/round-demo --distinct --json
+python wide-web-search.pyz update research/round-demo --dry-run --json
+python wide-web-search.pyz verify research/round-demo --json
+~~~
+
+---
+
+## Previous release · 1.16.0
 
 [Skill ZIP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.16.0/downloads/wide-web-search-v1.16.0/wide-web-search-1.16.0.zip) · [Python CLI / MCP](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.16.0/downloads/wide-web-search-v1.16.0/wide-web-search.pyz) · [SHA-256](https://raw.githubusercontent.com/hzh6767/ai-trend-portfolio/refs/heads/releases/wide-web-search-v1.16.0/downloads/wide-web-search-v1.16.0/SHA256SUMS.txt) · [GitHub files](https://github.com/hzh6767/ai-trend-portfolio/tree/releases/wide-web-search-v1.16.0/downloads/wide-web-search-v1.16.0)
 

@@ -436,7 +436,7 @@ def parser():
             )
             cmd.add_argument("--distinct", action="store_true", help="One matching URL per content group")
             cmd.add_argument("--focus", choices=FOCUS, default="all",
-                             help="recommended hides weak matches. recovered lists reassessed weak matches")
+                             help="recommended hides weak matches and leads. lead_only shows uncertain evidence")
             cmd.add_argument("--sense", choices=SENSES, default="", help="Filter by inferred context")
             cmd.add_argument("--id", dest="result_id", help="Return all observations for one W… ID")
             cmd.add_argument("--top", type=int, default=12)
